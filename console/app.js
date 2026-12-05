@@ -1,10 +1,11 @@
-/* my-agent-platform console - no build step, plain ES modules free JS. */
+/* my-agent-platform console - no build step, plain browser JS. */
 
 const state = {
   agents: [],
   current: null,      // the agent record being edited
   threadId: null,     // conversation thread of the current agent
   models: [],
+  usage: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +35,19 @@ async function api(method, path, body, extraHeaders) {
   return data;
 }
 
+function initials(name) {
+  const parts = String(name || "?").split(/[-_\s]+/).filter(Boolean);
+  if (!parts.length) return "?";
+  return parts.slice(0, 2).map((p) => p[0]).join("");
+}
+
+function formatTokens(n) {
+  if (n === null || n === undefined) return "-";
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+  if (n >= 1000) return (n / 1000).toFixed(1) + "k";
+  return String(n);
+}
+
 let toastTimer = null;
 function toast(message, isError) {
   const el = $("toast");
@@ -53,21 +67,22 @@ function setMessage(text, kind) {
 
 async function refreshReadiness() {
   const el = $("ready");
+  const label = el.querySelector(".status-text");
   try {
     const res = await fetch("/readyz");
     const data = await res.json();
     if (data.ready) {
       el.className = "status ok";
-      el.textContent = "就绪";
+      label.textContent = "就绪";
       el.title = "DeerFlow: " + data.deerflow_agents_api;
     } else {
       el.className = "status bad";
-      el.textContent = "未就绪";
+      label.textContent = "未就绪";
       el.title = "DeerFlow: " + (data.deerflow_agents_api || "unknown");
     }
   } catch (e) {
     el.className = "status bad";
-    el.textContent = "控制面不可达";
+    label.textContent = "不可达";
     el.title = String(e);
   }
 }
@@ -98,42 +113,76 @@ async function loadModels() {
   }
 }
 
+/* ---------- usage ---------- */
+
+async function loadUsage() {
+  try {
+    const data = await api("GET", "/platform/v1/usage");
+    state.usage = data;
+    $("s-tokens").textContent = formatTokens(data.used);
+    $("s-tokens").title = data.used + " / " + (data.limit || "无限制") + " tokens（24 小时窗口）";
+  } catch (e) {
+    $("s-tokens").textContent = "-";
+  }
+}
+
 /* ---------- agent list ---------- */
 
 function renderList() {
   const list = $("agent-list");
   list.innerHTML = "";
+
   if (!state.agents.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = "还没有 Agent，点右上角「新建」。";
+    li.textContent = "这个租户还没有 Agent。点右上角「新建」开始。";
     list.appendChild(li);
+    updateStats();
     return;
   }
+
   state.agents.forEach((agent) => {
+    const active = state.current && state.current.name === agent.name;
+
     const li = document.createElement("li");
-    li.className = "agent-item" + (state.current && state.current.name === agent.name ? " active" : "");
+    li.className = "agent-item" + (active ? " active" : "");
     li.onclick = () => selectAgent(agent);
 
-    const row = document.createElement("div");
-    row.className = "row";
+    const tile = document.createElement("div");
+    tile.className = "tile";
+    tile.textContent = initials(agent.name);
+
+    const head = document.createElement("div");
+    head.className = "head";
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = agent.display_name || agent.name;
     const badge = document.createElement("span");
     badge.className = "badge " + agent.status;
     badge.textContent = agent.status;
-    row.appendChild(name);
-    row.appendChild(badge);
+    head.appendChild(name);
+    head.appendChild(badge);
 
     const desc = document.createElement("div");
     desc.className = "desc";
     desc.textContent = agent.description || agent.name;
 
-    li.appendChild(row);
+    li.appendChild(tile);
+    li.appendChild(head);
     li.appendChild(desc);
     list.appendChild(li);
   });
+
+  updateStats();
+}
+
+function updateStats() {
+  $("s-total").textContent = state.agents.length;
+  $("s-published").textContent = state.agents.filter((a) => a.status === "published").length;
+  const model = state.current && state.current.definition && state.current.definition.model
+    ? state.current.definition.model.ref
+    : null;
+  $("s-model").textContent = model || (state.models[0] ? state.models[0].name : "-");
 }
 
 async function loadAgents() {
@@ -151,9 +200,12 @@ function resetEditor() {
   state.current = null;
   state.threadId = null;
   $("editor-title").textContent = "新建 Agent";
+  $("editor-sub").textContent = "定义提示词、能力与模型";
   $("editor-status").textContent = "draft";
   $("editor-status").className = "badge draft";
+  $("editor-avatar").textContent = "+";
   $("f-name").value = "";
+  $("f-name").disabled = false;
   $("f-desc").value = "";
   $("f-prompt").value = "";
   $("f-thinking").value = "false";
@@ -168,23 +220,33 @@ function selectAgent(agent) {
   state.current = agent;
   state.threadId = null;
   const def = agent.definition || {};
+
   $("editor-title").textContent = agent.display_name || agent.name;
+  $("editor-sub").textContent = agent.description || agent.name;
   $("editor-status").textContent = agent.status;
   $("editor-status").className = "badge " + agent.status;
+  $("editor-avatar").textContent = initials(agent.name);
+
   $("f-name").value = agent.name;
   $("f-name").disabled = true;
   $("f-desc").value = agent.description || "";
   $("f-prompt").value = def.system_prompt || "";
   if (def.model && def.model.ref) $("f-model").value = def.model.ref;
   $("f-thinking").value = def.model && def.model.thinking_enabled ? "true" : "false";
+
   $("publish").disabled = agent.status === "archived";
   $("archive").disabled = agent.status !== "published";
+
   $("chat").classList.remove("hidden");
   $("chat-title").textContent = agent.display_name || agent.name;
+  $("chat-avatar").textContent = initials(agent.name);
+  $("chat-status").textContent = agent.status;
+  $("chat-status").className = "badge " + agent.status;
   $("chat-meta").textContent = agent.status === "published"
     ? "已发布到 DeerFlow，可以开始对话"
     : "尚未发布，对话不可用";
   $("messages").innerHTML = "";
+
   setMessage("");
   renderList();
 }
@@ -266,6 +328,7 @@ function appendMessage(who, text, kind) {
   div.appendChild(document.createTextNode(text));
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
+  return div;
 }
 
 async function send() {
@@ -278,8 +341,7 @@ async function send() {
   }
   input.value = "";
   appendMessage("你", text, "user");
-  appendMessage("系统", "思考中…", "system");
-  const pending = $("messages").lastElementChild;
+  const pending = appendMessage("系统", "思考中…", "system");
 
   try {
     const body = { message: text };
@@ -289,6 +351,7 @@ async function send() {
     pending.remove();
     appendMessage(state.current.display_name || state.current.name, out.reply || "(空回复)", "assistant");
     $("chat-meta").textContent = "thread " + out.thread_id;
+    loadUsage();
   } catch (e) {
     pending.remove();
     appendMessage("系统", "调用失败: " + e.message, "system");
@@ -315,6 +378,7 @@ $("chat-input").addEventListener("keydown", (ev) => {
   $(id).addEventListener("change", () => {
     resetEditor();
     loadAgents();
+    loadUsage();
   });
 });
 
@@ -322,6 +386,7 @@ $("chat-input").addEventListener("keydown", (ev) => {
   await refreshReadiness();
   await loadModels();
   await loadAgents();
+  await loadUsage();
   resetEditor();
   setInterval(refreshReadiness, 15000);
 })();

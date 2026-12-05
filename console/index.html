@@ -4,27 +4,37 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>my-agent-platform 控制台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+<div class="aurora" aria-hidden="true"></div>
+
 <header class="topbar">
   <div class="brand">
-    <span class="logo">◈</span>
-    <div>
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.6 21 7.3v9.4L12 21.4 3 16.7V7.3L12 2.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 7.2 16.6 9.7v4.6L12 16.8 7.4 14.3V9.7L12 7.2Z" fill="currentColor" opacity=".22"/></svg>
+    </span>
+    <div class="brand-text">
       <div class="title">my-agent-platform</div>
       <div class="subtitle">DeerFlow 2.0 Harness 之上的多租户控制台</div>
     </div>
   </div>
+
   <div class="topbar-right">
-    <label class="field compact">
-      <span>租户</span>
-      <input id="tenant" value="acme" autocomplete="off" />
-    </label>
-    <label class="field compact">
-      <span>用户</span>
-      <input id="user" value="alice" autocomplete="off" />
-    </label>
-    <div id="ready" class="status pending" title="控制面就绪状态">检查中…</div>
+    <div class="identity">
+      <label class="field compact">
+        <span>租户</span>
+        <input id="tenant" value="acme" autocomplete="off" spellcheck="false" />
+      </label>
+      <label class="field compact">
+        <span>用户</span>
+        <input id="user" value="alice" autocomplete="off" spellcheck="false" />
+      </label>
+    </div>
+    <div id="ready" class="status pending">
+      <i class="dot"></i><span class="status-text">检查中…</span>
+    </div>
   </div>
 </header>
 
@@ -32,68 +42,114 @@
   <aside class="sidebar">
     <div class="sidebar-head">
       <h2>Agent</h2>
-      <button id="new-agent" class="btn primary sm">新建</button>
+      <button id="new-agent" class="btn primary sm">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        新建
+      </button>
     </div>
     <ul id="agent-list" class="agent-list"></ul>
     <div class="sidebar-foot">
-      <a href="/docs" target="_blank" rel="noreferrer">API 文档 →</a>
+      <a href="/docs" target="_blank" rel="noreferrer">
+        API 文档
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
     </div>
   </aside>
 
   <section class="content">
-    <div id="chat" class="panel hidden">
-      <div class="panel-head">
-        <h2 id="chat-title">对话</h2>
-        <span id="chat-meta" class="muted"></span>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-value" id="s-total">–</div>
+        <div class="stat-label">Agent 总数</div>
       </div>
-      <div id="messages" class="messages"></div>
-      <div class="composer">
-        <textarea id="chat-input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
-        <button id="send" class="btn primary">发送</button>
+      <div class="stat">
+        <div class="stat-value accent" id="s-published">–</div>
+        <div class="stat-label">已发布</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" id="s-tokens">–</div>
+        <div class="stat-label">本租户 token</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" id="s-model">–</div>
+        <div class="stat-label">当前模型</div>
       </div>
     </div>
-    <div id="editor" class="panel">
-      <div class="panel-head">
-        <h2 id="editor-title">新建 Agent</h2>
-        <span id="editor-status" class="badge draft">draft</span>
+
+    <section id="chat" class="card hidden">
+      <header class="card-head">
+        <div class="card-title">
+          <span class="avatar" id="chat-avatar" aria-hidden="true"></span>
+          <div>
+            <h3 id="chat-title">对话</h3>
+            <p class="card-sub" id="chat-meta"></p>
+          </div>
+        </div>
+        <span id="chat-status" class="badge draft">draft</span>
+      </header>
+
+      <div id="messages" class="messages"></div>
+
+      <div class="composer">
+        <textarea id="chat-input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+        <button id="send" class="btn primary">
+          发送
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
+    </section>
+
+    <section id="editor" class="card">
+      <header class="card-head">
+        <div class="card-title">
+          <span class="avatar ghost" id="editor-avatar" aria-hidden="true"></span>
+          <div>
+            <h3 id="editor-title">新建 Agent</h3>
+            <p class="card-sub" id="editor-sub">定义提示词、能力与模型</p>
+          </div>
+        </div>
+        <span id="editor-status" class="badge draft">draft</span>
+      </header>
+
       <div class="form">
         <label class="field">
-          <span>名称<em>小写字母、数字、连字符</em></span>
-          <input id="f-name" placeholder="research-bot" autocomplete="off" />
+          <span>名称 <em>小写字母、数字、连字符</em></span>
+          <input id="f-name" placeholder="research-bot" autocomplete="off" spellcheck="false" />
         </label>
         <label class="field">
           <span>描述</span>
           <input id="f-desc" placeholder="这个 Agent 做什么" autocomplete="off" />
         </label>
         <label class="field">
-          <span>系统提示词<em>映射为 DeerFlow 的 SOUL.md</em></span>
-          <textarea id="f-prompt" rows="6" placeholder="你是一个…"></textarea>
+          <span>系统提示词 <em>映射为 DeerFlow 的 SOUL.md</em></span>
+          <textarea id="f-prompt" rows="7" placeholder="你是一个…"></textarea>
         </label>
-        <label class="field">
-          <span>模型<em>来自 DeerFlow 的模型目录</em></span>
-          <select id="f-model"></select>
-        </label>
-        <label class="field">
-          <span>思考模式</span>
-          <select id="f-thinking">
-            <option value="false">关闭</option>
-            <option value="true">开启</option>
-          </select>
-        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>模型 <em>来自 DeerFlow 的模型目录</em></span>
+            <select id="f-model"></select>
+          </label>
+          <label class="field">
+            <span>思考模式</span>
+            <select id="f-thinking">
+              <option value="false">关闭</option>
+              <option value="true">开启</option>
+            </select>
+          </label>
+        </div>
       </div>
-      <div class="actions">
+
+      <footer class="actions">
         <button id="save-draft" class="btn primary">保存草稿</button>
         <button id="publish" class="btn">发布到 DeerFlow</button>
         <button id="archive" class="btn danger ghost">归档</button>
         <span id="form-msg" class="msg"></span>
-      </div>
-    </div>
-
+      </footer>
+    </section>
   </section>
 </main>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status"></div>
 <script src="/app.js"></script>
 </body>
 </html>
