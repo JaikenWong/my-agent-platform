@@ -30,6 +30,17 @@ from platform_middlewares._context import resolve_effective_user_id
 logger = logging.getLogger(__name__)
 
 
+def _current_trace_id() -> str | None:
+    # The gateway binds one trace id per run, so the audit record lands on the
+    # same chain as the run and its runtime events.
+    try:
+        from deerflow.trace_context import get_current_trace_id
+
+        return get_current_trace_id()
+    except Exception:  # pragma: no cover - outside a DeerFlow process
+        return None
+
+
 def _args_digest(args: Any) -> str:
     try:
         payload = json.dumps(args, sort_keys=True, default=str, ensure_ascii=False)
@@ -58,6 +69,7 @@ class PlatformAuditMiddleware(AgentMiddleware[AgentState]):
         error_type: str | None = None,
     ) -> dict[str, Any]:
         return {
+            "trace_id": _current_trace_id(),
             "user_id": resolve_effective_user_id(getattr(request, "runtime", None)),
             "tool": str(request.tool_call.get("name") or ""),
             "args_digest": _args_digest(request.tool_call.get("args")),

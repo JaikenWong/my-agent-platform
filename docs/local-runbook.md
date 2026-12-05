@@ -201,6 +201,50 @@ cat deploy/local/extensions_config.json
 > 两个前置条件：stdio MCP 的 `command` 必须在
 > `DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST` 里（本地栈默认已含 python），
 > 控制面容器要能读到目录行引用的密钥环境变量。
+## 5.2 验证能力绑定真的生效
+
+绑定写进定义不等于生效。DeerFlow 的 MCP 与 Skill 都是两层（白名单 × 部署启停），
+取交集，所以要**从 Agent 那一侧**验证。
+
+```bash
+# 1) 看 DeerFlow 侧解析出的可见集合（最直接）
+docker compose exec -T postgres psql -U platform -d platform \
+  -c "select name, config->>'mcp_plugins' as mcp, config->>'skills' as skills from deerflow.agents"
+
+# 2) 让 Agent 自己报——白名单会收窄它看到的东西
+curl -X POST http://localhost:8080/platform/v1/agents/NAME/chat \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"message":"list the skill names available to you"}'
+
+# 3) 让 Agent 真的调一次工具，看 trace 里有没有 tool result
+curl -sS http://localhost:8080/platform/v1/traces \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  | python3 -m json.tool | head -60
+```
+
+**对照组**：留一个不绑定的 Agent 在同一个部署里，它会看到全部目录项；
+绑定的那个只看到白名单里的。两边一比就说明白名单确实在收窄。
+
+### 绑定改了就地生效
+
+```bash
+# 改绑定并重新发布（名字不可改，其余字段都可以）
+curl -X PUT http://localhost:8080/platform/v1/agents/NAME \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d @agent.json
+```
+
+控制台里对应的是 Agent 抽屉里的「编辑绑定」。
+
+### 绑定不生效时平台会拦下来
+
+白名单指向一个在中心里已停用的条目时，发布会被拒绝而不是静默放过：
+
+```
+the bindings cannot take effect: skill 'platform-echo' is disabled in the Skill center; enable it first
+```
 ## 6. 已验证的行为
 
 | 验证项 | 结果 |

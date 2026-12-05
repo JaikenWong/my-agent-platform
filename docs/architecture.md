@@ -282,6 +282,34 @@ DeerFlow 已提供 `GET /api/agent-tool-groups`。
 Agent 侧的 `mcp.installations` 存的是 **installation id**。平台在渲染 MCP 条目时
 显式写 `capability.id` 把 installation id 钉成人可读的稳定字符串，
 避免落到 DeerFlow 默认的 uuid5 上——那样用户在界面上根本没法选。
+### 6.5 能力绑定的语义
+
+Agent 定义里的 MCP 与 Skill 白名单不是最终生效集合。DeerFlow 是两层：
+
+| 层 | 来源 | 作用 |
+| --- | --- | --- |
+| 可见性 | `AgentConfig.mcp_plugins` / `AgentConfig.skills` | 这个 Agent **允许看到什么** |
+| 部署状态 | `extensions_config.json` 的 `mcpServers.enabled` / `skills` | 部署里**开着什么** |
+
+生效集合是两者取交集。所以白名单里写一个部署中已停用的项，**不会报错，只会静默失效**。
+
+平台的处理：
+
+- **发布前校验**。`check_bindings` 比对白名单与目录状态，出现无法生效的绑定就
+  拒绝发布，并指出具体是哪一项、为什么。宁可不发，也不发一个用不了所选能力的 Agent。
+- **空选 = 继承默认**。向导不选任何项时**不下发该字段**，而不是下发空数组——
+  DeerFlow 里空数组表示「禁用全部」，与「继承部署默认」是两回事。
+- **可改**。`PUT /platform/v1/agents/{name}` 更新定义并重新发布，绑定建完也能改。
+  控制台抽屉里的「编辑绑定」走这条路径。
+
+绑定生效后的实测（同一部署，两个 Agent 的对照）：
+
+| Agent | 白名单 | 实际可见 |
+| --- | --- | --- |
+| 绑定组 | skills=[platform-clock] | 只有 platform-clock（部署里有 2 个 skill） |
+| 继承组 | 无 | platform-clock + platform-echo |
+| 绑定组 | mcp=[platform-echo] | 只有 platform-echo 的两个工具 |
+| 继承组 | 无 | 两个 server 的四个工具 |
 ## 7. 未来能力的演进路径
 
 ### 7.1 知识库
@@ -417,6 +445,31 @@ namespace: agent-platform
 接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
 看单条链路。控制台左导航的「可观测性」页消费这两个接口。
 
+### 10.1.1 链路是怎么串起来的
+
+两侧本来各有各的 trace id：控制面给每个请求发一个，DeerFlow 给每个 run 发一个。
+网关的 `TraceMiddleware` 会**采纳传入的 `X-Trace-Id`**，所以控制面把自己的
+trace id 传给网关之后，两边就是同一个 id。
+
+```
+控制面请求  ──X-Trace-Id: abc──▶  网关（绑定 abc）
+                                 │
+                                 ├─ run        span
+                                 ├─ event      span × N   （运行时事件）
+                                 └─ tool       span       （audit 中间件回传）
+```
+
+audit 中间件跑在 DeerFlow 进程里，每次工具调用都把记录 POST 到平台的
+`POST /platform/v1/audit`，带上 run 的 trace id，于是工具调用记录也落进同一条链。
+
+实测一条链上的 span 分布：
+
+```
+trace b6f657200491 | spans 11 | kinds {api:1, event:8, run:1, audit:1}
+```
+
+失败的 run 同样留证据——run 抛错时平台照样把运行时事件收进 trace，
+所以「为什么这次失败」在控制台里能直接看到，而不是只剩一句报错。
 ### 10.2 配额与计费
 
 - **Token 用量**：`token_usage.enabled` 打开后 DeerFlow 记录每次调用的

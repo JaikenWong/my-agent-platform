@@ -24,6 +24,7 @@ import httpx
 
 INTERNAL_AUTH_HEADER = "X-DeerFlow-Internal-Token"
 OWNER_USER_ID_HEADER = "X-DeerFlow-Owner-User-Id"
+TRACE_ID_HEADER = "X-Trace-Id"
 CSRF_COOKIE_NAME = "csrf_token"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 
@@ -49,6 +50,7 @@ class DeerFlowClient:
         timeout: float = 30.0,
         service_email: str | None = None,
         service_password: str | None = None,
+        trace_id: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -57,6 +59,10 @@ class DeerFlowClient:
         self._timeout = timeout
         self._service_email = service_email
         self._service_password = service_password
+        # The gateway binds the inbound X-Trace-Id for the whole request, so
+        # sending ours makes the run, its runtime events and the audit spans
+        # land on one chain with the control plane's own span.
+        self.trace_id = trace_id
         self._client = client
         self._csrf_token: str | None = None
 
@@ -81,11 +87,14 @@ class DeerFlowClient:
         )
 
     def _headers(self) -> dict[str, str]:
-        return {
+        headers = {
             "Accept": "application/json",
             INTERNAL_AUTH_HEADER: self._internal_token,
             OWNER_USER_ID_HEADER: self._owner_user_id,
         }
+        if self.trace_id:
+            headers[TRACE_ID_HEADER] = self.trace_id
+        return headers
 
     async def aclose(self) -> None:
         if self._client is not None:

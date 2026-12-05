@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import get_session
 from app.deerflow.client import DeerFlowClient, DeerFlowError
-from app.models import Agent
+from app.models import Agent, AgentVersion
 from app.schemas import AgentDefinition, AgentRecord, ChatRequest, ChatResponse
 from app.security import PlatformPrincipal, get_principal
 from app.services.agents import AgentServiceError, archive, create_draft, publish
@@ -132,15 +132,64 @@ async def get_agent(
     return _to_record(await _find_agent(session, principal, name))
 
 
+@router.put("/agents/{name}", response_model=AgentRecord)
+async def update_agent(
+    name: str,
+    definition: AgentDefinition,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> AgentRecord:
+    """Update an agent definition and re-publish it to DeerFlow.
+
+    The name is the stable identifier and cannot change. Every other field,
+    including the MCP and skill bindings, can. The updated definition is
+    validated against the catalogs before it is published, so a binding that
+    cannot take effect is reported instead of silently ignored.
+    """
+    agent = await _find_agent(session, principal, name)
+
+    if definition.name != agent.name:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="the agent name cannot be changed",
+        )
+
+    payload = definition.model_dump(mode="json")
+    agent.definition = payload
+    agent.version = (agent.version or 1) + 1
+    agent.visibility = definition.visibility
+    session.add(
+        AgentVersion(
+            agent_id=agent.id,
+            version=agent.version,
+            definition=payload,
+            created_by=None,
+        )
+    )
+    await session.commit()
+    await session.refresh(agent)
+
+    client = _client(principal)
+    try:
+        agent = await publish(session, agent=agent, client=client, actor_id=None)
+    except AgentServiceError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    finally:
+        await client.aclose()
+    return _to_record(agent)
+
 @router.post("/agents/{name}/publish", response_model=AgentRecord)
 async def publish_agent(
     name: str,
+    request: Request,
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     agent = await _find_agent(session, principal, name)
 
     client = _client(principal)
+    client.trace_id = getattr(request.state, "trace_id", None)
     try:
         agent = await publish(session, agent=agent, client=client, actor_id=None)
     except AgentServiceError as exc:
@@ -200,6 +249,9 @@ async def chat_with_agent(
         )
 
     client = _client(principal)
+    # Pass our trace id down so the run, its runtime events and the audit spans
+    # all land on the same chain as this request.
+    client.trace_id = getattr(request.state, "trace_id", None)
     try:
         outcome = await run_conversation(
             client,
@@ -210,6 +262,10 @@ async def chat_with_agent(
         await _record_usage(session, client, principal, agent, outcome["thread_id"])
         await _collect_trace(session, client, request, principal, agent, outcome["thread_id"])
     except ConversationError as exc:
+        # A failed run still has runtime events worth keeping, so the trace is
+        # collected before the error is reported.
+        if exc.thread_id:
+            await _collect_trace(session, client, request, principal, agent, exc.thread_id)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     finally:
         await client.aclose()

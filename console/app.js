@@ -312,7 +312,7 @@ function buildStepPrompt(body) {
 }
 
 function buildStepCapabilities(body) {
-  body.appendChild(el("div", "hint", "勾选这个 Agent 可以使用的 MCP server 与 Skill。发布时写进 Agent 的白名单。"));
+  body.appendChild(el("div", "hint", "勾选这个 Agent 可以使用的 MCP server 与 Skill。发布时写进 Agent 的白名单；不勾选则继承部署默认。已在中心停用的项不可选。"));
 
   body.appendChild(el("div", "field", "MCP server"));
   const mcpList = el("div", "pick-list");
@@ -322,18 +322,22 @@ function buildStepCapabilities(body) {
   }
   state.mcp.forEach((item) => {
     const on = state.wizard.mcp.has(item.installation_id);
-    const pick = el("div", "pick" + (on ? " on" : ""));
+    const usable = item.enabled !== false;
+    const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
     const box = el("span", "pick-box", on ? "✓" : "");
     const text = el("div", "pick-text");
     text.appendChild(el("div", "pick-name", item.installation_id));
-    text.appendChild(el("div", "pick-desc", item.transport + " · " + (item.command || item.url || "")));
+    const detail = item.transport + " · " + (item.command || item.url || "");
+    text.appendChild(el("div", "pick-desc", usable ? detail : detail + "（已在 MCP 中心停用）"));
     pick.appendChild(box);
     pick.appendChild(text);
-    pick.onclick = () => {
-      if (state.wizard.mcp.has(item.installation_id)) state.wizard.mcp.delete(item.installation_id);
-      else state.wizard.mcp.add(item.installation_id);
-      renderWizard();
-    };
+    if (usable) {
+      pick.onclick = () => {
+        if (state.wizard.mcp.has(item.installation_id)) state.wizard.mcp.delete(item.installation_id);
+        else state.wizard.mcp.add(item.installation_id);
+        renderWizard();
+      };
+    }
     mcpList.appendChild(pick);
   });
   body.appendChild(mcpList);
@@ -346,17 +350,20 @@ function buildStepCapabilities(body) {
   }
   state.skills.forEach((item) => {
     const on = state.wizard.skills.has(item.name);
-    const pick = el("div", "pick" + (on ? " on" : ""));
+    const usable = item.enabled !== false;
+    const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
     pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
     const text = el("div", "pick-text");
     text.appendChild(el("div", "pick-name", item.name));
-    text.appendChild(el("div", "pick-desc", item.description || ""));
+    text.appendChild(el("div", "pick-desc", usable ? (item.description || "") : (item.description || "") + "（已在 Skill 中心停用）"));
     pick.appendChild(text);
-    pick.onclick = () => {
-      if (state.wizard.skills.has(item.name)) state.wizard.skills.delete(item.name);
-      else state.wizard.skills.add(item.name);
-      renderWizard();
-    };
+    if (usable) {
+      pick.onclick = () => {
+        if (state.wizard.skills.has(item.name)) state.wizard.skills.delete(item.name);
+        else state.wizard.skills.add(item.name);
+        renderWizard();
+      };
+    }
     skillList.appendChild(pick);
   });
   body.appendChild(skillList);
@@ -367,8 +374,8 @@ function buildStepConfirm(body) {
     ["模型", state.wizard.model || "-"],
     ["名称", state.wizard.name || "-"],
     ["描述", state.wizard.desc || "-"],
-    ["MCP", state.wizard.mcp.size ? Array.from(state.wizard.mcp).join(", ") : "无"],
-    ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "无"],
+    ["MCP", state.wizard.mcp.size ? Array.from(state.wizard.mcp).join(", ") : "继承部署默认"],
+    ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "继承部署默认"],
   ];
   const summary = el("div", "summary");
   rows.forEach(([key, value]) => {
@@ -409,10 +416,13 @@ async function createFromWizard() {
     description: wiz.desc,
     system_prompt: wiz.prompt,
     model: { ref: wiz.model, thinking_enabled: false },
-    mcp: { installations: Array.from(wiz.mcp) },
-    skills: { enabled: Array.from(wiz.skills) },
     visibility: "private",
   };
+  // Only send a whitelist when the user made one. An empty list means
+  // "disable everything" to DeerFlow, while an absent field means
+  // "inherit the deployment default".
+  if (wiz.mcp.size) definition.mcp = { installations: Array.from(wiz.mcp) };
+  if (wiz.skills.size) definition.skills = { enabled: Array.from(wiz.skills) };
   try {
     const agent = await api("POST", "/platform/v1/agents", definition);
     await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
@@ -463,9 +473,9 @@ async function openAgent(name) {
   const def = agent.definition || {};
   const info = [
     ["模型", (def.model && def.model.ref) || "-"],
-    ["描述", agent.description || "-"],
-    ["MCP", (def.mcp && def.mcp.installations || []).join(", ") || "无"],
-    ["Skill", (def.skills && def.skills.enabled || []).join(", ") || "无"],
+    ["描述", def.description || "-"],
+    ["白名单 MCP", (def.mcp && def.mcp.installations || []).join(", ") || "继承全部"],
+    ["白名单 Skill", (def.skills && def.skills.enabled || []).join(", ") || "继承全部"],
   ];
   info.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -481,7 +491,25 @@ async function openAgent(name) {
   promptBox.appendChild(promptText);
   body.appendChild(promptBox);
 
+  // The binding that actually takes effect is the whitelist intersected
+  // with the deployment state, so show that rather than the raw definition.
+  const effective = effectiveBinding(def);
+  const bindBox = el("div", "field");
+  bindBox.appendChild(el("span", null, "生效的绑定（白名单 ∩ 部署启用状态）"));
+  const bindRows = el("div", "summary");
+  [["MCP", effective.mcp.join(", ") || "无"], ["Skill", effective.skills.join(", ") || "无"]].forEach(([k, v]) => {
+    const row = el("div", "summary-row");
+    row.appendChild(el("div", "summary-key", k));
+    row.appendChild(el("div", "summary-val", v));
+    bindRows.appendChild(row);
+  });
+  bindBox.appendChild(bindRows);
+  body.appendChild(bindBox);
+
   const actions = el("div", "panel-foot");
+  const editBind = el("button", "btn sm", "编辑绑定");
+  editBind.onclick = () => openBindingEditor(agent);
+  actions.appendChild(editBind);
   if (agent.status !== "published") {
     const pub = el("button", "btn primary sm", "发布到 DeerFlow");
     pub.onclick = async () => {
@@ -927,4 +955,127 @@ $("rail-workspace") && ($("rail-workspace").onclick = () => {
 
 async function loadStats() {
   await renderStats();
+}
+
+/* ------------------------------ binding editor ------------------------------ */
+
+function effectiveBinding(definition) {
+  const wantedMcp = (definition.mcp && definition.mcp.installations) || null;
+  const wantedSkills = (definition.skills && definition.skills.enabled) || null;
+  const mcp = wantedMcp === null
+    ? state.mcp.filter((s) => s.enabled !== false).map((s) => s.installation_id)
+    : wantedMcp.filter((id) => {
+        const row = state.mcp.find((s) => s.installation_id === id);
+        return row && row.enabled !== false;
+      });
+  const skills = wantedSkills === null
+    ? state.skills.filter((s) => s.enabled !== false).map((s) => s.name)
+    : wantedSkills.filter((name) => {
+        const row = state.skills.find((s) => s.name === name);
+        return row && row.enabled !== false;
+      });
+  return { mcp: mcp, skills: skills };
+}
+
+function openBindingEditor(agent) {
+  const definition = agent.definition || {};
+  const chosenMcp = new Set((definition.mcp && definition.mcp.installations) || []);
+  const chosenSkills = new Set((definition.skills && definition.skills.enabled) || []);
+
+  const overlay = $("wizard");
+  overlay.innerHTML = "";
+  const box = el("div", "wizard");
+
+  const head = el("div", "wizard-head");
+  head.appendChild(el("h2", "wizard-title", "编辑能力绑定 · " + agent.name));
+  head.appendChild(el("p", "wizard-sub",
+    "白名单与部署启停状态取交集。停用的项无法被 Agent 使用，保存时会被拒绝。"));
+  box.appendChild(head);
+
+  const body = el("div", "wizard-body");
+
+  function renderPicks() {
+    body.innerHTML = "";
+
+    body.appendChild(el("div", "field", "MCP server"));
+    const mcpList = el("div", "pick-list");
+    mcpList.id = "edit-mcp-picks";
+    state.mcp.forEach((item) => {
+      const usable = item.enabled !== false;
+      const on = chosenMcp.has(item.installation_id);
+      const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
+      pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
+      const text = el("div", "pick-text");
+      text.appendChild(el("div", "pick-name", item.installation_id));
+      text.appendChild(el("div", "pick-desc",
+        usable ? item.transport : item.transport + "（已停用）"));
+      pick.appendChild(text);
+      if (usable) {
+        pick.onclick = () => {
+          if (chosenMcp.has(item.installation_id)) chosenMcp.delete(item.installation_id);
+          else chosenMcp.add(item.installation_id);
+          renderPicks();
+        };
+      }
+      mcpList.appendChild(pick);
+    });
+    body.appendChild(mcpList);
+
+    body.appendChild(el("div", "field", "Skill"));
+    const skillList = el("div", "pick-list");
+    skillList.id = "edit-skill-picks";
+    state.skills.forEach((item) => {
+      const usable = item.enabled !== false;
+      const on = chosenSkills.has(item.name);
+      const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
+      pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
+      const text = el("div", "pick-text");
+      text.appendChild(el("div", "pick-name", item.name));
+      text.appendChild(el("div", "pick-desc",
+        usable ? (item.description || "") : "已在 Skill 中心停用"));
+      pick.appendChild(text);
+      if (usable) {
+        pick.onclick = () => {
+          if (chosenSkills.has(item.name)) chosenSkills.delete(item.name);
+          else chosenSkills.add(item.name);
+          renderPicks();
+        };
+      }
+      skillList.appendChild(pick);
+    });
+    body.appendChild(skillList);
+  }
+
+  renderPicks();
+  box.appendChild(body);
+
+  const foot = el("div", "wizard-foot");
+  const cancel = el("button", "btn ghost", "取消");
+  cancel.onclick = closeWizard;
+  foot.appendChild(cancel);
+  foot.appendChild(el("span", "spacer"));
+  const save = el("button", "btn primary", "保存并重新发布");
+  save.onclick = async () => {
+    const next = JSON.parse(JSON.stringify(definition));
+    if (chosenMcp.size) next.mcp = { installations: Array.from(chosenMcp) };
+    else delete next.mcp;
+    if (chosenSkills.size) next.skills = { enabled: Array.from(chosenSkills) };
+    else delete next.skills;
+
+    try {
+      await api("PUT", "/platform/v1/agents/" + agent.name, next);
+      closeWizard();
+      toast("绑定已更新并重新发布");
+      await loadAgents();
+      await loadCatalogs();
+      openAgent(agent.name);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  foot.appendChild(save);
+  box.appendChild(foot);
+
+  overlay.appendChild(box);
+  overlay.classList.remove("hidden");
 }

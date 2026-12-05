@@ -11,11 +11,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deerflow.client import DeerFlowClient, DeerFlowError
-from app.models import Agent, AgentVersion, AuditLog
+from app.models import Agent, AgentVersion, AuditLog, McpServerEntry, SkillCatalogEntry
 from app.schemas import AgentDefinition
 from app.services.projection import project_to_deerflow
 
@@ -102,6 +102,11 @@ async def publish(
 ) -> Agent:
     """Project the draft onto DeerFlow and mark it published."""
     definition = AgentDefinition.model_validate(agent.definition)
+
+    problems = await validate_bindings(session, agent.tenant_id, definition)
+    if problems:
+        raise AgentServiceError("the bindings cannot take effect: " + "; ".join(problems))
+
     config, soul = project_to_deerflow(definition)
 
     payload: dict[str, Any] = {
@@ -184,3 +189,65 @@ async def archive(session: AsyncSession, *, agent: Agent, client: DeerFlowClient
     await session.commit()
     await session.refresh(agent)
     return agent
+
+
+def check_bindings(
+    definition: AgentDefinition,
+    skill_states: dict[str, bool],
+    mcp_states: dict[str, bool],
+) -> list[str]:
+    """Return the bindings that cannot take effect, given the catalog state.
+
+    A binding is effective only when it survives DeerFlow's two layers: the
+    agent whitelist (visibility) and the deployment state (enabled). A skill
+    that the agent lists but the deployment has disabled is silently
+    unavailable, so the publish refuses it instead of shipping an agent that
+    cannot use what the user picked.
+    """
+    problems: list[str] = []
+
+    for name in (definition.skills.enabled if definition.skills else None) or []:
+        if name not in skill_states:
+            problems.append(f"skill {name!r} is not in the Skill center")
+        elif not skill_states[name]:
+            problems.append(f"skill {name!r} is disabled in the Skill center; enable it first")
+
+    for installation_id in (definition.mcp.installations if definition.mcp else None) or []:
+        if installation_id not in mcp_states:
+            problems.append(f"MCP server {installation_id!r} is not in the MCP center")
+        elif not mcp_states[installation_id]:
+            problems.append(
+                f"MCP server {installation_id!r} is disabled in the MCP center; enable it first"
+            )
+
+    return problems
+
+
+async def validate_bindings(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    definition: AgentDefinition,
+) -> list[str]:
+    """Report the MCP and skill bindings that cannot take effect.
+
+    A binding is effective only when it survives DeerFlow's two layers: the
+    agent whitelist (visibility) and the deployment state (enabled). A skill
+    that the agent lists but the deployment has disabled is silently
+    unavailable, so the publish refuses it instead of shipping an agent that
+    cannot use what the user picked.
+    """
+    skill_rows = await session.scalars(
+        select(SkillCatalogEntry).where(
+            or_(SkillCatalogEntry.tenant_id == tenant_id, SkillCatalogEntry.tenant_id.is_(None))
+        )
+    )
+    skill_states = {row.name: bool(row.enabled) for row in skill_rows}
+
+    mcp_rows = await session.scalars(
+        select(McpServerEntry).where(
+            or_(McpServerEntry.tenant_id == tenant_id, McpServerEntry.tenant_id.is_(None))
+        )
+    )
+    mcp_states = {row.installation_id: bool(row.enabled) for row in mcp_rows}
+
+    return check_bindings(definition, skill_states, mcp_states)

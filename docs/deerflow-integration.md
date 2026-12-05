@@ -462,3 +462,49 @@ Skill 发现按分类目录走：`<skills.path>/public/<skill 名>/SKILL.md`
 | Skill | `PUT /api/skills/{name}` | 写 `extensions_config.json` 的 skills 段并失效提示缓存 |
 
 三者都不需要重启网关。
+## 15. 绑定与可观测性的运行时事实
+
+### 15.1 MCP 与 Skill 是两层，Agent 白名单只是其中一层
+
+- `AgentConfig.mcp_plugins` / `AgentConfig.skills` 是**可见性**白名单。
+- `extensions_config.json` 的 `mcpServers.<id>.enabled` 与 `skills.<name>.enabled`
+  是**部署启停状态**。
+- `selected_mcp_server_names` 与 `_available_skill_names` 都只从**启用**的条目里匹配，
+  所以白名单指向一个已停用的条目时，结果是空集——**静默失效，不报错**。
+
+平台因此在发布前做校验，把静默失效变成明确报错。
+
+### 15.2 Skill 正文不是默认进提示词的
+
+DeerFlow 的 skill 有两条注入路径：
+
+| 路径 | 触发 | 注入内容 |
+| --- | --- | --- |
+| 斜杠激活 | 用户输入 `/skill-name` | `<slash_skill_activation>` + 完整 `<skill>` 正文 |
+| 元数据 | 普通轮次 | `<available_skills>` 里的**名字与描述** |
+
+所以普通轮次里模型只看到 skill 的名字和描述，正文要靠 `describe_skill` 工具取
+（`skills.deferred_discovery` 打开时连描述都不注入，只留 `<skill_index>`）。
+验证 skill 绑定是否生效，要看**可见集合**（`available_skills`）或模型列出的 skill 名，
+而不是指望正文出现在提示词里。
+
+### 15.3 网关采纳传入的 X-Trace-Id
+
+`backend/app/gateway/trace_middleware.py` 用 `request_trace_context(incoming_trace_id)`，
+而 `request_trace_context` 明确「*trace_id* 是传入的 `X-Trace-Id`；缺失或不可用才换成新生成的」。
+
+但 **run** 那一层的 trace id 是 `ensure_trace_id()` 自己生成的，并且**刻意不读**调用方
+在 `config["metadata"]` 里塞的值：
+
+> A `deerflow_trace_id` the caller sent in `config["metadata"]` is overwritten
+> rather than read: honouring it would let the persisted run disagree with the
+> `X-Trace-Id` and the log lines the same request already produced.
+
+结论：**靠请求头传播，不靠 metadata**。控制面把 trace id 放在 `X-Trace-Id` 里发过去，
+整条请求（run、事件、日志、audit）就共用同一个 id。
+
+### 15.4 CSRF 双提交保护覆盖内部调用
+
+状态变更路由要求 `csrf_token` cookie 与 `X-CSRF-Token` 头同时存在且一致，
+内部令牌**不豁免**。控制面因此用一个服务账号登录一次拿到 cookie，
+在状态变更调用上回带该 cookie 与头。

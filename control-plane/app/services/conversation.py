@@ -13,7 +13,15 @@ from app.deerflow.client import DeerFlowClient, DeerFlowError
 
 
 class ConversationError(RuntimeError):
-    """A conversation could not be completed."""
+    """A conversation could not be completed.
+
+    ``thread_id`` is kept on the error when the thread already existed, so a
+    failed run can still be traced back to its runtime events.
+    """
+
+    def __init__(self, message: str, *, thread_id: str | None = None) -> None:
+        super().__init__(message)
+        self.thread_id = thread_id
 
 
 def extract_text(content: Any) -> str:
@@ -91,14 +99,16 @@ async def run_conversation(
     try:
         state = await client.run_wait(resolved_thread_id, payload)
     except DeerFlowError as exc:
-        raise ConversationError(f"run failed: {exc}") from exc
+        raise ConversationError(f"run failed: {exc}", thread_id=resolved_thread_id) from exc
 
     status = state.get("status") or "completed"
     error = state.get("error")
     reply = extract_reply(state)
 
     if status == "error" and not reply:
-        raise ConversationError(f"run failed: {error or 'unknown error'}")
+        raise ConversationError(
+            f"run failed: {error or 'unknown error'}", thread_id=resolved_thread_id
+        )
 
     return {
         "thread_id": resolved_thread_id,

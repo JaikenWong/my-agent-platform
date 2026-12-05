@@ -87,7 +87,12 @@ make help         # 全部目标
 **Skill 中心**、**模型**、**可观测性**。
 
 创建 Agent 走分步向导：**选模型 → 写提示词 → 挂 MCP 与 Skill → 确认**，
-最后一步直接写入平台目录并发布到 DeerFlow。
+最后一步直接写入平台目录并发布到 DeerFlow。绑定建完还能改——Agent 抽屉里的
+「编辑绑定」改完会重新发布。
+
+绑定不是写进定义就算数：DeerFlow 的 MCP 与 Skill 都是「白名单 × 部署启停状态」
+取交集，所以平台在发布前会校验，对不上的绑定直接拒绝发布，而不是发一个
+用不了所选能力的 Agent。
 
 可观测性页按 trace 聚合调用链：控制面 API 调用、DeerFlow 的 run 摘要，
 以及运行时事件（`run.start` / `llm.ai.response` / `llm.tool.result` / `run.end`）。

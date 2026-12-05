@@ -440,6 +440,7 @@ select option { background: var(--panel-2); color: var(--text); }
 }
 .pick:hover { border-color: var(--border-strong); }
 .pick.on { border-color: var(--primary); background: rgba(8,90,252,.1); }
+.pick.off { opacity: .5; cursor: not-allowed; }
 .pick-box {
   width: 16px; height: 16px; flex: none; border-radius: 4px;
   border: 1px solid var(--border-strong); background: transparent;
