@@ -1,0 +1,339 @@
+# DeerFlow 2.0 集成事实清单
+
+> 核验基准：`bytedance/deer-flow` commit `3d02b936`（2026-12-05），MIT 许可。
+> 本文所有结论来自源码阅读，非文档转述。路径均相对 DeerFlow 仓库根目录。
+
+## 0. 一句话结论
+
+DeerFlow 2.0 已经提供了 Agent 平台所需的**定义面**（Agent 定义 CRUD）、**扩展面**
+（middleware / MCP / skill / 模型配置）、**身份面**（OIDC + user_id 分桶）与
+**部署面**（Helm chart + K8s 沙箱 provisioner）。
+平台的工作是加租户维度、加目录、加配额——**不是重写 harness**。
+
+## 1. Agent 定义面
+
+### 1.1 存储模型
+
+```
+backend/packages/harness/deerflow/config/agents_config.py   -> AgentConfig, AgentModelSettings
+backend/packages/harness/deerflow/persistence/agents/base.py  -> AgentStore 抽象
+backend/packages/harness/deerflow/persistence/agents/file.py -> FileAgentStore
+backend/packages/harness/deerflow/persistence/agents/sql.py  -> SqlAgentStore
+backend/packages/harness/deerflow/persistence/agents/model.py-> AgentRow (ORM)
+```
+
+`AgentRow` 表结构（`agents`）：
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | String(64) PK | uuid4 hex 代理主键 |
+| `user_id` | String(64), index | 租户归属维度 |
+| `name` | String(128) | 小写 |
+| `config` | JSON | **完整 AgentConfig 文档**（不含 name） |
+| `soul` | Text | SOUL.md 内容 |
+| `created_at` / `updated_at` | timestamptz | |
+
+唯一约束：`uq_agents_user_name (user_id, name)`。
+
+`config` 存成单个 JSON 文档而非拆列，是上游的有意设计：新增 AgentConfig 字段
+无需迁移即可透传。平台不要试图按列去读这张表。
+
+### 1.2 AgentConfig 字段全表
+
+来源：`config/agents_config.py` 的 `AgentConfig`。
+
+| 字段 | 类型 | 语义 |
+| --- | --- | --- |
+| `name` | str | 代理名，`^[A-Za-z0-9-]+$`，落盘转小写 |
+| `display_name` | AgentDisplayName? | Unicode 显示名，`name` 才是稳定标识 |
+| `description` | str | 描述 |
+| `model` | str? | 指向 config.yaml 的 model profile 名 |
+| `tool_groups` | list[str]? | 工具组白名单（None=全量，[]=禁用） |
+| `skills` | list[str]? | skill 白名单（None=全量，[]=禁用） |
+| `mcp_plugins` | list[str]? | MCP installation ID 白名单 |
+| `knowledge_scope` | KnowledgeScope? | 默认 RAGFlow 作用域 |
+| `allowed_subagents` | list[str]? | 子 Agent 白名单 |
+| `model_settings` | AgentModelSettings? | {temperature, max_tokens}，extra=forbid |
+| `thinking_enabled` | bool? | 思考模式默认 |
+| `reasoning_effort` | "low"/"medium"/"high"? | 推理强度默认 |
+| `memory_enabled` | bool | 是否启用记忆，默认 True |
+| `github` | GitHubAgentConfig? | GitHub webhook 绑定（非受管字段） |
+
+`soul`（SOUL.md）**不在** AgentConfig 里，是独立文件/列——这是平台投影时最容易搞错的一点。
+
+### 1.3 HTTP API
+
+`backend/app/gateway/routers/agents.py`，前缀 `/api/agents`：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/agents` | 列出当前用户的 Agent |
+| GET | `/api/agent-tool-groups` | 列出可用的工具组名 |
+| GET | `/api/agents/check?name=` | 名称可用性，返回 `{available, name}` |
+| POST | `/api/agents` | 创建 |
+| GET | `/api/agents/{name}` | 读取（含 soul） |
+| PUT | `/api/agents/{name}` | 更新 |
+| DELETE | `/api/agents/{name}` | 删除 |
+| POST | `/api/agents/import` | 导入 Agent 包 |
+| GET | `/api/agents/{name}/export` | 导出 Agent 包 |
+
+**整个 API 由 `agents_api.enabled` 开关控制，默认 false**（`config/agents_api_config.py`）。
+生产环境必须显式开启，且只对控制面网络开放。
+
+Agent 包格式：`{"format": "deerflow.custom-agent", "version": 1, "agent": {...}}`，
+`extra="forbid"`，不含部署绑定与运行时状态。
+
+更新语义要点：受管字段由 `MANAGED_AGENT_CONFIG_FIELDS` 定义，其余字段（如 `github`）
+通过 `preserve_non_managed_fields` 原样保留。平台**不要**整体重写 config 文档。
+
+## 2. 身份与租户面
+
+`backend/packages/harness/deerflow/runtime/user_context.py`：
+
+- `bind_authenticated_user(user_id)`：**宿主认证边界**专用。文档明确要求
+  「never derive this value from run context, configuration, request parameters or model input」。
+- `resolve_runtime_user_id(runtime)`：工具/中间件取当前用户的**唯一权威入口**，解析顺序为
+  `runtime.server_info.user.identity` -> `configurable.langgraph_auth_user_id` ->
+  `runtime.context["user_id"]` -> ContextVar -> `DEFAULT_USER_ID`。
+  上游明确要求持久化用户态的工具必须调它，而不是直接用 `get_effective_user_id()`。
+- `make_safe_user_id`：字符集归一化，LangGraph 身份（常为邮箱）-> DeerFlow 目录名。
+
+**平台做法**：租户映射为 `make_safe_user_id(f"{tenant_id}:{user_id}")`，
+结果缓存；平台中间件用 `resolve_runtime_user_id` 取值，不用别的路径。
+
+## 3. 认证面
+
+`backend/app/gateway/auth/`：
+
+- `oidc.py`：provider-agnostic OIDC。RFC 8414 discovery + JWKS，**对 issuer 做固定校验**
+  （拒绝被篡改的 discovery 文档），支持 endpoint override、metadata 缓存、JWKS 缓存。
+- `jwt.py` + `config.py`：本地 JWT，`AUTH_JWT_SECRET` 必填项（未设时自动生成并写入
+  `.jwt_secret`，多副本共享 runtime home 时会收敛到同一密钥）。
+- `pat.py`：个人访问令牌。
+- `providers.py` / `local_provider.py`：本地用户库（`users` 表在共享持久化库中）。
+
+**平台做法**：control-plane 充当 OIDC Provider，DeerFlow 自行校验 -> `bind_authenticated_user`。
+零 fork 可行。
+
+## 3.1 授权面（平台必须知道的前提）
+
+`backend/app/gateway/authz.py` + `config/authorization_config.py`：
+
+- 路由用 `@require_permission("resource", "action", owner_check=True)` 声明式鉴权。
+- 权限集合（`_ALL_PERMISSIONS`）含 `agents:read`、`agents:write`、`threads:read/write/delete`、
+  `runs:create/read/cancel`、`memory:read/write`、`projects:read/write/delete`——
+  与平台侧的 RBAC 模型可以直接对齐。
+- **`AuthorizationConfig.enabled` 默认是 False**。关闭时
+  `resolve_route_permissions` 直接返回全部权限，**网关自带的 RBAC 等于空操作**。
+- 开启后由 `provider`（类路径）逐个评估 `resource:action`；`fail_closed` 默认 True。
+- 内部调用方（`system_role="internal"`）的 role 会被置空，改用 `default_role`（默认 "user"），
+  因此开启授权后内部调用**不会**自动获得全部权限。
+
+**平台结论**：要么开启 DeerFlow 的授权并提供 provider，要么明确接受
+「所有授权都由控制面负责」。后者更简单，且数据隔离（`user_id` 分桶）不受影响，
+但必须保证 Gateway 的 `/api/*` 在网格内只对控制面开放（见 Istio AuthorizationPolicy）。
+
+## 4. 模型面
+
+`backend/packages/harness/deerflow/config/model_config.py`、`managed_models.py`、
+`managed_model_providers.py`：
+
+- `models[]`（config.yaml）：静态 profile，`use` 为 LangChain 类路径。
+  关键字段 `context_window`（总上下文容量，驱动百分比指示与摘要阈值）、
+  `supports_thinking` / `supports_vision` / `supports_reasoning_effort`、
+  `when_thinking_enabled/disabled`（extra_body 切换）、
+  `pricing`（每百万 token 单价，**全模型必须同币种**，混合币种会禁用成本报表）。
+- `ManagedModel`：管理员动态维护的加密目录，本地密钥存于 runtime home。
+  字段 `provider` / `model` / `base_url` / `api_key` / `context_window` / `reasoning`。
+  `provider` 取值由 `managed_model_providers.py` 校验。
+- `request_admission`：进程级 RPM 限流（`requests_per_minute` + `group`），
+  429 的 `Retry-After` 也会让同组冷却。**进程内，非集群配额**。
+
+已核验厂商类路径：`langchain_openai:ChatOpenAI`、`langchain_anthropic:ChatAnthropic`、
+`langchain_deepseek:ChatDeepSeek`、`deerflow.models.gemini`、`patched_minimax`、
+`patched_stepfun`、`patched_mimo`、`patched_openai`、`patched_deepseek`、
+`vllm_provider`、`mindie_provider`、`claude_provider:ClaudeChatModel`、
+`openai_codex_provider:CodexChatModel`。
+
+## 5. 扩展面（平台注入点）
+
+### 5.1 配置声明式 middleware
+
+`config/extensions_config.py` 的 `ConfiguredMiddlewareSpec`：
+`class`（`module.path:ClassName`）、`kwargs`（必须是 JSON 类型）、
+`apply_to`（`both` | `lead` | `subagent`），`extra="forbid"`。
+
+`agents/middlewares/configured_extensions.py` 的 `load_configured_extension_middlewares()`
+负责实例化，导入/属性/子类校验统一走 reflection resolver，构造失败直接报错。
+
+config.yaml 写法：
+
+```yaml
+extensions:
+  middlewares:
+    - class: platform_middlewares.tenant_guard:PlatformTenantMiddleware
+      apply_to: lead
+      kwargs:
+        control_plane_url: http://platform-control-plane:8080
+```
+
+**这是平台租户/配额/审计中间件的标准注入位**。
+
+### 5.2 SDK 工厂
+
+`agents/factory.py` 的 `create_deerflow_agent(model, tools, *, system_prompt, middleware,
+features, extra_middleware, plan_mode, state_schema, checkpoint_channel_mode,
+checkpoint_snapshot_frequency, checkpointer, name, subagent_runtime, pii_redaction_config)`。
+
+要点：
+- **纯参数**，不读 YAML、不装进程级全局依赖。
+- `middleware` 是全量接管，与 `features` / `extra_middleware` 互斥。
+- `extra_middleware` 支持 `@Next` / `@Prev` 锚点插入；锚点冲突、循环依赖会报错。
+- `ClarificationMiddleware` 必须永远在最后——插入逻辑会自动把它顶回末尾。
+
+### 5.3 RuntimeFeatures 与 middleware 链
+
+`agents/features.py` 的 `RuntimeFeatures` 是声明式开关：
+`sandbox` / `guardrail` / `summarization` / `auto_title` / `memory` / `vision` /
+`subagent` / `loop_detection` / `token_budget`。值为 `False` 跳过、`True` 用内置实现、
+`AgentMiddleware` 实例则整体替换。
+
+`_assemble_from_features` 的内置链顺序：
+
+```
+0-2  ThreadData -> Uploads -> Sandbox
+3    DanglingToolCall
+4    Guardrail（需自定义实例）
+5    ToolErrorHandling
+5a   DurableContext
+5b   SystemMessageCoalescing
+6    Summarization（需自定义实例）
+7    Todo（plan_mode）
+8    Title（auto_title）
+9    Memory
+10   ViewImage（vision）
+11   SubagentLimit（subagent）
+12   LoopDetection
+13   TokenBudget
+13a  ModelContentCompatibility
+14   Clarification（永远最后）
+```
+
+配置声明的扩展 middleware 在尾部之前插入。
+
+### 5.4 扩展 API 包
+
+`backend/packages/extension-api/deerflow_extension_api/`：
+`assembly`（`AgentAssemblyDescriptor`、`MiddlewareDescriptor`、`ToolDescriptor`、
+`canonical_hash`）、`plugins`、`contracts`、`runtime_bridge`、`host_capabilities`、
+`placement`、`provenance`、`run_evidence`、`state`、`compaction` 等。
+
+`assembly_descriptor.py` 的设计值得平台借鉴：**描述符只做 hash 不做拷贝**，
+用于比较两个 Agent 的行为身份（最终模型、渲染后的 prompt、工具授权、middleware 顺序）。
+平台做 Agent 版本 diff 时可以直接用这套，而不是自己 diff 原始 config。
+
+## 6. MCP 与 Skill
+
+`extensions_config.json`（示例见仓库根目录同名字面）：
+
+```json
+{
+  "middlewares": [],
+  "mcpInterceptors": ["pkg.mod:build_auth_interceptor"],
+  "mcpServers": { "<id>": { ... } },
+  "skills": {}
+}
+```
+
+mcpServer 条目字段：`enabled`、`type`（`stdio` | `http` | `sse`）、
+`command`/`args`/`env`（stdio）或 `url`/`headers`（http/sse）、
+`tool_name_prefix`、`session_init_timeout`、`tool_call_timeout`、`description`、
+`routing{mode,priority,keywords}`（软提示）、
+`tools.<tool>.routing`、`task_toolsets[{name,submit_tool,status_tool,cancel_tool}]`。
+
+**热重载**：CONFIGURATION.md 明确该文件按路径与内容签名校验后重读，
+「uvicorn workers and multi-instance Pods sharing one volume converge without a restart」。
+文件缺失或写入不完整时保留上一份配置。这正是平台下发目录的主通道。
+
+MCP 实现：`mcp/client.py`、`mcp/session_pool.py`、`mcp/oauth_store.py`、
+`mcp/user_scoped_auth.py`、`mcp/personal_access.py`、`mcp/interceptors.py`、
+`mcp/tasks/`（后台任务契约）。HTTP 路由见 `routers/mcp.py`（1712 行）、
+`routers/personal_mcp.py`、`routers/mcp_agent_auth.py`、`routers/mcp_user_oauth.py`。
+
+Skill 实现：`skills/`（`parser`、`catalog`、`installer`、`projection`、
+`security_scanner`、`security_static_scanner`、`review/`、`mutations/`），
+路由见 `routers/skills.py`、`routers/skill_mutations.py`。
+
+## 7. 沙箱面
+
+见 architecture.md 第 8.1 节。补充：
+
+- provider 基类：`sandbox/sandbox_provider.py`；本地实现 `sandbox/local/local_sandbox_provider.py`。
+- 社区 provider 位于 `community/`（aio_sandbox、e2b_sandbox、vefaas_sandbox、opensandbox、
+  boxd_sandbox、boxlite、tenki）。
+- **K8s 沙箱 = `docker/provisioner/`**：一个独立 FastAPI 服务（:8002），
+  通过 K8s API 为每个任务创建 Pod + Service；`/api/*` 需 `X-API-Key`，
+  匹配 `PROVISIONER_API_KEY`（为空时恒 401）。
+- 沙箱网络策略：`network.mode` = `open` | `isolated` | `allowlist`，
+  `approval` = `deny` | `prompt`，私有/回环/链路本地/组播/云元数据地址一律拒绝。
+- 多实例共享容器后端时，`ownership.type` 必须为 `redis`，否则实例间会互毁容器。
+
+## 8. 部署物
+
+- `deploy/helm/deer-flow/`：官方 Helm chart。values 顶层键：
+  `namespace`、`image`、`gateway`、`frontend`、`nginx`、`provisioner`、
+  `postgresql`、`redis`、`persistence`、`skills`、`secrets`、`existingSecret`、
+  `existingAppSecret`、`ingress`、`config`（config.yaml 原文）、
+  `extensionsConfig`（extensions_config.json 原文）。
+  **平台应基于这个 chart 做 overlay，而不是重写部署。**
+- `deploy/`：docker-compose 若干变体（dev / postgres / cli-auth / dood / openviking）。
+- `docker/`：`provisioner`、`nginx`、`sandbox-network-proxy`、`lark-cli-broker`。
+
+## 9. 运行时限制与可观测性
+
+| 项 | 值/位置 | 平台含义 |
+| --- | --- | --- |
+| `recursion_limit` | 默认 100 | LangGraph super-step 预算 |
+| `max_recursion_limit` | 默认 1000 | 硬上限，客户端请求不得越过 |
+| `token_budget` | max_tokens / warn_threshold / hard_stop_threshold | harness 层熔断 |
+| `llm_call.max_concurrent_calls` | 与 admission 独立 | 并发槽位 |
+| `X-Trace-Id` | 全链路响应头 | 平台用量与审计的关联键 |
+| Monocle tracing | 环境变量开启 | LangSmith / Langfuse 同构 |
+| `config_version` | 示例为 69 | `make config-upgrade` 合并新字段 |
+
+## 10. Channel
+
+`backend/app/channels/`：`telegram`、`slack`、`feishu`、`wecom`、`wechat`、
+`dingtalk`、`discord`、`qq`、`github`、`buzz`。
+配套 `manager.py`、`base.py`、`service.py`、`message_bus.py`、`dedupe_store.py`、
+`run_policy.py`、`allowed_users.py`、`runtime_config_store.py`。
+
+## 11. 知识库
+
+- Agent 级：`AgentConfig.knowledge_scope`（RAGFlow 作用域）+ `knowledge_scope.py` +
+  `gateway/knowledge_scope_admission.py`。
+- 路由：`routers/knowledge.py`。
+- 契约：`contracts/knowledge_sources.v1.json`。
+- 社区集成：`community/ragflow/`、`community/lightrag/`。
+  检索侧另有 Qdrant / Milvus / VikingDB / MOI / Dify 等（社区目录中可见 ragflow、lightrag）。
+
+## 12. 平台自研清单（反清单）
+
+**平台不写这些**：
+
+- Agent 编排引擎、LangGraph 图、sub-agent 调度 —— DeerFlow 已有
+- 会话/流式/checkpoint 机制 —— DeerFlow 已有
+- 沙箱调度器 —— DeerFlow provisioner 已有
+- MCP 客户端、skill 加载器 —— DeerFlow 已有
+- 模型厂商适配层 —— DeerFlow 已有（LangChain 类路径）
+- OIDC/JWT 校验 —— DeerFlow 已有
+
+**平台要写这些**：
+
+- 租户、成员、RBAC、配额、审计
+- Agent 定义的产品化模型（可见性、版本、发布流程）与到 AgentConfig 的投影
+- 模型 / MCP / Skill 目录，以及到 `config.yaml` / `extensions_config.json` 的下发链路
+- 租户中间件（守卫、配额、审计）
+- Console（创建器、目录、配额看板）
+- 知识库 / Channel / A2A 的适配层
+- K8s overlay + Istio 策略

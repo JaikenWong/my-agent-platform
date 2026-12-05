@@ -1,0 +1,10 @@
+# Strict mTLS across the whole namespace. The gateway, the control plane and
+# the provisioner must all present service identities.
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: agent-platform
+spec:
+  mtls:
+    mode: STRICT

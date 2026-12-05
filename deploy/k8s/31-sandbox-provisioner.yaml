@@ -1,0 +1,100 @@
+# The DeerFlow sandbox provisioner creates one Pod per task. It needs RBAC
+# to create pods and services in its own namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sandbox-provisioner
+  namespace: agent-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-provisioner
+  namespace: agent-platform
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log", "pods/status"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-provisioner
+  namespace: agent-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-provisioner
+    namespace: agent-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sandbox-provisioner
+  namespace: agent-platform
+  labels:
+    app: sandbox-provisioner
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sandbox-provisioner
+  template:
+    metadata:
+      labels:
+        app: sandbox-provisioner
+    spec:
+      serviceAccountName: sandbox-provisioner
+      containers:
+        - name: provisioner
+          image: ghcr.io/bytedance/deer-flow:latest
+          args: ["serve-provisioner"]
+          ports:
+            - name: http
+              containerPort: 8002
+          env:
+            # Every /api/* request needs this key. An empty value makes the
+            # provisioner answer 401 to everything, so it is mandatory.
+            - name: PROVISIONER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: provisioner-api-key
+            - name: SANDBOX_SERVICE_TYPE
+              value: ClusterIP
+            - name: SANDBOX_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-provisioner
+  namespace: agent-platform
+spec:
+  selector:
+    app: sandbox-provisioner
+  ports:
+    - name: http
+      port: 8002
+      targetPort: http

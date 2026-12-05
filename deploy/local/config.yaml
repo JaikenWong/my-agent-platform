@@ -1,0 +1,32 @@
+# Minimal DeerFlow config for local development.
+config_version: 69
+log_level: info
+
+agents_api:
+  enabled: true
+
+database:
+  backend: postgres
+  url: $DATABASE_URL
+
+agent_storage:
+  backend: db
+
+sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+  allow_host_bash: false
+
+token_usage:
+  enabled: true
+
+recursion_limit: 100
+max_recursion_limit: 1000
+
+models: []
+
+extensions:
+  middlewares:
+    - class: platform_middlewares.tenant_guard:PlatformTenantGuardMiddleware
+      apply_to: both
+      kwargs:
+        denied_tool_prefixes: []

@@ -1,0 +1,46 @@
+"""Control plane configuration.
+
+Every value can be overridden by an environment variable with the
+PLATFORM_ prefix, e.g. PLATFORM_DEERFLOW_BASE_URL.
+"""
+
+from __future__ import annotations
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="PLATFORM_", env_file=".env", extra="ignore")
+
+    # --- Identity -----------------------------------------------------------
+    # Signing key for the internal JWT the platform issues to DeerFlow.
+    # Must match DeerFlow's AUTH_JWT_SECRET.
+    jwt_secret: str = Field(default="", description="Shared with DeerFlow's AUTH_JWT_SECRET")
+    token_ttl_seconds: int = 300
+
+    # --- Datastore ----------------------------------------------------------
+    database_url: str = Field(default="postgresql+asyncpg://platform:platform@localhost:5432/platform")
+
+    # --- DeerFlow -----------------------------------------------------------
+    deerflow_base_url: str = Field(default="http://localhost:2026")
+    deerflow_timeout_seconds: float = 30.0
+    # DeerFlow's /api/agents surface is gated by agents_api.enabled.
+    deerflow_agents_api_enabled: bool = Field(
+        default=True,
+        description="Fail fast on startup when the DeerFlow agents API is disabled.",
+    )
+
+    # --- Identity mapping ---------------------------------------------------
+    user_id_namespace: str = Field(default="platform", description="Prefix for derived DeerFlow user ids.")
+
+    # --- Runtime ------------------------------------------------------------
+    log_level: str = Field(default="info")
+    environment: str = Field(default="development")
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+settings = Settings()

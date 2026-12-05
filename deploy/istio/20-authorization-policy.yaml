@@ -1,0 +1,43 @@
+# Network-level tenant isolation.
+#
+# The DeerFlow gateway exposes the agent management API (agents_api.enabled),
+# which reads and writes agent definitions and SOUL.md. Only the control
+# plane may call it -- browsers and the console talk to the control plane,
+# never to the gateway directly.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: gateway-only-control-plane
+  namespace: agent-platform
+spec:
+  selector:
+    matchLabels:
+      app: deerflow-gateway
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/agent-platform/sa/platform-control-plane"
+      to:
+        - operation:
+            paths: ["/api/*", "/health", "/docs", "/openapi.json"]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: control-plane-ingress
+  namespace: agent-platform
+spec:
+  selector:
+    matchLabels:
+      app: platform-control-plane
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/agent-platform/sa/platform-console"
+      to:
+        - operation:
+            paths: ["/platform/*", "/healthz", "/readyz"]

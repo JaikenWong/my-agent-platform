@@ -1,0 +1,47 @@
+# Route external traffic to the console and the control plane, and allow a
+# canary rollout of a new gateway revision.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: platform-ingress
+  namespace: agent-platform
+spec:
+  hosts:
+    - platform.example.com
+  gateways:
+    - platform-gateway
+  http:
+    - match:
+        - uri:
+            prefix: /api/
+      route:
+        - destination:
+            host: platform-control-plane
+            port:
+              number: 8080
+    - route:
+        - destination:
+            host: platform-console
+            port:
+              number: 3000
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: deerflow-gateway-canary
+  namespace: agent-platform
+spec:
+  hosts:
+    - deerflow-gateway
+  http:
+    - route:
+        - destination:
+            host: deerflow-gateway
+            port:
+              number: 2026
+          weight: 90
+        - destination:
+            host: deerflow-gateway-canary
+            port:
+              number: 2026
+          weight: 10

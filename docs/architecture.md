@@ -1,0 +1,411 @@
+# my-agent-platform 架构设计
+
+> 状态：v1 设计基线（2026-12）
+> 决策依据：DeerFlow 2.0 源码核验（commit `3d02b936`），详见 [deerflow-integration.md](deerflow-integration.md)
+
+## 1. 目标与范围
+
+做一个多租户 Agent 平台，让用户通过配置（提示词、工具、MCP、Skill、模型）创建 Agent，
+Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框架，而是
+**DeerFlow 之上的产品化控制面**。
+
+明确不做的：
+
+- 不 fork、不魔改 DeerFlow 源码（关键约束，决定了下面所有设计）
+- 不自建 Agent 编排引擎（不写 LangGraph 图，不实现 sub-agent 调度）
+- 不自建沙箱调度器（复用 DeerFlow 的 sandbox provider，含 Kubernetes 模式）
+
+## 2. 总体架构
+
+### 2.1 组件与职责
+
+| 组件 | 技术 | 职责 | 是否本平台自研 |
+| --- | --- | --- | --- |
+| `platform-console` | Next.js | Agent 创建器、模型/MCP/Skill 目录、配额看板 | 是 |
+| `platform-control-plane` | FastAPI + Postgres | 租户/RBAC、Agent 注册表、目录、配置下发、配额计量、审计 | 是 |
+| `deerflow-gateway` | 原生 DeerFlow | Agent 定义 CRUD、执行运行时、沙箱、记忆、子 Agent | **否，直接复用** |
+| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 是 |
+| `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、审计埋点 | 是（以插件注入） |
+
+### 2.2 关键数据流
+
+```
+用户创建 Agent
+   |
+   +-> control-plane: 校验 -> 写入 Postgres 的平台 schema
+   |                    -> 生成 DeerFlow AgentConfig 文档
+   |                    -> 调用 DeerFlow Gateway  POST /api/agents
+   |
+   +-> DeerFlow Gateway: 落 AgentConfig + SOUL.md
+                           （agent_storage.backend=db 时直接写共享 agents 表）
+
+用户发起对话
+   |
+   +-> control-plane: 鉴权 -> 解析 tenant/user -> 签发平台 JWT
+   |
+   +-> DeerFlow Gateway: OIDC/JWT 验证 -> bind_authenticated_user(user_id)
+   |                       -> 按 (user_id, agent_name) 载入 AgentConfig
+   |                       -> 组装 middleware 链（含注入的租户中间件）
+   |                       -> 拉起沙箱 -> 执行
+   |
+   +-> 流式事件回传 control-plane -> console
+```
+
+### 2.3 为什么是「包裹 Gateway」而不是「自建 Runtime」
+
+核验后有三个决定性事实（详见集成清单）：
+
+1. `create_deerflow_agent()` 是**纯参数 SDK 工厂**——不读 YAML、不依赖进程级全局状态。
+   自建 Runtime 确实可行，但意味着要自己接管会话、流式、checkpoint、沙箱生命周期，
+   等于重写 DeerFlow 的一半。
+2. DeerFlow **自带完整 Agent 定义 CRUD API**（`/api/agents`），字段覆盖了
+   prompt / tools / MCP / skill / 模型行为，平台要做的只是加租户维度。
+3. `agent_storage.backend=db` 让 Agent 定义落 Postgres，**跨节点共享**——
+   Gateway 写、graph 子进程读，多副本部署天然一致。
+
+结论：平台做控制面，Gateway 做执行面，中间用 DeerFlow 已有的 API 与扩展点连接。
+代价是接受 DeerFlow 的运行时语义（沙箱模型、middleware 链、checkpoint 机制），
+收益是上游可升级、平台代码不背着 harness 的复杂度。
+
+## 3. 租户模型与身份映射
+
+### 3.1 实体
+
+```
+Tenant (组织)
+  +-- User (成员)
+        +-- Agent (自定义 Agent 定义)
+              +-- Conversation / Thread
+```
+
+平台侧用 Postgres 独立 schema 承载租户、成员、RBAC、配额。
+**不**复用 DeerFlow 的 `agents` 表存平台元数据——那张表的 owner 是 DeerFlow，
+平台的数据另起 schema，避免上游升级时冲突。
+
+### 3.2 身份映射（零 fork 的关键）
+
+DeerFlow 的租户隔离基础是 `user_id`：Agent 定义按 `(user_id, name)` 唯一，
+内存、上传物、子 Agent 目录都按 `user_id` 分桶。
+
+映射规则：
+
+```
+deerflow_user_id = make_safe_user_id(f"{tenant_id}:{user_id}")
+```
+
+- `make_safe_user_id` 是 DeerFlow 自带的字符集归一化（`runtime/user_context.py`），
+  平台不自己实现，直接复用，避免两边归一化规则漂移。
+- 映射结果写入平台映射表，**由 control-plane 计算并缓存**，
+  不在每次请求里重复推导。
+
+### 3.3 认证链路
+
+DeerFlow 原生支持 provider-agnostic OIDC（RFC 8414 discovery + JWKS，
+且对 issuer 做固定校验）与本地 JWT（`AUTH_JWT_SECRET`）。
+
+因此：
+
+- 平台 control-plane 充当 **OIDC Provider**（或把用户的 IdP 元数据透传给 DeerFlow），
+  DeerFlow 自行校验并 `bind_authenticated_user()`，**无需任何 patch**。
+- 平台也可直接用共享 `AUTH_JWT_SECRET` 签发内部 JWT，走 DeerFlow 的本地 JWT 校验。
+  多副本部署必须显式设置该环境变量，不能依赖自动生成的 `.jwt_secret`。
+
+### 3.4 隔离的四层叠加
+
+| 层 | 机制 | 失效时的表现 |
+| --- | --- | --- |
+| 身份 | OIDC/JWT -> `user_id` | 未认证请求无法解析用户上下文 |
+| 存储 | `agents` 表 `(user_id, name)` 唯一约束 | 跨租户读他人 Agent 变成 404 |
+| 运行时 | 注入的租户中间件 | 越权调用被拒绝并计入审计 |
+| 网络 | Istio AuthorizationPolicy | 非授权服务间调用被拒绝 |
+
+单层都不够：例如去掉运行时中间件后，跨租户读仍被存储层挡住；但如果未来某条路径
+绕过 `user_id` 解析（例如内部 CLI），网络层与中间件是兜底。
+
+## 4. Agent 定义模型
+
+### 4.1 平台侧模型 vs DeerFlow 侧模型
+
+平台维护自己的 Agent 定义（面向用户、面向产品），在发布时**投影**为 DeerFlow 的
+`AgentConfig` + `SOUL.md`。两者不是同一个 schema。
+
+| 平台概念 | 投影到 DeerFlow |
+| --- | --- |
+| `name` | `AgentConfig.name`（小写，^`[A-Za-z0-9-]+$`） |
+| `system_prompt` | `SOUL.md` 内容（**独立文件**，不是 config 字段） |
+| `instructions` / 补充约束 | `lead_prompt_overlay.prepend/append` |
+| `model.ref` | `AgentConfig.model`（指向 config.yaml 里的 model profile 名） |
+| `model.overrides` | `AgentConfig.model_settings{temperature,max_tokens}`、`thinking_enabled`、`reasoning_effort` |
+| `tools.groups` | `AgentConfig.tool_groups` |
+| `mcp.installations` | `AgentConfig.mcp_plugins` |
+| `skills.enabled` | `AgentConfig.skills` |
+| `subagents.allowed` | `AgentConfig.allowed_subagents` |
+| `knowledge.scope` | `AgentConfig.knowledge_scope` |
+| `runtime.memory_enabled` | `AgentConfig.memory_enabled` |
+| `limits.token_budget` | `token_budget`（config 级，平台按 Agent 覆写） |
+
+平台额外持有而 DeerFlow 不知道的：租户归属、可见性（私有/租户内共享/平台公开）、
+版本号、发布状态、配额绑定、审计元数据。
+
+### 4.2 生命周期
+
+```
+draft --publish--> published --archive--> archived
+  |                    |
+  +---delete-----------+--> (软删除，保留审计与用量)
+```
+
+- **draft**：只在平台库里存在，未投影到 DeerFlow。
+- **publish**：平台校验通过 -> 调 `POST /api/agents` 投影 -> 记录 DeerFlow 侧名称。
+  失败则发布状态为 failed，平台保留 draft 不受影响。
+- **update**：平台先更新自身库，再调 `PUT /api/agents/{name}`。DeerFlow 的更新面只覆盖
+  「受管字段」，其余字段（当前是 `github`）原样保留——平台不要自行重写整个 config 文档。
+- **archive**：停用投影（可选择从 DeerFlow 删除或仅标记），不再接受新会话。
+
+### 4.3 契约
+
+平台侧 Agent 定义以 [schema/agent-definition.v1.json](../schema/agent-definition.v1.json)
+为准（JSON Schema，`v1` 版本号，`additionalProperties: false`）。控制面与 console
+共用同一份 schema，CI 中做一致性校验。
+
+## 5. 模型与厂商接入
+
+### 5.1 两级模型目录
+
+DeerFlow 有两套模型配置，语义不同，平台要分开用：
+
+| | `config.yaml` 的 `models[]` | `ManagedModel` 加密目录 |
+| --- | --- | --- |
+| 性质 | 静态配置，运维手写 | 管理员动态维护，落加密文件 + 本地密钥 |
+| 字段 | `use` 类路径、`api_base`、`api_key`、`context_window`、`supports_*`、`pricing` | `provider`、`model`、`base_url`、`api_key`、`context_window`、`reasoning` |
+| 变更生效 | 改文件 + 重载 | API 写入，即时 |
+| 适用 | 平台级「官方模型」 | 租户自带模型（BYOK） |
+
+平台策略：
+
+1. **平台模型**：control-plane 以管理员身份写入 DeerFlow `config.yaml` 的 `models[]`，
+   用 `api_key: $ENV_VAR` 形式引用 Secret，密钥不进仓库也不进平台库。
+2. **租户 BYOK 模型**：写入 DeerFlow 的 managed models 目录（加密），租户只能看到自己
+   有权使用的模型；平台不代持、不透传租户密钥到别的服务。
+3. **用户选择**：Agent 定义里只存模型**引用名**，不存 endpoint/key。运行时通过
+   `AgentConfig.model` 解析——DeerFlow 对未知模型名会在创建 Agent 时报 422，
+   平台在发布阶段就先校验，减少运行期才发现的错误。
+
+### 5.2 已核验的厂商接入路径
+
+DeerFlow 通过 LangChain 类路径接厂商，`use` 字段格式为 `module.path:ClassName`。
+已核验可用：
+
+| 厂商 | `use` |
+| --- | --- |
+| OpenAI | `langchain_openai:ChatOpenAI` |
+| Anthropic | `langchain_anthropic:ChatAnthropic` |
+| DeepSeek | `langchain_deepseek:ChatDeepSeek` |
+| Gemini | `deerflow.models.gemini:*` |
+| MiniMax | `deerflow.models.patched_minimax:*` |
+| StepFun | `deerflow.models.patched_stepfun:*` |
+| MiMo | `deerflow.models.patched_mimo:*` |
+| vLLM 自托管 | `deerflow.models.vllm_provider:*` |
+| Claude Code OAuth | `deerflow.models.claude_provider:ClaudeChatModel` |
+| Codex CLI | `deerflow.models.openai_codex_provider:CodexChatModel` |
+
+任意 OpenAI 兼容端点走 `langchain_openai:ChatOpenAI` + `api_base` 即可，
+所以「支持任意厂商」在 DeerFlow 侧不是问题，**平台侧要解决的是密钥管理与配额归属**。
+
+### 5.3 配额与限流
+
+- **进程内 RPM**：DeerFlow 的 `request_admission`（`requests_per_minute` + `group`）
+  是**进程级**的，多副本要按副本数切分额度，不能当成集群配额。
+- **平台侧硬约束**：token 预算由 `token_budget` 配置（`max_tokens`、`warn_threshold`、
+  `hard_stop_threshold`）在 harness 层熔断；平台另在租户中间件里做**集群级**计量与拒流。
+- 两者分工：DeerFlow 管「单次运行别烧穿」，平台管「租户别把集群烧穿」。
+
+## 6. MCP / Skill / 工具接入
+
+### 6.1 MCP
+
+- **注册表在平台**：control-plane 维护租户级 MCP server 目录（含 stdio / http / sse 三类
+  transport、凭据引用、超时、路由偏好）。
+- **下发到 DeerFlow**：写入 `extensions_config.json` 的 `mcpServers`。
+  该文件**支持热重载**——按内容签名校验，多 Pod 共享卷时自动收敛，无需逐 Pod 重启。
+  这正是平台做「目录 -> 运行时」下发的主通道。
+- **按 Agent 收敛**：DeerFlow 的 `AgentConfig.mcp_plugins` 是 MCP installation ID 白名单
+  （`None`=全量，`[]`=禁用），平台用它实现「这个 Agent 只能用这几个 MCP」。
+- **凭据**：平台存引用（Secret 名），不落明文；下发时渲染成 `$ENV_VAR` 形式，
+  由 K8s Secret 注入到 Gateway Pod 的环境变量。
+- **路由**：`mcpServers.<id>.routing{mode,priority,keywords}` 是**软提示**（偏好而非强制），
+  平台不要把它当成硬路由保证。
+
+### 6.2 Skill
+
+- Skill 是 Markdown 定义的能力模块，按需渐进加载。
+- 平台维护 skill 目录与审核态（DeerFlow 侧有 `skill_scan_config`、`skill_mutations`、
+  `contracts/skill_review/*` 可参考），发布后写入 `extensions_config.json` 的 `skills`。
+- Agent 维度用 `AgentConfig.skills` 白名单收敛。
+
+### 6.3 内置工具
+
+用 `AgentConfig.tool_groups` 白名单选择。平台需暴露「有哪些工具组」给用户选——
+DeerFlow 已提供 `GET /api/agent-tool-groups`。
+
+## 7. 未来能力的演进路径
+
+### 7.1 知识库
+
+- DeerFlow 已有 `knowledge_scope`（Agent 级 RAGFlow 作用域）与 `/api/knowledge` 路由，
+  以及 RAGFlow / LightRAG / Qdrant / Milvus 等社区集成。
+- 平台做法：知识库是**租户资源**，平台侧建目录与权限，投影成 `knowledge_scope`。
+  检索质量调参与召回策略留给 DeerFlow，平台不重复实现 RAG 链路。
+
+### 7.2 Channel
+
+- DeerFlow 自带 channel 管理器：Telegram、Slack、飞书、企业微信、微信、钉钉、Discord、QQ、
+  GitHub、Buzz。
+- 平台做法：Channel 连接是**租户资源**，平台侧保存凭据并下发，消息归一化成平台内部事件
+  后再转成 DeerFlow run。Channel 侧需要平台自己的限流与幂等，DeerFlow 的
+  `dedupe_store` / `run_policy` 可作参考但不直接复用为平台语义。
+
+### 7.3 A2A
+
+- A2A（agent-to-agent）需要 Agent 卡片、任务生命周期、推送通知。
+- DeerFlow 侧现成可用的是 OpenAI 兼容的 assistants 兼容层与 run 事件流
+  （`contracts/run_event_stream_contract.json`）。
+- 平台做法：`platform-adapters/a2a` 对外暴露 A2A 协议，内部把 A2A Task 映射成 DeerFlow
+  的 thread + run，用事件流把增量推给对端 Agent。**不**把 A2A 塞进 DeerFlow 内部。
+
+## 8. 运行时与沙箱
+
+### 8.1 沙箱
+
+源码核验后的准确结论：**DeerFlow 没有内置的 Kubernetes sandbox provider**。
+沙箱 provider 是一组可替换实现，用 `sandbox.use` 的类路径指定：
+
+| provider | 用途 |
+| --- | --- |
+| `deerflow.sandbox.local:LocalSandboxProvider` | 本机直接执行，**仅限开发** |
+| `deerflow.community.aio_sandbox:AioSandboxProvider` | all-in-one 容器沙箱，支持本地 Docker / Apple Container / **provisioner 模式** |
+| `deerflow.community.e2b_sandbox:E2BSandboxProvider` | E2B 托管沙箱 |
+| `deerflow.community.vefaas_sandbox:VeFaaSSandboxProvider` | 火山引擎 VeFaaS |
+| `deerflow.community.opensandbox:OpenSandboxProvider` | OpenSandbox |
+| `deerflow.community.boxd_sandbox:BoxdSandboxProvider` / `boxlite` / `tenki` | 其余托管沙箱 |
+
+**K8s 沙箱的正确做法**：DeerFlow 自带 **Sandbox Provisioner**（`docker/provisioner/`，
+FastAPI，监听 :8002）。它通过 K8s API 为每个任务动态创建沙箱 Pod 并配套 Service
+（K8s 内用 ClusterIP，Compose 下用 NodePort），Gateway 通过 `AioSandboxProvider`
+指向它。平台直接复用这一套，不要自造沙箱调度器。
+
+Provisioner 相关的平台义务：
+
+- 所有 `/api/*` 需要 `X-API-Key` 匹配 `PROVISIONER_API_KEY`；**该值为空时一律返回 401**，
+  平台必须在部署时强制设置，不能留空依赖默认值。
+- 沙箱 Pod 的资源配额（CPU/内存/临时存储）与探针由 provisioner 按 Pod 模板创建，
+  平台按 Agent 档位覆写模板。
+- `thread_data_mounts` 在 remote/provisioner 后端默认为 false（每次显式同步）；
+  平台若保证两侧用同一份共享卷，才可置 true 跳过同步。
+
+安全基线：
+
+- `allow_host_bash` 保持 false，一律走容器沙箱。
+- 沙箱网络设 `network.mode: allowlist`（默认 open 危险），`approval: prompt` 或 `deny`；
+  私有段、回环、链路本地、组播与云元数据地址无论模式一律被拒。
+- DeerFlow 安全声明明确：Gateway 管理员等价于宿主机代码执行权限（可注册 stdio MCP server）。
+  平台必须把「谁能改 MCP 注册表」收紧到平台管理员。
+- **多 Gateway 实例共享容器后端时**，`ownership.type` 必须设为 `redis`；
+  否则各实例的 warm pool 会互抢并销毁对方在用的容器，表现为 502 / connection refused。
+
+### 8.2 长任务与会话状态
+
+- 多副本 Gateway 需要 Postgres（checkpoint + run events）+ Redis（stream bridge）。
+- `recursion_limit` 默认 100，`max_recursion_limit` 1000，客户端可按请求覆写但不超过上限。
+  平台在租户维度设置更严的上限，防止成本失控。
+- DeerFlow 的 `recursion_limit` 可在 IM channel 的 `session.config` 里按渠道/用户覆写——
+  平台沿用这个模式做租户级覆写。
+
+## 9. K8s 与 Istio 治理
+
+### 9.1 部署拓扑
+
+```
+namespace: agent-platform
+  |- control-plane (Deployment)   依赖 postgres
+  |- console (Deployment)
+  |- deerflow-gateway (Deployment, N 副本)  依赖 postgres / redis / 共享卷
+  |- sandbox-provisioner (Deployment)   需要 K8s RBAC，用于创建沙箱 Pod/Service
+  +- postgres / redis (StatefulSet 或托管实例)
+
+沙箱 Pod 由 provisioner 动态创建（每个任务一个），不预先部署。
+```
+
+共享卷的用途（两个，都必要）：
+
+1. `DEER_FLOW_HOME`：记忆、上传物、`extensions_config.json`。多副本必须 RWX，
+   否则扩展配置与记忆在副本间不一致。
+2. `.jwt_secret`：多副本冷启动时靠它收敛同一个 JWT 密钥——但生产应显式设
+   `AUTH_JWT_SECRET`，别依赖文件。
+
+### 9.2 Istio 职责划分
+
+| 能力 | 用途 |
+| --- | --- |
+| `PeerAuthentication` STRICT | 全网 mTLS，强制服务身份 |
+| `AuthorizationPolicy` | 网关只接受 control-plane 的调用；control-plane 只接受 console 与外部流量 |
+| `VirtualService` | 按路径/权重路由，支持灰度新版本 Gateway |
+| `DestinationRule` | 熔断、超时、连接池；模型调用超时的第一道防线 |
+
+### 9.3 什么时候才需要 Istio
+
+服务少的时候，K8s NetworkPolicy + Gateway API 就够了。引入 Istio 的判据是
+**出现了下面任意两条**：
+
+- 服务数 > 8，或开始出现「同一个调用方要打不同版本后端」的需求
+- 需要按租户做流量治理（灰度、配额、熔断）
+- 需要 mTLS + 细粒度服务间鉴权
+
+只有一条时先用 Ingress + NetworkPolicy 顶，避免运维复杂度过早膨胀。
+
+## 10. 可观测性、配额与计费
+
+- **Trace**：DeerFlow 全链路下发 `X-Trace-Id`，control-plane 透传并落库，
+  作为平台侧用量与审计的关联键。
+- **Token 用量**：`token_usage.enabled` 打开后 DeerFlow 记录每次调用的
+  in/out/total；配合 `pricing`（每百万 token 单价、统一币种）算真实成本。
+  平台按租户聚合。
+- **配额熔断**：平台中间件在模型调用前检查租户配额，超限直接拒绝并给出可读原因，
+  而不是等 DeerFlow 的 `hard_stop_threshold` 在运行中途掐断。
+- **审计**：Agent 定义变更、发布、MCP 注册变更、模型目录变更、凭据读取，全部留痕。
+
+## 11. 安全基线
+
+DeerFlow 官方安全声明的核心是「默认按本机可信环境设计」。上生产必须逐条落实：
+
+1. `allow_host_bash: false`，所有任务走容器沙箱。
+2. Gateway 不暴露到公网，走 Istio Ingress + 认证网关。
+3. `agents_api.enabled` 谨慎开启——它暴露 Agent 定义与 SOUL.md 读写。
+   平台只对控制面网络开放该端口。
+4. 注意 DeerFlow 的 `authorization.enabled` **默认是 false**，此时网关自带的 RBAC
+   是空操作（所有路由放行）。要么开启它并提供 provider，要么明确把授权责任
+   全部收归控制面——两者只能选一个，不能含糊。
+5. 凭据全部走 K8s Secret + 环境变量引用，平台库只存引用。
+6. stdio 类型 MCP server 等价于任意代码执行，MCP 注册权限收紧到平台管理员。
+7. 审计日志不可篡改留存。
+8. 模型调用加 `request_admission`，防止单个租户打满厂商额度。
+
+## 12. 实施阶段
+
+见 [roadmap.md](roadmap.md)。要点：
+
+- **P0**：单租户跑通——control-plane 调 `/api/agents` 建 Agent，能真实执行一次对话。
+- **P1**：多租户——OIDC 接入、租户中间件、存储后端切 db、配额计量。
+- **P2**：目录化——模型/MCP/Skill 目录与下发链路。
+- **P3**：K8s + Istio 治理。
+- **P4**：知识库 / Channel / A2A。
+
+## 13. 风险与取舍
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| DeerFlow 的 `config.yaml` 是进程级全局，租户级差异化配置能力有限 | 高 | 能用 per-agent 字段的用 per-agent；确实需要进程级的（token_budget 等）走 profile 分组 + 多副本分组部署 |
+| `extensions_config.json` 虽支持热重载，但仍是**全局**文件 | 中 | 租户差异靠 `mcp_plugins`/`skills` 白名单收敛；大客户确有独占需求时，走独立 Gateway 副本 |
+| Gateway 多副本的运行开销（含沙箱） | 中 | 按需扩缩；长任务与短任务分队列 |
+| 上游 API 变更（DeerFlow 迭代快） | 中 | control-plane 侧封一个 DeerFlow client 适配层，变更只落在这一层；契约测试锁住关键接口 |
+| 平台自研部分膨胀 | 中 | 严守「不自建编排引擎」边界；新增能力优先找 DeerFlow 现有扩展点 |

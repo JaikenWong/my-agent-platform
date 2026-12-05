@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-control-plane
+  namespace: agent-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-control-plane
+  namespace: agent-platform
+  labels:
+    app: platform-control-plane
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: platform-control-plane
+  template:
+    metadata:
+      labels:
+        app: platform-control-plane
+    spec:
+      serviceAccountName: platform-control-plane
+      containers:
+        - name: control-plane
+          image: ghcr.io/jaikenwong/my-agent-platform-control-plane:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PLATFORM_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: database-url
+            # Must match DeerFlow's AUTH_JWT_SECRET and the shared internal
+            # token below.
+            - name: PLATFORM_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: auth-jwt-secret
+            - name: DEER_FLOW_INTERNAL_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deerflow-internal-auth-token
+            - name: PLATFORM_DEERFLOW_BASE_URL
+              value: http://deerflow-gateway.agent-platform.svc.cluster.local:2026
+            - name: PLATFORM_ENVIRONMENT
+              value: production
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-control-plane
+  namespace: agent-platform
+spec:
+  selector:
+    app: platform-control-plane
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

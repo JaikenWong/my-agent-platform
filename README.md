@@ -1,14 +1,78 @@
 # my-agent-platform
 
-AI agent platform — monorepo workspace.
+基于 **DeerFlow 2.0 Harness** 的多租户 Agent 平台。
 
-## Layout
+平台负责「控制面」——租户、Agent 定义、模型目录、MCP/Skill 目录、配额与审计；
+Agent 的实际运行仍然由**原生 DeerFlow Gateway** 承担，不修改 DeerFlow 源码（零 fork），
+可自由跟随上游升级。
 
-_TBD_
+## 架构速览
 
-## Getting started
+```
+浏览器 / IM / A2A
+        │
+   Istio Ingress (mTLS)
+        │
+   ┌────▼──────────────────────────┐
+   │ platform-console (Next.js)    │  Agent 创建器、模型目录、MCP/Skill 目录
+   └────┬──────────────────────────┘
+        │
+   ┌────▼──────────────────────────┐
+   │ platform-control-plane        │  租户/RBAC、Agent 注册表、目录、配额、审计
+   │ (FastAPI + Postgres)          │
+   └────┬───────────────┬──────────┘
+        │               │
+ ┌──────▼────────┐  ┌───▼──────────────┐
+ │ deerflow-     │  │ platform-adapters │
+ │ gateway (N)   │  │ 知识库 / A2A /    │
+ │ 原生 DeerFlow │  │ Channel 桥接      │
+ └──────┬────────┘  └──────────────────┘
+        │ 每个任务独立沙箱
+ ┌──────▼────────┐
+ │ sandbox pods  │
+ └───────────────┘
+```
+
+租户隔离由三处叠加保证：**OIDC 身份映射**（租户用户 → DeerFlow `user_id`）、
+**注入的租户中间件**（`extensions.middlewares`，Agent 创建时链路注入）、
+**Istio AuthorizationPolicy**（网络层）。
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | 总体架构、租户模型、Agent 生命周期、部署与治理 |
+| [docs/deerflow-integration.md](docs/deerflow-integration.md) | DeerFlow 2.0 复用面与扩展点的事实清单（含源码位置） |
+| [docs/roadmap.md](docs/roadmap.md) | 分阶段实施计划 |
+| [docs/adr/](docs/adr/) | 关键架构决策记录 |
+
+## 仓库结构
+
+```
+control-plane/          平台控制面（FastAPI + Postgres + SQLAlchemy）
+extensions/
+  platform-middlewares/ 以 DeerFlow AgentMiddleware 形式注入的租户/配额/审计中间件
+schema/                 Agent 定义 JSON Schema（平台侧契约）
+deploy/
+  k8s/                  Kubernetes 部署清单
+  istio/                Istio 流量治理与鉴权策略
+  local/                本地开发用的 DeerFlow 配置
+docs/                   设计文档与 ADR
+```
+
+## 本地启动
 
 ```bash
-git clone https://github.com/JaikenWong/my-agent-platform.git
-cd my-agent-platform
+make up           # 拉起 postgres + redis + deerflow-gateway + control-plane
+make test         # 控制面与中间件单测
+make lint         # ruff 检查
+make schema-check # 校验发布的 JSON Schema 与 pydantic 模型一致
+make help         # 全部目标
 ```
+
+控制面默认监听 `http://localhost:8080`，就绪探针 `/readyz` 会实际探测
+DeerFlow 的 agent 管理 API 是否可用。
+
+## 许可
+
+平台代码采用与 DeerFlow 一致的 MIT 许可。DeerFlow 本身版权归 ByteDance 所有。

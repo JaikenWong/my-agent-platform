@@ -1,0 +1,131 @@
+"""Platform-side API schemas.
+
+AgentDefinition mirrors schema/agent-definition.v1.json (the published
+contract). tests/test_schema_contract.py asserts the two stay in sync.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SchemaVersion = Literal["1.0"]
+
+
+class PromptOverlays(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prepend: str | None = None
+    append: str | None = None
+
+
+class ModelOverrides(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    max_tokens: int | None = Field(default=None, ge=1, le=200_000)
+
+
+class ModelSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str | None = None
+    overrides: ModelOverrides | None = None
+    thinking_enabled: bool | None = None
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
+
+
+class ToolSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    groups: list[str] | None = None
+
+
+class McpSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    installations: list[str] | None = None
+
+
+class SkillSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: list[str] | None = None
+
+
+class SubagentSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allowed: list[str] | None = None
+
+
+class KnowledgeSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: dict[str, Any] | None = None
+
+
+class RuntimeOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    memory_enabled: bool = True
+
+
+class TokenBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_tokens: int | None = Field(default=None, ge=1)
+    max_input_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    warn_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    hard_stop_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class Limits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token_budget: TokenBudget | None = None
+    recursion_limit: int | None = Field(default=None, ge=1)
+
+
+class AgentDefinition(BaseModel):
+    """The platform's view of an agent. Projected onto DeerFlow on publish."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: SchemaVersion = "1.0"
+    name: str = Field(pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", min_length=1, max_length=63)
+    display_name: str | None = Field(default=None, max_length=100)
+    description: str = Field(default="", max_length=1000)
+    system_prompt: str = Field(max_length=200_000)
+    prompt_overlays: PromptOverlays | None = None
+    model: ModelSelection | None = None
+    tools: ToolSelection | None = None
+    mcp: McpSelection | None = None
+    skills: SkillSelection | None = None
+    subagents: SubagentSelection | None = None
+    knowledge: KnowledgeSelection | None = None
+    runtime: RuntimeOptions | None = None
+    limits: Limits | None = None
+    visibility: Literal["private", "tenant", "platform"] = "private"
+    tags: list[str] = Field(default_factory=list, max_length=32)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentRecord(BaseModel):
+    """A stored agent: platform metadata plus its definition."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    tenant_id: str
+    name: str
+    version: int
+    status: Literal["draft", "published", "failed", "archived"]
+    visibility: Literal["private", "tenant", "platform"]
+    definition: AgentDefinition
+    deerflow_agent_name: str | None = None
+    published_at: str | None = None
+    created_at: str
+    updated_at: str

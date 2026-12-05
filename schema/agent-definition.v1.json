@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://my-agent-platform/schemas/agent-definition.v1.json",
+  "title": "Agent Definition v1",
+  "description": "平台侧 Agent 定义契约。发布时由 control-plane 投影为 DeerFlow 的 AgentConfig + SOUL.md。本 schema 只描述平台语义，不描述 DeerFlow 内部字段。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "name", "system_prompt"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "定义契约版本。平台在投影时据此选择映射规则。"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+      "minLength": 1,
+      "maxLength": 63,
+      "description": "Agent 稳定标识。小写字母、数字、连字符。投影到 AgentConfig.name。"
+    },
+    "display_name": {
+      "type": "string",
+      "maxLength": 100,
+      "description": "面向用户的显示名，可含 Unicode。"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Agent 用途说明。"
+    },
+    "system_prompt": {
+      "type": "string",
+      "maxLength": 200000,
+      "description": "Agent 的主提示词。投影为 SOUL.md 内容（独立文件，不是 AgentConfig 字段）。"
+    },
+    "prompt_overlays": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "在 DeerFlow 内置提示词前后追加的约束。投影为 lead_prompt_overlay.prepend/append。",
+      "properties": {
+        "prepend": { "type": "string" },
+        "append": { "type": "string" }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "模型选择。只存平台模型目录里的引用名，不存 endpoint 或密钥。",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "DeerFlow model profile 名（config.yaml 的 models[].name）。空表示使用运行时默认。"
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "投影为 AgentConfig.model_settings。",
+          "properties": {
+            "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+            "max_tokens": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "thinking_enabled": {
+          "type": "boolean",
+          "description": "投影为 AgentConfig.thinking_enabled。null 表示不覆盖运行时默认。"
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "投影为 AgentConfig.reasoning_effort。"
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "内置工具组白名单。投影为 AgentConfig.tool_groups。",
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "空数组表示禁用全部工具组；省略表示使用运行时默认全量。"
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "MCP installation ID 白名单。投影为 AgentConfig.mcp_plugins。",
+      "properties": {
+        "installations": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "空数组表示禁用全部 MCP；省略表示使用运行时默认全量。"
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Skill 白名单。投影为 AgentConfig.skills。",
+      "properties": {
+        "enabled": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "空数组表示禁用全部 skill；省略表示使用运行时默认全量。"
+        }
+      }
+    },
+    "subagents": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "子 Agent 白名单。投影为 AgentConfig.allowed_subagents。",
+      "properties": {
+        "allowed": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "知识库作用域。投影为 AgentConfig.knowledge_scope。",
+      "properties": {
+        "scope": {
+          "type": ["object", "null"],
+          "description": "DeerFlow KnowledgeScope 结构，原样透传。"
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memory_enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "投影为 AgentConfig.memory_enabled。false 关闭该 Agent 的全部记忆路径。"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "运行限制。注意 token_budget 在 DeerFlow 侧是进程级配置，平台按 Agent 覆写需要单独的 profile 机制。",
+      "properties": {
+        "token_budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_tokens": { "type": "integer", "minimum": 1 },
+            "max_input_tokens": { "type": ["integer", "null"], "minimum": 1 },
+            "max_output_tokens": { "type": ["integer", "null"], "minimum": 1 },
+            "warn_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+            "hard_stop_threshold": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        },
+        "recursion_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "单次运行的 LangGraph super-step 预算。不得超过 DeerFlow 的 max_recursion_limit。"
+        }
+      }
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["private", "tenant", "platform"],
+      "default": "private",
+      "description": "可见范围。平台自有语义，DeerFlow 不感知。"
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 50 },
+      "maxItems": 32
+    },
+    "metadata": {
+      "type": "object",
+      "description": "平台自有元数据，不投影到 DeerFlow。",
+      "additionalProperties": true
+    }
+  }
+}

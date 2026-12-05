@@ -1,0 +1,100 @@
+# DeerFlow configuration consumed by the gateway Deployment.
+#
+# Notes:
+#  - config_version must track config.example.yaml in the pinned DeerFlow
+#    release. Use "make config-upgrade" inside the DeerFlow image to merge
+#    new fields into a local file.
+#  - Secrets are referenced with $ENV_VAR and injected from a Secret, never
+#    written here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deerflow-config
+  namespace: agent-platform
+data:
+  config.yaml: |
+    config_version: 69
+    log_level: info
+
+    # Expose the agent management API so the control plane can publish
+    # agents. Keep it unreachable from outside the mesh.
+    agents_api:
+      enabled: true
+
+    # Share agent definitions across replicas through Postgres instead of
+    # node-local files.
+    database:
+      backend: postgres
+      url: $DATABASE_URL
+
+    agent_storage:
+      backend: db
+
+    # Every task runs in its own sandbox Pod. The provisioner creates the
+    # Pods in-cluster.
+    sandbox:
+      use: deerflow.community.aio_sandbox:AioSandboxProvider
+      provisioner_url: $SANDBOX_PROVISIONER_URL
+      allow_host_bash: false
+      network:
+        mode: allowlist
+        allow_domains:
+          - pypi.org
+          - files.pythonhosted.org
+        approval: prompt
+      # Multiple gateway replicas share the container backend, so the
+      # ownership store must be shared too. Without this, replicas destroy
+      # each other's sandboxes.
+      ownership:
+        type: redis
+
+    token_usage:
+      enabled: true
+
+    token_budget:
+      enabled: true
+      max_tokens: 200000
+      warn_threshold: 0.8
+      hard_stop_threshold: 1.0
+
+    recursion_limit: 100
+    max_recursion_limit: 1000
+
+    # Models are provisioned by the control plane's model catalog. Only the
+    # references live here; the keys arrive through the environment.
+    models: []
+
+    # Platform middlewares, loaded through DeerFlow's supported extension
+    # point. No DeerFlow source change is involved.
+    extensions:
+      middlewares:
+        - class: platform_middlewares.tenant_guard:PlatformTenantGuardMiddleware
+          apply_to: both
+          kwargs:
+            denied_tool_prefixes: []
+        - class: platform_middlewares.quota:PlatformQuotaMiddleware
+          apply_to: lead
+          kwargs:
+            control_plane_url: http://platform-control-plane.agent-platform.svc.cluster.local:8080
+            fail_open: true
+        - class: platform_middlewares.audit:PlatformAuditMiddleware
+          apply_to: both
+          kwargs:
+            control_plane_url: http://platform-control-plane.agent-platform.svc.cluster.local:8080
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deerflow-extensions
+  namespace: agent-platform
+data:
+  # MCP servers and skill enablement. The control plane rewrites this file
+  # on the shared volume; DeerFlow revalidates it by content signature, so
+  # every replica converges without a restart.
+  extensions_config.json: |
+    {
+      "middlewares": [],
+      "mcpInterceptors": [],
+      "mcpServers": {},
+      "skills": {}
+    }

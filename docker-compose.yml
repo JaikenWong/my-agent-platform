@@ -1,0 +1,88 @@
+# Local development topology.
+#
+# The DeerFlow services here are the upstream images; the platform adds a
+# control plane in front of them. Secrets are placeholders for local use only.
+name: my-agent-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  deerflow-gateway:
+    image: ghcr.io/bytedance/deer-flow:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "2026:2026"
+    environment:
+      DEER_FLOW_CONFIG_PATH: /etc/deerflow/config.yaml
+      DEER_FLOW_HOME: /var/lib/deerflow
+      DATABASE_URL: postgresql://platform:platform@postgres:5432/platform
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-local-dev-jwt-secret-change-me}
+      DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN:-local-dev-internal-token}
+      DEER_FLOW_STREAM_BRIDGE_REDIS_URL: redis://redis:6379/0
+      PROVISIONER_API_KEY: ${PROVISIONER_API_KEY:-local-dev-provisioner-key}
+    volumes:
+      - ./deploy/local/config.yaml:/etc/deerflow/config.yaml:ro
+      - ./deploy/local/extensions_config.json:/etc/deerflow/extensions_config.json:ro
+      - deerflow-home:/var/lib/deerflow
+
+  sandbox-provisioner:
+    image: ghcr.io/bytedance/deer-flow:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8002:8002"
+    environment:
+      PROVISIONER_API_KEY: ${PROVISIONER_API_KEY:-local-dev-provisioner-key}
+      SANDBOX_SERVICE_TYPE: ClusterIP
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  control-plane:
+    build:
+      context: ./control-plane
+    depends_on:
+      postgres:
+        condition: service_healthy
+      deerflow-gateway:
+        condition: service_started
+    ports:
+      - "8080:8080"
+    environment:
+      PLATFORM_DATABASE_URL: postgresql+asyncpg://platform:platform@postgres:5432/platform
+      PLATFORM_DEERFLOW_BASE_URL: http://deerflow-gateway:2026
+      PLATFORM_JWT_SECRET: ${AUTH_JWT_SECRET:-local-dev-jwt-secret-change-me}
+      DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN:-local-dev-internal-token}
+      PLATFORM_ENVIRONMENT: development
+
+volumes:
+  pgdata:
+  deerflow-home:

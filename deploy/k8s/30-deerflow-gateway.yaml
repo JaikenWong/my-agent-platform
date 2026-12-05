@@ -1,0 +1,116 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: deerflow-home
+  namespace: agent-platform
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deerflow-gateway
+  namespace: agent-platform
+  labels:
+    app: deerflow-gateway
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: deerflow-gateway
+  template:
+    metadata:
+      labels:
+        app: deerflow-gateway
+      annotations:
+        # The control plane writes the model catalog and the MCP/skill
+        # catalog into the shared volume; the checksum annotation forces a
+        # rolling restart when the config itself changes.
+        checksum/config: "replace-me"
+    spec:
+      containers:
+        - name: gateway
+          image: ghcr.io/bytedance/deer-flow:latest
+          ports:
+            - name: http
+              containerPort: 2026
+          env:
+            - name: DEER_FLOW_CONFIG_PATH
+              value: /etc/deerflow/config.yaml
+            - name: DEER_FLOW_HOME
+              value: /var/lib/deerflow
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: database-url
+            - name: AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: auth-jwt-secret
+            - name: DEER_FLOW_INTERNAL_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deerflow-internal-auth-token
+            - name: DEER_FLOW_STREAM_BRIDGE_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: redis-url
+            - name: SANDBOX_PROVISIONER_URL
+              value: http://sandbox-provisioner.agent-platform.svc.cluster.local:8002
+            - name: PROVISIONER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: provisioner-api-key
+          volumeMounts:
+            - name: config
+              mountPath: /etc/deerflow
+            - name: home
+              mountPath: /var/lib/deerflow
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+      volumes:
+        - name: config
+          configMap:
+            name: deerflow-config
+        - name: home
+          persistentVolumeClaim:
+            claimName: deerflow-home
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: deerflow-gateway
+  namespace: agent-platform
+spec:
+  selector:
+    app: deerflow-gateway
+  ports:
+    - name: http
+      port: 2026
+      targetPort: http
