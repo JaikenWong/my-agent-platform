@@ -100,6 +100,22 @@ curl -s http://localhost:8080/readyz
 
 `deerflow_agents_api` 不是 `ok` 时，控制面无法发布 Agent。
 
+## 4.1 控制台
+
+控制台是**无构建步骤**的单页应用（`console/` 三个静态文件），由控制面直接托管：
+
+| 地址 | 内容 |
+| --- | --- |
+| `http://localhost:8080/` | 控制台：Agent 列表、创建、发布、归档、对话 |
+| `http://localhost:8080/docs` | 控制面 API 文档 |
+| `http://localhost:8001/docs` | DeerFlow 网关 API 文档 |
+
+控制台顶部的「租户 / 用户」会作为 `X-Platform-Tenant` / `X-Platform-User`
+请求头发给控制面——这是 OIDC 接入前的占位实现。
+
+镜像里通过 `PLATFORM_CONSOLE_DIR` 指定静态目录；开发时用 compose 的
+构建上下文（仓库根目录）把 `console/` 一起打进镜像。
+
 ## 5. 跑闭环
 
 ```bash

@@ -5,15 +5,35 @@ from __future__ import annotations
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.routers import agents as agents_router
 from app.routers import quota as quota_router
 
 logger = logging.getLogger(__name__)
+
+
+def _console_dir() -> Path | None:
+    """Locate the console assets.
+
+    The console is a no-build single page app. It lives next to the control
+    plane in the repository and next to the package inside the image.
+    """
+    override = os.environ.get("PLATFORM_CONSOLE_DIR")
+    if override:
+        candidate = Path(override)
+        return candidate if candidate.is_dir() else None
+
+    here = Path(__file__).resolve()
+    for candidate in (here.parent.parent / "console", here.parents[2] / "console"):
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 @asynccontextmanager
@@ -74,6 +94,8 @@ async def readyz() -> dict[str, object]:
             internal_token=token,
             owner_user_id="readiness-probe",
             timeout=5.0,
+            service_email=settings.deerflow_service_email,
+            service_password=settings.deerflow_service_password,
         )
         try:
             await client.list_agents()
@@ -87,3 +109,12 @@ async def readyz() -> dict[str, object]:
 
     checks["ready"] = checks.get("deerflow_agents_api") == "ok"
     return checks
+
+
+# The console is mounted last so the API routes above keep priority.
+_console = _console_dir()
+if _console is not None:
+    app.mount("/", StaticFiles(directory=_console, html=True), name="console")
+    logger.info("console mounted from %s", _console)
+else:
+    logger.warning("console assets not found; only the API is served")

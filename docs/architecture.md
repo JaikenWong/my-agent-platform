@@ -21,7 +21,7 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 
 | 组件 | 技术 | 职责 | 是否本平台自研 |
 | --- | --- | --- | --- |
-| `platform-console` | Next.js | Agent 创建器、模型/MCP/Skill 目录、配额看板 | 是 |
+| `platform-console` | 无构建步骤的单页应用（规划中迁 Next.js） | Agent 创建器、模型目录、发布、对话 | 是 |
 | `platform-control-plane` | FastAPI + Postgres | 租户/RBAC、Agent 注册表、目录、配置下发、配额计量、审计 | 是 |
 | `deerflow-gateway` | 原生 DeerFlow | Agent 定义 CRUD、执行运行时、沙箱、记忆、子 Agent | **否，直接复用** |
 | `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 是 |

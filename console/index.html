@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>my-agent-platform 控制台</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <div>
+      <div class="title">my-agent-platform</div>
+      <div class="subtitle">DeerFlow 2.0 Harness 之上的多租户控制台</div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <label class="field compact">
+      <span>租户</span>
+      <input id="tenant" value="acme" autocomplete="off" />
+    </label>
+    <label class="field compact">
+      <span>用户</span>
+      <input id="user" value="alice" autocomplete="off" />
+    </label>
+    <div id="ready" class="status pending" title="控制面就绪状态">检查中…</div>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <h2>Agent</h2>
+      <button id="new-agent" class="btn primary sm">新建</button>
+    </div>
+    <ul id="agent-list" class="agent-list"></ul>
+    <div class="sidebar-foot">
+      <a href="/docs" target="_blank" rel="noreferrer">API 文档 →</a>
+    </div>
+  </aside>
+
+  <section class="content">
+    <div id="chat" class="panel hidden">
+      <div class="panel-head">
+        <h2 id="chat-title">对话</h2>
+        <span id="chat-meta" class="muted"></span>
+      </div>
+      <div id="messages" class="messages"></div>
+      <div class="composer">
+        <textarea id="chat-input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+        <button id="send" class="btn primary">发送</button>
+      </div>
+    </div>
+    <div id="editor" class="panel">
+      <div class="panel-head">
+        <h2 id="editor-title">新建 Agent</h2>
+        <span id="editor-status" class="badge draft">draft</span>
+      </div>
+      <div class="form">
+        <label class="field">
+          <span>名称<em>小写字母、数字、连字符</em></span>
+          <input id="f-name" placeholder="research-bot" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>描述</span>
+          <input id="f-desc" placeholder="这个 Agent 做什么" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>系统提示词<em>映射为 DeerFlow 的 SOUL.md</em></span>
+          <textarea id="f-prompt" rows="6" placeholder="你是一个…"></textarea>
+        </label>
+        <label class="field">
+          <span>模型<em>来自 DeerFlow 的模型目录</em></span>
+          <select id="f-model"></select>
+        </label>
+        <label class="field">
+          <span>思考模式</span>
+          <select id="f-thinking">
+            <option value="false">关闭</option>
+            <option value="true">开启</option>
+          </select>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="save-draft" class="btn primary">保存草稿</button>
+        <button id="publish" class="btn">发布到 DeerFlow</button>
+        <button id="archive" class="btn danger ghost">归档</button>
+        <span id="form-msg" class="msg"></span>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

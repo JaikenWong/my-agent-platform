@@ -50,6 +50,7 @@ Agent 的实际运行仍然由**原生 DeerFlow Gateway** 承担，不修改 Dee
 ## 仓库结构
 
 ```
+console/               控制台（无构建步骤的单页应用，由控制面托管）
 control-plane/          平台控制面（FastAPI + Postgres + SQLAlchemy）
 extensions/
   platform-middlewares/ 以 DeerFlow AgentMiddleware 形式注入的租户/配额/审计中间件
@@ -65,14 +66,22 @@ docs/                   设计文档与 ADR
 
 ```bash
 make up           # 拉起 postgres + redis + deerflow-gateway + control-plane
+make smoke        # 端到端冒烟：建 Agent -> 发布 -> 真实对话
 make test         # 控制面与中间件单测
 make lint         # ruff 检查
 make schema-check # 校验发布的 JSON Schema 与 pydantic 模型一致
 make help         # 全部目标
 ```
 
-控制面默认监听 `http://localhost:8080`，就绪探针 `/readyz` 会实际探测
-DeerFlow 的 agent 管理 API 是否可用。
+控制面默认监听 `http://localhost:8080`。打开就能看到控制台：
+
+| 地址 | 内容 |
+| --- | --- |
+| `http://localhost:8080/` | 控制台（Agent 列表、创建、发布、对话） |
+| `http://localhost:8080/docs` | 控制面 API 文档（Swagger UI） |
+| `http://localhost:8001/docs` | DeerFlow 网关自身的 API 文档 |
+
+就绪探针 `/readyz` 会实际探测 DeerFlow 的 agent 管理 API 是否可用。
 
 ## 许可
 

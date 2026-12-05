@@ -73,7 +73,8 @@ services:
 
   control-plane:
     build:
-      context: ./control-plane
+      context: .
+      dockerfile: control-plane/Dockerfile
     depends_on:
       postgres:
         condition: service_healthy
