@@ -150,6 +150,57 @@ curl -X POST http://localhost:8080/platform/v1/agents/greeter/chat \
  "reply": "I'm greeter, a concise open-source super agent for the my-agent-platform smoke test. 17 x 23 = 391."}
 ```
 
+## 5.1 验证目录下发
+
+控制台的「目录」页可以直接验证三条下发链路。
+
+```bash
+# 本地栈自带的验证素材
+ls deploy/skills/public/          # 两个 skill
+ls deploy/mcp/platform-echo/      # 一个手写的 stdio MCP server
+```
+
+**MCP**（最完整的一条，能一路走到模型调用工具）：
+
+```bash
+curl -X POST http://localhost:8080/platform/v1/catalog/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"installation_id":"platform-echo","transport":"stdio",
+       "command":"python","args":["/app/mcp/platform-echo/server.py"],
+       "enabled":true}'
+```
+
+然后建一个勾选了这个 MCP 的 Agent，让它调用 echo 工具。
+
+**模型**：
+
+```bash
+curl -X POST http://localhost:8080/platform/v1/catalog/models \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"name":"my-model","provider":"deepseek","model":"deepseek-chat",
+       "secret_ref":"DEEPSEEK_API_KEY"}'
+```
+
+**Skill**：
+
+```bash
+curl -X PUT http://localhost:8080/platform/v1/catalog/skills/platform-echo \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"enabled":false}'
+```
+
+下发后可以直接看 DeerFlow 的落地文件：
+
+```bash
+cat deploy/local/extensions_config.json
+```
+
+> 两个前置条件：stdio MCP 的 `command` 必须在
+> `DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST` 里（本地栈默认已含 python），
+> 控制面容器要能读到目录行引用的密钥环境变量。
 ## 6. 已验证的行为
 
 | 验证项 | 结果 |

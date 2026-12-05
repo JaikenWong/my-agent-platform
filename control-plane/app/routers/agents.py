@@ -209,11 +209,15 @@ async def archive_agent(
     return _to_record(agent)
 
 
-@router.get("/catalog/tool-groups")
+@router.get("/runtime/tool-groups")
 async def list_tool_groups(
     principal: PlatformPrincipal = Depends(get_principal),
 ) -> dict[str, Any]:
-    """Proxy the DeerFlow tool-group catalog so the console has one source."""
+    """Proxy the DeerFlow tool-group catalog so the console has one source.
+
+    This is the live runtime view. The platform-managed catalog lives under
+    /platform/v1/catalog and is what the platform pushes to DeerFlow.
+    """
     client = _client(principal)
     try:
         groups = await client.list_tool_groups()
@@ -224,7 +228,7 @@ async def list_tool_groups(
     return {"tool_groups": groups}
 
 
-@router.get("/catalog/models")
+@router.get("/runtime/models")
 async def list_models(
     principal: PlatformPrincipal = Depends(get_principal),
 ) -> dict[str, Any]:

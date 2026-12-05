@@ -53,12 +53,20 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       PLATFORM_CONTROL_PLANE_URL: http://control-plane:8080
+      # The gateway runs the stdio MCP servers the platform registers, so the
+      # control plane can reference them by path.
+      PLATFORM_MCP_FIXTURE_DIR: /app/mcp
+      # DeerFlow only runs npx/uvx for API-managed stdio MCP servers by
+      # default. The local verification fixture needs python as well.
+      DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST: ${DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST:-python,python3}
       NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,control-plane
       no_proxy: localhost,127.0.0.1,::1,postgres,redis,control-plane
     volumes:
       - ./deploy/local/config.yaml:/app/backend/config.yaml:ro
       - ./deploy/local/extensions_config.json:/app/backend/extensions_config.json
       - ./extensions/platform-middlewares/platform_middlewares:/app/backend/platform_middlewares:ro
+      - ./deploy/skills:/app/skills:ro
+      - ./deploy/mcp:/app/mcp:ro
       - deerflow-home:/app/backend/.deer-flow
     healthcheck:
       test:
@@ -90,6 +98,11 @@ services:
       PLATFORM_ENVIRONMENT: development
       PLATFORM_DEERFLOW_SERVICE_EMAIL: ${PLATFORM_DEERFLOW_SERVICE_EMAIL}
       PLATFORM_DEERFLOW_SERVICE_PASSWORD: ${PLATFORM_DEERFLOW_SERVICE_PASSWORD}
+      PLATFORM_DEERFLOW_ADMIN_EMAIL: ${PLATFORM_DEERFLOW_ADMIN_EMAIL}
+      PLATFORM_DEERFLOW_ADMIN_PASSWORD: ${PLATFORM_DEERFLOW_ADMIN_PASSWORD}
+      # The control plane injects model keys into DeerFlow model profiles,
+      # so it needs the env vars the catalog references by name.
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
 
 volumes:
   pgdata:

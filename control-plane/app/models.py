@@ -147,6 +147,28 @@ class ModelCatalogEntry(Base):
     capabilities: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
 
+class SkillCatalogEntry(Base):
+    """Skill enablement owned by the platform.
+
+    The skill content itself lives in the deployment's skill directories;
+    the platform owns whether a skill is enabled, which DeerFlow stores in
+    the shared extensions config.
+    """
+
+    __tablename__ = "skill_catalog"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_skill_catalog_tenant_name"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class McpServerEntry(Base):
     """MCP server registry. Only references are stored, never credentials."""
 

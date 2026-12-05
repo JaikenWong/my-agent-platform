@@ -39,6 +39,12 @@ token_budget:
 recursion_limit: 100
 max_recursion_limit: 1000
 
+# Skills are discovered from the mounted directory. DeerFlow expects one
+# directory per category under the root (public, custom, legacy, ...).
+skills:
+  path: /app/skills
+  container_path: /mnt/skills
+
 # Local development runs the sandbox on the host. Production uses the
 # container or K8s sandbox and keeps allow_host_bash false.
 sandbox:

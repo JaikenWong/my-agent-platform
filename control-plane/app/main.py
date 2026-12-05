@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.routers import agents as agents_router
+from app.routers import catalog as catalog_router
 from app.routers import quota as quota_router
 from app.routers import usage as usage_router
 
@@ -66,6 +67,7 @@ app.add_middleware(
 )
 
 app.include_router(agents_router.router)
+app.include_router(catalog_router.router)
 app.include_router(quota_router.router)
 app.include_router(usage_router.router)
 

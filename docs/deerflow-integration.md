@@ -404,3 +404,61 @@ checkpointer、Redis stream bridge 与 provisioner。
 | `POST /api/v1/auth/login/local` | 表单登录，下发 `access_token` 与 `csrf_token` cookie |
 
 邮箱域名不能是保留名（`.local` 会被 `EmailStr` 拒绝）。
+
+## 14. 目录下发的运行时约束（实跑验证）
+
+平台把模型 / MCP / Skill 目录交给 DeerFlow，靠的是它自己的**管理端 API**，
+不是改配置文件。四条约束值得单独记下来。
+
+### 14.1 管理端 API 要的是管理员，内部令牌不算
+
+`is_admin_user` 只认 `system_role == "admin"`。内部令牌造出来的合成用户角色是
+`internal`，**内部令牌拿不到管理员权限**，会话 cookie 也就不会被采用。
+
+所以平台需要两套客户端：
+
+| 客户端 | 身份 | 用途 |
+| --- | --- | --- |
+| `DeerFlowClient` | 内部令牌 + `X-DeerFlow-Owner-User-Id` | 租户范围的 Agent CRUD、run、thread |
+| `DeerFlowAdminClient` | 管理员会话 cookie | 目录 API（模型 / MCP / Skill） |
+
+管理员账号在全新部署上由平台通过 `POST /api/v1/auth/initialize` 自建
+（该路由只在还没有任何管理员时可用，已初始化时返回 409，属正常情况）。
+
+### 14.2 stdio MCP 的可执行名有白名单
+
+API 写入的 stdio MCP server 只允许 `npx` 和 `uvx`，可用
+`DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST` 扩展（逗号分隔）。
+`command` 也不能带路径分隔符，参数一律放 `args`。
+
+### 14.3 `mcp_plugins` 里放的是 installation id
+
+Agent 的 `mcp_plugins` 白名单比对的不是 server 名，而是 installation id。
+默认它是 `uuid5(NAMESPACE_URL, "deerflow:mcp:<server 名>")`——一个不透明的 UUID。
+
+解决方式：在 server 条目里显式写 `capability.id`，把 installation id 钉成
+人可读且稳定的字符串。平台在渲染 MCP 条目时统一写这个字段，
+于是同一个 id 同时出现在目录里和 Agent 的白名单里。
+
+### 14.4 托管模型的更新是读-改-写
+
+`ManagedModelStore.save` 在目标模型已存在且 `expected_revision` 不匹配时返回 409
+（`Model changed or already exists; reload before saving`）。
+所以同步必须先 `GET /api/managed-models` 拿到当前 revision，再带上它去 PUT。
+
+### 14.5 Skill 的目录层级
+
+Skill 发现按分类目录走：`<skills.path>/public/<skill 名>/SKILL.md`
+（同级还有 `custom`、`legacy`、`integrations`）。只把 skill 目录直接铺在根下不会被发现。
+`skills.path` 指向网关可见的路径（容器里是 `/app/skills`），
+`skills.container_path` 保持 `/mnt/skills`（沙箱内可见的路径）。
+
+### 14.6 三条通道的热生效方式
+
+| 目录 | 接口 | 生效方式 |
+| --- | --- | --- |
+| 模型 | `PUT /api/managed-models` | `get_app_config()` 每次都会 `merge_managed_models`，按内容签名重算 |
+| MCP | `PUT /api/mcp/config` | 写 `extensions_config.json`，按内容签名热重载 |
+| Skill | `PUT /api/skills/{name}` | 写 `extensions_config.json` 的 skills 段并失效提示缓存 |
+
+三者都不需要重启网关。

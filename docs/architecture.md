@@ -248,6 +248,40 @@ DeerFlow 通过 LangChain 类路径接厂商，`use` 字段格式为 `module.pat
 用 `AgentConfig.tool_groups` 白名单选择。平台需暴露「有哪些工具组」给用户选——
 DeerFlow 已提供 `GET /api/agent-tool-groups`。
 
+### 6.4 目录下发链路
+
+模型 / MCP / Skill 三本目录由平台持有真源，同步时经 DeerFlow 自己的**管理端 API**
+下发，而不是改它的配置文件。这样三个维度都是**热生效**——网关不重启。
+
+```
+平台目录表 ──渲染──▶ DeerFlow admin API ──▶ DeerFlow 运行时
+  model_catalog        PUT /api/managed-models     托管模型（按内容签名合并进配置）
+  mcp_servers          PUT /api/mcp/config         extensions_config.json 的 mcpServers
+  skill_catalog        PUT /api/skills/{name}      extensions_config.json 的 skills
+```
+
+**两套身份，两套客户端**：
+
+| 客户端 | 身份 | 覆盖范围 |
+| --- | --- | --- |
+| `DeerFlowClient` | 内部令牌 + `X-DeerFlow-Owner-User-Id` | 租户范围：Agent CRUD、run、thread |
+| `DeerFlowAdminClient` | 管理员会话 cookie | 部署范围：模型 / MCP / Skill 目录 |
+
+内部令牌**不是**管理员（角色是 `internal`），所以目录 API 必须用真实管理员会话。
+管理员账号在全新部署上由平台自动创建。
+
+**三种目录的所有权语义**（明确写死，避免歧义）：
+
+- **模型**：只做 upsert。删除只走显式删除接口，绝不因为一次同步把运维自建的模型清掉。
+- **MCP**：平台拥有整张 server map。同步即替换——DeerFlow 的接口以整张表为单位。
+- **Skill**：平台拥有它知道的那些 skill 的启用状态；skill 内容仍在部署的 skill 目录里。
+
+**密钥不进库**。目录行只存环境变量名（`secret_ref`），下发时由控制面读环境变量
+注入。模型密钥因此只出现在两个地方：控制面的环境变量、DeerFlow 的托管模型密文。
+
+Agent 侧的 `mcp.installations` 存的是 **installation id**。平台在渲染 MCP 条目时
+显式写 `capability.id` 把 installation id 钉成人可读的稳定字符串，
+避免落到 DeerFlow 默认的 uuid5 上——那样用户在界面上根本没法选。
 ## 7. 未来能力的演进路径
 
 ### 7.1 知识库

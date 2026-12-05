@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     # double-submit protection requires on every state-changing route.
     deerflow_service_email: str = Field(default="platform-service@my-agent-platform.local")
     deerflow_service_password: str = Field(default="")
+    # Administrator account for the catalog APIs (models, MCP, skills).
+    # DeerFlow only lets the first admin be created through /initialize, so
+    # the platform creates it on a fresh deployment and logs in with it.
+    deerflow_admin_email: str = Field(default="platform-admin@my-agent-platform.local")
+    deerflow_admin_password: str = Field(default="")
 
     # --- Identity mapping ---------------------------------------------------
     user_id_namespace: str = Field(default="platform", description="Prefix for derived DeerFlow user ids.")

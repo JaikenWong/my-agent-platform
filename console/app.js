@@ -390,3 +390,246 @@ $("chat-input").addEventListener("keydown", (ev) => {
   resetEditor();
   setInterval(refreshReadiness, 15000);
 })();
+
+/* ---------- catalog view ---------- */
+
+function switchView(view) {
+  const isCatalog = view === "catalog";
+  $("view-agents").classList.toggle("active", !isCatalog);
+  $("view-catalog").classList.toggle("active", isCatalog);
+  $("catalog").classList.toggle("hidden", !isCatalog);
+  $("chat").classList.add("hidden");
+  $("editor").classList.toggle("hidden", isCatalog);
+  $("agent-list").classList.toggle("hidden", isCatalog);
+  if (isCatalog) {
+    loadCatalog();
+  } else {
+    if (state.current) selectAgent(state.current);
+  }
+}
+
+function catalogMessage(text, kind) {
+  const el = $("catalog-msg");
+  el.textContent = text || "";
+  el.className = "msg" + (kind ? " " + kind : "");
+}
+
+function catItem(name, detail, badge) {
+  const li = document.createElement("li");
+  li.className = "cat-item";
+  const main = document.createElement("div");
+  main.className = "cat-main";
+  const title = document.createElement("div");
+  title.className = "cat-name";
+  title.textContent = name;
+  const sub = document.createElement("div");
+  sub.className = "cat-detail";
+  sub.textContent = detail || "";
+  main.appendChild(title);
+  main.appendChild(sub);
+  li.appendChild(main);
+  if (badge) {
+    li.appendChild(badge);
+  }
+  return li;
+}
+
+function statusBadge(text, kind) {
+  const b = document.createElement("span");
+  b.className = "badge " + kind;
+  b.textContent = text;
+  return b;
+}
+
+async function loadCatalog() {
+  catalogMessage("加载中…");
+  try {
+    const [models, mcp, skills] = await Promise.all([
+      api("GET", "/platform/v1/catalog/models"),
+      api("GET", "/platform/v1/catalog/mcp"),
+      api("GET", "/platform/v1/catalog/skills"),
+    ]);
+    renderModels(models);
+    renderMcp(mcp);
+    renderSkills(skills);
+    catalogMessage("");
+  } catch (e) {
+    catalogMessage(e.message, "err");
+  }
+}
+
+function renderModels(data) {
+  const list = $("cat-models");
+  list.innerHTML = "";
+  const rows = data.platform || [];
+  $("cat-model-count").textContent = rows.length;
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "目录为空。用下面的表单加入一个模型。";
+    list.appendChild(li);
+    return;
+  }
+  rows.forEach((m) => {
+    const li = catItem(
+      m.name,
+      m.provider + " · " + m.model + (m.secret_ref ? " · key: " + m.secret_ref : ""),
+      statusBadge(m.enabled ? "enabled" : "disabled", m.enabled ? "published" : "archived")
+    );
+    const del = document.createElement("button");
+    del.className = "cat-del";
+    del.textContent = "删除";
+    del.onclick = async () => {
+      try {
+        await api("DELETE", "/platform/v1/catalog/models/" + encodeURIComponent(m.name));
+        toast("已删除: " + m.name);
+        loadCatalog();
+      } catch (e) {
+        toast("删除失败: " + e.message, true);
+      }
+    };
+    li.appendChild(del);
+    list.appendChild(li);
+  });
+}
+
+function renderMcp(data) {
+  const list = $("cat-mcp");
+  list.innerHTML = "";
+  const rows = data.platform || [];
+  $("cat-mcp-count").textContent = rows.length;
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "目录为空。加入一个 MCP server 后即可被 Agent 勾选。";
+    list.appendChild(li);
+    return;
+  }
+  rows.forEach((m) => {
+    const detail = m.transport + " · " + (m.command || m.url || "");
+    const li = catItem(m.installation_id, detail, statusBadge(m.enabled ? "enabled" : "disabled", m.enabled ? "published" : "archived"));
+    const del = document.createElement("button");
+    del.className = "cat-del";
+    del.textContent = "删除";
+    del.onclick = async () => {
+      try {
+        await api("DELETE", "/platform/v1/catalog/mcp/" + encodeURIComponent(m.installation_id));
+        toast("已删除: " + m.installation_id);
+        loadCatalog();
+      } catch (e) {
+        toast("删除失败: " + e.message, true);
+      }
+    };
+    li.appendChild(del);
+    list.appendChild(li);
+  });
+}
+
+function renderSkills(data) {
+  const list = $("cat-skills");
+  list.innerHTML = "";
+  const rows = data.skills || [];
+  $("cat-skill-count").textContent = rows.length;
+  if (!rows.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "部署里没有发现 skill。把 skill 目录挂到 /app/skills/public。";
+    list.appendChild(li);
+    return;
+  }
+  rows.forEach((s) => {
+    const li = catItem(s.name, s.description || "", statusBadge(s.enabled ? "enabled" : "disabled", s.enabled ? "published" : "archived"));
+    const toggle = document.createElement("button");
+    toggle.className = "switch" + (s.enabled ? " on" : "");
+    toggle.setAttribute("aria-label", "切换 " + s.name);
+    toggle.onclick = async () => {
+      try {
+        await api("PUT", "/platform/v1/catalog/skills/" + encodeURIComponent(s.name), { enabled: !s.enabled });
+        toast(s.name + " 已" + (s.enabled ? "停用" : "启用"));
+        loadCatalog();
+      } catch (e) {
+        toast("切换失败: " + e.message, true);
+      }
+    };
+    li.appendChild(toggle);
+    list.appendChild(li);
+  });
+}
+
+$("view-agents").onclick = () => switchView("agents");
+$("view-catalog").onclick = () => switchView("catalog");
+
+$("form-model").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const body = {
+    name: $("m-name").value.trim(),
+    provider: $("m-provider").value,
+    model: $("m-model").value.trim(),
+    secret_ref: $("m-secret").value.trim() || null,
+    enabled: true,
+    capabilities: {},
+  };
+  if (!body.name || !body.model) {
+    catalogMessage("请填写名称和模型名", "err");
+    return;
+  }
+  catalogMessage("下发中…");
+  try {
+    const out = await api("POST", "/platform/v1/catalog/models", body);
+    await loadCatalog();
+    await loadModels();
+    catalogMessage("已下发: " + (out.pushed || []).join(", "), "ok");
+    toast("模型已加入目录并下发");
+  } catch (e) {
+    catalogMessage(e.message, "err");
+    toast("下发失败: " + e.message, true);
+  }
+});
+
+$("form-mcp").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const transport = $("p-transport").value;
+  const argsRaw = $("p-args").value.trim();
+  const body = {
+    installation_id: $("p-id").value.trim(),
+    transport: transport,
+    command: transport === "stdio" ? $("p-command").value.trim() || null : null,
+    args: argsRaw ? argsRaw.split(/\s+/) : [],
+    url: transport === "stdio" ? null : $("p-url").value.trim() || null,
+    enabled: true,
+  };
+  if (!body.installation_id) {
+    catalogMessage("请填写安装 ID", "err");
+    return;
+  }
+  catalogMessage("下发中…");
+  try {
+    const out = await api("POST", "/platform/v1/catalog/mcp", body);
+    await loadCatalog();
+    catalogMessage("已下发: " + (out.pushed || []).join(", "), "ok");
+    toast("MCP server 已加入目录并下发");
+  } catch (e) {
+    catalogMessage(e.message, "err");
+    toast("下发失败: " + e.message, true);
+  }
+});
+
+$("catalog-sync").onclick = async () => {
+  catalogMessage("同步中…");
+  try {
+    const out = await api("POST", "/platform/v1/catalog/sync");
+    const models = (out.models && out.models.pushed) || [];
+    const mcp = (out.mcp && out.mcp.pushed) || [];
+    const skills = (out.skills && out.skills.pushed) || [];
+    await loadCatalog();
+    await loadModels();
+    catalogMessage(
+      "已同步 — 模型 " + models.length + " 个，MCP " + mcp.length + " 个，Skill " + skills.length + " 个",
+      "ok"
+    );
+    toast("目录已同步到 DeerFlow");
+  } catch (e) {
+    catalogMessage(e.message, "err");
+    toast("同步失败: " + e.message, true);
+  }
+};

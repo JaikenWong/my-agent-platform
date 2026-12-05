@@ -147,3 +147,54 @@ class ChatResponse(BaseModel):
     status: str
     reply: str | None = None
     error: str | None = None
+
+
+class ModelCatalogRequest(BaseModel):
+    """A model the platform manages and pushes to DeerFlow."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    provider: str = Field(default="openai-compatible", max_length=64)
+    model: str = Field(min_length=1, max_length=200)
+    base_url: str | None = Field(default=None, max_length=2048)
+    secret_ref: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Environment variable holding the API key. The key itself is never stored here.",
+    )
+    enabled: bool = True
+    capabilities: dict[str, Any] = Field(default_factory=dict)
+
+
+class McpCatalogRequest(BaseModel):
+    """An MCP server the platform manages and pushes to DeerFlow."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    installation_id: str = Field(min_length=1, max_length=128)
+    transport: Literal["stdio", "http", "sse"] = "http"
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    url: str | None = Field(default=None, max_length=2048)
+    env_secret_refs: dict[str, str] = Field(default_factory=dict)
+    header_secret_refs: dict[str, str] = Field(default_factory=dict)
+    enabled: bool = False
+    description: str | None = None
+    routing: dict[str, Any] = Field(default_factory=dict)
+
+
+class SkillStateRequest(BaseModel):
+    """Enable or disable a skill in the deployment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class CatalogSyncResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    models: dict[str, Any] = Field(default_factory=dict)
+    mcp: dict[str, Any] = Field(default_factory=dict)
+    skills: dict[str, Any] = Field(default_factory=dict)

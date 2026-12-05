@@ -41,7 +41,10 @@
 <main class="layout">
   <aside class="sidebar">
     <div class="sidebar-head">
-      <h2>Agent</h2>
+      <div class="seg" role="tablist">
+        <button id="view-agents" class="seg-item active" role="tab">Agent</button>
+        <button id="view-catalog" class="seg-item" role="tab">目录</button>
+      </div>
       <button id="new-agent" class="btn primary sm">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         新建
@@ -76,6 +79,92 @@
       </div>
     </div>
 
+    <section id="catalog" class="hidden">
+      <div class="catalog-bar">
+        <div>
+          <h3 class="catalog-title">运行时目录</h3>
+          <p class="catalog-sub">平台是本部署目录的唯一真源，同步后立即在 DeerFlow 生效，无需重启网关。</p>
+        </div>
+        <button id="catalog-sync" class="btn primary">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          同步到 DeerFlow
+        </button>
+      </div>
+      <div id="catalog-msg" class="msg"></div>
+
+      <div class="catalog-grid">
+        <section class="card">
+          <header class="card-head">
+            <div class="card-title">
+              <span class="avatar ghost" aria-hidden="true">M</span>
+              <div><h3>模型</h3><p class="card-sub">下发给 DeerFlow 的托管模型</p></div>
+            </div>
+            <span class="badge draft" id="cat-model-count">0</span>
+          </header>
+          <div class="cat-body">
+            <ul id="cat-models" class="cat-list"></ul>
+            <form id="form-model" class="cat-form">
+              <label class="field"><span>名称</span><input id="m-name" placeholder="my-model" autocomplete="off" /></label>
+              <div class="field-row">
+                <label class="field"><span>厂商</span>
+                  <select id="m-provider">
+                    <option value="openai-compatible">openai-compatible</option>
+                    <option value="deepseek">deepseek</option>
+                    <option value="openai">openai</option>
+                    <option value="anthropic">anthropic</option>
+                    <option value="moonshot-cn">moonshot-cn</option>
+                    <option value="doubao">doubao</option>
+                  </select>
+                </label>
+                <label class="field"><span>模型名</span><input id="m-model" placeholder="deepseek-chat" autocomplete="off" /></label>
+              </div>
+              <label class="field"><span>密钥环境变量</span><input id="m-secret" placeholder="DEEPSEEK_API_KEY" autocomplete="off" /></label>
+              <button class="btn primary sm" type="submit">加入目录并下发</button>
+            </form>
+          </div>
+        </section>
+
+        <section class="card">
+          <header class="card-head">
+            <div class="card-title">
+              <span class="avatar ghost" aria-hidden="true">P</span>
+              <div><h3>MCP Server</h3><p class="card-sub">工具来源，可被 Agent 勾选</p></div>
+            </div>
+            <span class="badge draft" id="cat-mcp-count">0</span>
+          </header>
+          <div class="cat-body">
+            <ul id="cat-mcp" class="cat-list"></ul>
+            <form id="form-mcp" class="cat-form">
+              <label class="field"><span>安装 ID</span><input id="p-id" placeholder="platform-echo" autocomplete="off" /></label>
+              <label class="field"><span>传输</span>
+                <select id="p-transport">
+                  <option value="stdio">stdio</option>
+                  <option value="http">http</option>
+                  <option value="sse">sse</option>
+                </select>
+              </label>
+              <label class="field"><span>命令</span><input id="p-command" placeholder="python" autocomplete="off" /></label>
+              <label class="field"><span>参数</span><input id="p-args" placeholder="/app/mcp/x/server.py" autocomplete="off" /></label>
+              <label class="field"><span>URL</span><input id="p-url" placeholder="https://example.com/mcp" autocomplete="off" /></label>
+              <button class="btn primary sm" type="submit">加入目录并下发</button>
+            </form>
+          </div>
+        </section>
+
+        <section class="card">
+          <header class="card-head">
+            <div class="card-title">
+              <span class="avatar ghost" aria-hidden="true">S</span>
+              <div><h3>Skill</h3><p class="card-sub">部署内技能的启用状态</p></div>
+            </div>
+            <span class="badge draft" id="cat-skill-count">0</span>
+          </header>
+          <div class="cat-body">
+            <ul id="cat-skills" class="cat-list"></ul>
+          </div>
+        </section>
+      </div>
+    </section>
     <section id="chat" class="card hidden">
       <header class="card-head">
         <div class="card-title">

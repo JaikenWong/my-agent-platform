@@ -1,0 +1,340 @@
+"""Platform catalog management and delivery to DeerFlow.
+
+The platform is the source of truth for the catalog of its DeerFlow
+deployment. Writes land in the platform tables and are then pushed through
+DeerFlow's admin APIs, which apply the change at runtime.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.db import get_session
+from app.deerflow.admin import DeerFlowAdminClient, DeerFlowAdminError
+from app.models import McpServerEntry, ModelCatalogEntry, SkillCatalogEntry
+from app.schemas import (
+    CatalogSyncResponse,
+    McpCatalogRequest,
+    ModelCatalogRequest,
+    SkillStateRequest,
+)
+from app.security import PlatformPrincipal, get_principal
+from app.services.catalog import sync_all, sync_mcp_servers, sync_models, sync_skills
+from app.services.tenants import resolve_tenant_id
+
+router = APIRouter(prefix="/platform/v1/catalog", tags=["catalog"])
+
+
+def _admin() -> DeerFlowAdminClient:
+    return DeerFlowAdminClient(
+        settings.deerflow_base_url,
+        email=settings.deerflow_admin_email,
+        password=settings.deerflow_admin_password,
+        timeout=settings.deerflow_timeout_seconds,
+    )
+
+
+async def _tenant_id(session: AsyncSession, principal: PlatformPrincipal):
+    return await resolve_tenant_id(session, principal.tenant_slug)
+
+
+@router.get("/models")
+async def list_models(
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """List the platform model catalog and DeerFlow's managed models."""
+    tenant_id = await _tenant_id(session, principal)
+    rows = list(
+        await session.scalars(
+            select(ModelCatalogEntry).where(
+                or_(ModelCatalogEntry.tenant_id == tenant_id, ModelCatalogEntry.tenant_id.is_(None))
+            )
+        )
+    )
+    platform_rows = [
+        {
+            "name": row.name,
+            "provider": row.provider,
+            "model": row.model,
+            "base_url": row.base_url,
+            "secret_ref": row.secret_ref,
+            "enabled": row.enabled,
+            "scope": "platform" if row.tenant_id is None else "tenant",
+            "capabilities": row.capabilities or {},
+        }
+        for row in rows
+    ]
+
+    managed: list[dict[str, Any]] = []
+    admin = _admin()
+    try:
+        managed = await admin.list_managed_models()
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+
+    return {"platform": platform_rows, "deerflow": managed}
+
+
+@router.post("/models")
+async def upsert_model(
+    body: ModelCatalogRequest,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Create or update a platform model and push it to DeerFlow."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(ModelCatalogEntry).where(
+            ModelCatalogEntry.tenant_id == tenant_id, ModelCatalogEntry.name == body.name
+        )
+    )
+    if row is None:
+        row = ModelCatalogEntry(tenant_id=tenant_id, name=body.name)
+        session.add(row)
+    row.provider = body.provider
+    row.model = body.model
+    row.base_url = body.base_url
+    row.secret_ref = body.secret_ref
+    row.enabled = body.enabled
+    row.capabilities = body.capabilities
+    await session.commit()
+
+    admin = _admin()
+    try:
+        result = await sync_models(session, tenant_id, admin)
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+    return result
+
+
+@router.delete("/models/{name}")
+async def delete_model(
+    name: str,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Remove a platform model and its DeerFlow counterpart."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(ModelCatalogEntry).where(
+            ModelCatalogEntry.tenant_id == tenant_id, ModelCatalogEntry.name == name
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"model {name!r} not found")
+    await session.delete(row)
+    await session.commit()
+
+    admin = _admin()
+    try:
+        await admin.delete_managed_model(name)
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+    return {"deleted": name}
+@router.get("/mcp")
+async def list_mcp(
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """List the platform MCP catalog and DeerFlow's live server map."""
+    tenant_id = await _tenant_id(session, principal)
+    rows = list(
+        await session.scalars(
+            select(McpServerEntry).where(
+                or_(McpServerEntry.tenant_id == tenant_id, McpServerEntry.tenant_id.is_(None))
+            )
+        )
+    )
+    platform_rows = [
+        {
+            "installation_id": row.installation_id,
+            "transport": row.transport,
+            "command": row.command,
+            "args": list(row.args or []),
+            "url": row.url,
+            "enabled": row.enabled,
+            "description": row.description,
+            "scope": "platform" if row.tenant_id is None else "tenant",
+        }
+        for row in rows
+    ]
+
+    admin = _admin()
+    try:
+        live = await admin.get_mcp_config()
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+
+    return {"platform": platform_rows, "deerflow": live.get("mcp_servers", live)}
+
+
+@router.post("/mcp")
+async def upsert_mcp(
+    body: McpCatalogRequest,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Create or update an MCP server and push the whole map to DeerFlow."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(McpServerEntry).where(
+            McpServerEntry.tenant_id == tenant_id,
+            McpServerEntry.installation_id == body.installation_id,
+        )
+    )
+    if row is None:
+        row = McpServerEntry(tenant_id=tenant_id, installation_id=body.installation_id)
+        session.add(row)
+    row.transport = body.transport
+    row.command = body.command
+    row.args = list(body.args)
+    row.url = body.url
+    row.env_secret_refs = body.env_secret_refs
+    row.header_secret_refs = body.header_secret_refs
+    row.enabled = body.enabled
+    row.description = body.description
+    row.routing = body.routing
+    await session.commit()
+
+    admin = _admin()
+    try:
+        result = await sync_mcp_servers(session, tenant_id, admin)
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+    return result
+
+
+@router.delete("/mcp/{installation_id}")
+async def delete_mcp(
+    installation_id: str,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Remove an MCP server from the platform and from DeerFlow."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(McpServerEntry).where(
+            McpServerEntry.tenant_id == tenant_id,
+            McpServerEntry.installation_id == installation_id,
+        )
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"mcp server {installation_id!r} not found",
+        )
+    await session.delete(row)
+    await session.commit()
+
+    admin = _admin()
+    try:
+        result = await sync_mcp_servers(session, tenant_id, admin)
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+    return result
+@router.get("/skills")
+async def list_skills(
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """List the skills the deployment knows about with their live state."""
+    tenant_id = await _tenant_id(session, principal)
+    admin = _admin()
+    try:
+        live = await admin.list_skills()
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+
+    rows = list(
+        await session.scalars(
+            select(SkillCatalogEntry).where(
+                or_(SkillCatalogEntry.tenant_id == tenant_id, SkillCatalogEntry.tenant_id.is_(None))
+            )
+        )
+    )
+    managed = {row.name: row.enabled for row in rows}
+
+    entries = live.get("skills", [])
+    inventory = []
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else getattr(entry, "name", None)
+        if not name:
+            continue
+        inventory.append(
+            {
+                "name": name,
+                "description": (entry.get("description") if isinstance(entry, dict) else None),
+                "enabled": bool(entry.get("enabled", True)) if isinstance(entry, dict) else True,
+                "managed": managed.get(name),
+            }
+        )
+
+    return {"skills": inventory, "managed": managed}
+
+
+@router.put("/skills/{name}")
+async def set_skill(
+    name: str,
+    body: SkillStateRequest,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Enable or disable a skill and apply it to the deployment."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(SkillCatalogEntry).where(
+            SkillCatalogEntry.tenant_id == tenant_id, SkillCatalogEntry.name == name
+        )
+    )
+    if row is None:
+        row = SkillCatalogEntry(tenant_id=tenant_id, name=name)
+        session.add(row)
+    row.enabled = body.enabled
+    await session.commit()
+
+    admin = _admin()
+    try:
+        await admin.set_skill_enabled(name, body.enabled)
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+
+    return {"name": name, "enabled": body.enabled}
+
+
+@router.post("/sync", response_model=CatalogSyncResponse)
+async def sync_catalog(
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> CatalogSyncResponse:
+    """Push every platform catalog to the DeerFlow deployment."""
+    tenant_id = await _tenant_id(session, principal)
+    admin = _admin()
+    try:
+        result = await sync_all(session, tenant_id, admin)
+    except DeerFlowAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await admin.aclose()
+    return CatalogSyncResponse(**result)

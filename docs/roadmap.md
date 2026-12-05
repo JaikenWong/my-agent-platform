@@ -26,15 +26,17 @@
 
 验收：两个租户互相看不到对方的 Agent；越权调用被中间件拒绝并记审计。
 
-## P2 — 目录化与下发链路
+## P2 — 目录化与下发链路（已完成）
 
-- [ ] 模型目录：平台模型 + 租户 BYOK（managed models 加密目录）
-- [ ] MCP 目录：租户级 server 注册、凭据引用、transport 校验
-- [ ] Skill 目录：审核态、灰度启用
-- [ ] 下发器：把目录渲染成 `config.yaml` / `extensions_config.json`，写入共享卷
-- [ ] 热重载验证：多副本共享卷下变更自动收敛
+- [x] 模型目录：平台模型 + 租户 BYOK，下发到 DeerFlow 托管模型
+- [x] MCP 目录：租户级 server 注册、凭据引用（只存环境变量名）、transport 白名单校验
+- [x] Skill 目录：部署内 skill 的启用状态
+- [x] 下发器：经 DeerFlow 管理端 API 下发，不用改配置文件
+- [x] 热生效验证：三条链路都不重启网关即生效
+- [ ] 剩余：skill 审核态与灰度、目录的租户间共享规则
 
-验收：在控制台改一个 MCP 的启用状态，Gateway 无需重启即生效。
+验收已通过：在控制台改 MCP 启用状态、加入模型、切换 skill，Gateway 无需重启即生效。
+三条链路各自的实测记录见 [local-runbook.md](local-runbook.md)。
 
 ## P3 — K8s 与 Istio 治理
 
