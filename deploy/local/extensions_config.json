@@ -5,7 +5,7 @@
     "version": 1,
     "servers": {
       "platform-echo": "ddb9e471c4ef97d93e2818fac1e3625b",
-      "platform-clock-mcp": "2733e01f33f1a021f67d9a75e891c5a9"
+      "platform-clock-mcp": "6664297f0da3f461666801e4730bd680"
     }
   },
   "mcpServers": {
@@ -23,7 +23,7 @@
       "agent_auth": false,
       "user_auth": null,
       "headers_from_context": null,
-      "description": "Platform verification MCP server",
+      "description": "Verification MCP server.",
       "routing": {
         "mode": "off",
         "priority": 0,
@@ -36,35 +36,6 @@
       "task_toolsets": [],
       "capability": {
         "id": "platform-echo"
-      }
-    },
-    "platform-clock-mcp": {
-      "enabled": true,
-      "type": "stdio",
-      "command": "python",
-      "args": [
-        "/app/mcp/platform-echo/server.py"
-      ],
-      "env": {},
-      "url": null,
-      "headers": {},
-      "oauth": null,
-      "agent_auth": false,
-      "user_auth": null,
-      "headers_from_context": null,
-      "description": "Second MCP server used to prove the whitelist narrows the tool set.",
-      "routing": {
-        "mode": "off",
-        "priority": 0,
-        "keywords": []
-      },
-      "tools": {},
-      "tool_name_prefix": true,
-      "tool_call_timeout": null,
-      "session_init_timeout": 60.0,
-      "task_toolsets": [],
-      "capability": {
-        "id": "platform-clock-mcp"
       }
     }
   },
