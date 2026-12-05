@@ -1,15 +1,22 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DEFAULT_TIMEOUT=60
 
 WORKDIR /app
 
 COPY pyproject.toml ./
 COPY app ./app
 
-RUN pip install --no-cache-dir .
+# A regional mirror first, the default index as a fallback: the mirror is
+# markedly faster from some networks and the fallback keeps the build
+# portable.
+RUN pip install --no-cache-dir \
+        -i https://pypi.tuna.tsinghua.edu.cn/simple \
+        --trusted-host pypi.tuna.tsinghua.edu.cn . \
+    || pip install --no-cache-dir .
 
 EXPOSE 8080
 

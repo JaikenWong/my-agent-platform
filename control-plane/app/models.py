@@ -14,7 +14,12 @@ from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Te
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-SCHEMA = "platform"
+# The schema name must not collide with the database role name: Postgres
+# resolves "$user" in the default search_path to a schema named after the
+# connecting role, and that schema takes precedence over "public". A platform
+# schema called "platform" would therefore shadow DeerFlow's tables in
+# "public" for every connection using the default search_path.
+SCHEMA = "platform_data"
 
 
 class Base(DeclarativeBase):
@@ -90,7 +95,12 @@ class AgentVersion(Base):
 
 class UsageRecord(Base):
     __tablename__ = "usage_records"
-    __table_args__ = {"schema": SCHEMA}
+    __table_args__ = (
+        # One row per thread, holding the cumulative token total. The
+        # uniqueness keeps the per-tenant sum free of double counting.
+        UniqueConstraint("tenant_id", "run_id", name="uq_usage_tenant_run"),
+        {"schema": SCHEMA},
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)

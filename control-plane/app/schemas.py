@@ -129,3 +129,21 @@ class AgentRecord(BaseModel):
     published_at: str | None = None
     created_at: str
     updated_at: str
+
+
+class ChatRequest(BaseModel):
+    """A single chat turn for a published agent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=100_000)
+    thread_id: str | None = Field(default=None, max_length=128)
+
+
+class ChatResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str
+    status: str
+    reply: str | None = None
+    error: str | None = None

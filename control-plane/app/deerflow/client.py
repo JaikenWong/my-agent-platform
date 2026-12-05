@@ -5,19 +5,29 @@ The control plane authenticates as a trusted internal caller
 (X-DeerFlow-Owner-User-Id). DeerFlow normalises that owner id itself, which
 is what scopes the call to the right user bucket.
 
+DeerFlow protects every state-changing route with a double-submit CSRF
+cookie, including internal calls. The client therefore keeps a service
+account session whose only purpose is to hold the csrf_token cookie, and
+echoes that token in the X-CSRF-Token header. The internal token still takes
+precedence over the session cookie when the gateway resolves the caller, so
+the owner header keeps working.
+
 Only the endpoints the platform actually uses are wrapped, so upstream API
 changes stay contained in this module.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 import httpx
 
 INTERNAL_AUTH_HEADER = "X-DeerFlow-Internal-Token"
 OWNER_USER_ID_HEADER = "X-DeerFlow-Owner-User-Id"
+CSRF_COOKIE_NAME = "csrf_token"
+CSRF_HEADER_NAME = "X-CSRF-Token"
+
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 
 
 class DeerFlowError(RuntimeError):
@@ -37,13 +47,18 @@ class DeerFlowClient:
         internal_token: str,
         owner_user_id: str,
         timeout: float = 30.0,
+        service_email: str | None = None,
+        service_password: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._internal_token = internal_token
         self._owner_user_id = owner_user_id
         self._timeout = timeout
+        self._service_email = service_email
+        self._service_password = service_password
         self._client = client
+        self._csrf_token: str | None = None
 
     @classmethod
     def for_owner(
@@ -53,8 +68,17 @@ class DeerFlowClient:
         internal_token: str,
         owner_user_id: str,
         timeout: float = 30.0,
+        service_email: str | None = None,
+        service_password: str | None = None,
     ) -> DeerFlowClient:
-        return cls(base_url, internal_token=internal_token, owner_user_id=owner_user_id, timeout=timeout)
+        return cls(
+            base_url,
+            internal_token=internal_token,
+            owner_user_id=owner_user_id,
+            timeout=timeout,
+            service_email=service_email,
+            service_password=service_password,
+        )
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -68,12 +92,64 @@ class DeerFlowClient:
             await self._client.aclose()
             self._client = None
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    def _ensure_client(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(base_url=self.base_url, timeout=self._timeout)
-        url = path if path.startswith("/") else f"/{path}"
+        return self._client
+
+    async def _ensure_csrf(self) -> str | None:
+        """Hold a csrf_token cookie so state-changing calls can be made.
+
+        The token is issued by the auth routes on a successful login. The
+        service account is created on first use; an existing account is fine.
+        """
+        if self._csrf_token:
+            return self._csrf_token
+        if not self._service_email or not self._service_password:
+            return None
+
+        client = self._ensure_client()
+
         try:
-            response = await self._client.request(method, url, headers=self._headers(), **kwargs)
+            await client.post(
+                "/api/v1/auth/register",
+                json={"email": self._service_email, "password": self._service_password},
+                headers={INTERNAL_AUTH_HEADER: self._internal_token},
+            )
+        except httpx.HTTPError:
+            pass
+
+        try:
+            response = await client.post(
+                "/api/v1/auth/login/local",
+                data={"username": self._service_email, "password": self._service_password},
+                headers={INTERNAL_AUTH_HEADER: self._internal_token},
+            )
+        except httpx.HTTPError as exc:
+            raise DeerFlowError(f"could not obtain a CSRF token: {exc}") from exc
+
+        if response.status_code >= 400:
+            raise DeerFlowError(
+                f"DeerFlow service login failed with {response.status_code}: {response.text[:200]}",
+                status_code=response.status_code,
+            )
+
+        token = client.cookies.get(CSRF_COOKIE_NAME)
+        self._csrf_token = token
+        return token
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        client = self._ensure_client()
+        url = path if path.startswith("/") else f"/{path}"
+        headers = self._headers()
+
+        if method.upper() in _STATE_CHANGING_METHODS:
+            token = await self._ensure_csrf()
+            if token:
+                headers[CSRF_HEADER_NAME] = token
+
+        try:
+            response = await client.request(method, url, headers=headers, **kwargs)
         except httpx.HTTPError as exc:
             raise DeerFlowError(f"DeerFlow request failed: {method} {url}: {exc}") from exc
 
@@ -120,7 +196,17 @@ class DeerFlowClient:
         return await self._request("GET", "/api/agents/check", params={"name": name})
 
     async def list_tool_groups(self) -> list[str]:
-        result = await self._request("GET", "/api/agent-tool-groups")
+        """List the configured tool groups.
+
+        The endpoint is newer than some DeerFlow releases; a 404 means the
+        deployment predates it, which is not an error for the platform.
+        """
+        try:
+            result = await self._request("GET", "/api/agent-tool-groups")
+        except DeerFlowError as exc:
+            if exc.status_code == 404:
+                return []
+            raise
         if isinstance(result, dict):
             return list(result.get("tool_groups", []))
         return list(result or [])
@@ -132,3 +218,24 @@ class DeerFlowClient:
         if isinstance(result, dict):
             return list(result.get("models", []))
         return list(result or [])
+
+    # --- Threads and runs ---------------------------------------------------
+
+    async def create_thread(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._request("POST", "/api/threads", json=payload)
+
+    async def get_thread(self, thread_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/api/threads/{thread_id}")
+
+    async def get_thread_token_usage(self, thread_id: str) -> dict[str, Any]:
+        # Cumulative token usage of one thread.
+        result = await self._request("GET", f"/api/threads/{thread_id}/token-usage")
+        return result if isinstance(result, dict) else {}
+
+    async def run_wait(self, thread_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Start a run on a thread and block until it completes.
+
+        Returns the serialized channel values of the final checkpoint.
+        """
+        result = await self._request("POST", f"/api/threads/{thread_id}/runs/wait", json=payload)
+        return result if isinstance(result, dict) else {}

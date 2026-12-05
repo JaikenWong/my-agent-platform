@@ -43,6 +43,7 @@ Agent 的实际运行仍然由**原生 DeerFlow Gateway** 承担，不修改 Dee
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | 总体架构、租户模型、Agent 生命周期、部署与治理 |
 | [docs/deerflow-integration.md](docs/deerflow-integration.md) | DeerFlow 2.0 复用面与扩展点的事实清单（含源码位置） |
+| [docs/local-runbook.md](docs/local-runbook.md) | 已验证的本地闭环步骤与踩坑记录 |
 | [docs/roadmap.md](docs/roadmap.md) | 分阶段实施计划 |
 | [docs/adr/](docs/adr/) | 关键架构决策记录 |
 

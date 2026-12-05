@@ -25,7 +25,10 @@ data:
     # node-local files.
     database:
       backend: postgres
-      url: $DATABASE_URL
+      postgres_url: $DATABASE_URL
+      # Give DeerFlow its own schema. The platform keeps its tables in a
+      # separate one, so neither shadows the other.
+      postgres_schema: deerflow
 
     agent_storage:
       backend: db

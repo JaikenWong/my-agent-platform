@@ -8,12 +8,17 @@ ends the run cleanly when the tenant is out of budget.
 Failing open on a control-plane outage is a deliberate trade-off: a quota
 service outage should not take every tenant's agents down. Set
 fail_open=False to invert it.
+
+Both the sync and the async hooks are implemented. The gateway drives the
+agent asynchronously, so a middleware that only defines the sync hook fails
+the run.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+import os
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain.agents import AgentState
@@ -31,13 +36,17 @@ class PlatformQuotaMiddleware(AgentMiddleware[AgentState]):
 
     def __init__(
         self,
-        control_plane_url: str,
+        control_plane_url: str | None = None,
         timeout_seconds: float = 3.0,
         fail_open: bool = True,
         quota_header: str = "X-Platform-User",
     ) -> None:
         super().__init__()
-        self._control_plane_url = control_plane_url.rstrip("/")
+        # The class path form of the extension spec cannot carry kwargs on
+        # older DeerFlow releases, so the control plane URL may also come
+        # from the environment.
+        resolved = control_plane_url or os.environ.get("PLATFORM_CONTROL_PLANE_URL", "")
+        self._control_plane_url = resolved.rstrip("/")
         self._timeout = timeout_seconds
         self._fail_open = fail_open
         self._quota_header = quota_header
@@ -52,8 +61,18 @@ class PlatformQuotaMiddleware(AgentMiddleware[AgentState]):
     def _quota_endpoint(self, user_id: str) -> str:
         return f"{self._control_plane_url}/platform/v1/quota/{user_id}"
 
+    def _verdict(self, status_code: int) -> bool:
+        """Turn a control plane status code into an allow/deny decision."""
+        if status_code == 429:
+            return False
+        if status_code in (404, 405):
+            # No quota endpoint deployed: nothing to enforce.
+            return True
+        if status_code >= 500:
+            return self._fail_open
+        return status_code < 400
+
     def _check(self, user_id: str) -> bool:
-        """Return True when the tenant may proceed."""
         try:
             import httpx
 
@@ -62,25 +81,24 @@ class PlatformQuotaMiddleware(AgentMiddleware[AgentState]):
                 timeout=self._timeout,
                 headers={self._quota_header: user_id},
             )
-            if response.status_code == 429:
-                return False
-            if response.status_code >= 500:
-                return self._fail_open
-            return response.status_code < 400
+            return self._verdict(response.status_code)
         except Exception:  # noqa: BLE001 - the quota path must never crash a run
             logger.warning("quota check failed for %r", user_id, exc_info=True)
             return self._fail_open
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelCallResult:
-        user_id = resolve_effective_user_id(request.runtime if hasattr(request, "runtime") else None)
-        if user_id and not self._check(user_id):
-            logger.warning("tenant %r exceeded its quota; ending the run", user_id)
-            return self._exhausted_response()
-        return handler(request)
+    async def _acheck(self, user_id: str) -> bool:
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                response = await client.get(
+                    self._quota_endpoint(user_id),
+                    headers={self._quota_header: user_id},
+                )
+            return self._verdict(response.status_code)
+        except Exception:  # noqa: BLE001 - the quota path must never crash a run
+            logger.warning("quota check failed for %r", user_id, exc_info=True)
+            return self._fail_open
 
     def _exhausted_response(self) -> ModelCallResult:
         from langchain_core.messages import AIMessage
@@ -88,6 +106,28 @@ class PlatformQuotaMiddleware(AgentMiddleware[AgentState]):
         return ModelResponse(
             result=[AIMessage(content="The tenant's usage quota has been exhausted. The run was stopped.")],
         )
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], ModelResponse],
+    ) -> ModelCallResult:
+        user_id = resolve_effective_user_id(getattr(request, "runtime", None))
+        if user_id and not self._check(user_id):
+            logger.warning("tenant %r exceeded its quota; ending the run", user_id)
+            return self._exhausted_response()
+        return handler(request)
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelCallResult:
+        user_id = resolve_effective_user_id(getattr(request, "runtime", None))
+        if user_id and not await self._acheck(user_id):
+            logger.warning("tenant %r exceeded its quota; ending the run", user_id)
+            return self._exhausted_response()
+        return await handler(request)
 
     def before_agent(self, state: AgentState, runtime: Runtime) -> None:
         logger.debug("quota middleware active for user %r", resolve_effective_user_id(runtime))

@@ -30,9 +30,17 @@ class Settings(BaseSettings):
         default=True,
         description="Fail fast on startup when the DeerFlow agents API is disabled.",
     )
+    # Service account used only to hold the CSRF cookie that DeerFlow's
+    # double-submit protection requires on every state-changing route.
+    deerflow_service_email: str = Field(default="platform-service@my-agent-platform.local")
+    deerflow_service_password: str = Field(default="")
 
     # --- Identity mapping ---------------------------------------------------
     user_id_namespace: str = Field(default="platform", description="Prefix for derived DeerFlow user ids.")
+
+    # --- Quota --------------------------------------------------------------
+    # Daily token budget per tenant. Zero disables the limit.
+    daily_token_quota: int = Field(default=10_000_000)
 
     # --- Runtime ------------------------------------------------------------
     log_level: str = Field(default="info")

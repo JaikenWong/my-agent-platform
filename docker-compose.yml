@@ -1,7 +1,8 @@
 # Local development topology.
 #
-# The DeerFlow services here are the upstream images; the platform adds a
-# control plane in front of them. Secrets are placeholders for local use only.
+# The DeerFlow gateway is the upstream image, unmodified; the platform adds a
+# control plane in front of it. Secrets come from .env (git-ignored) and are
+# only ever passed as environment variables.
 name: my-agent-platform
 
 services:
@@ -32,39 +33,43 @@ services:
       retries: 10
 
   deerflow-gateway:
-    image: ghcr.io/bytedance/deer-flow:latest
+    image: ${DEER_FLOW_IMAGE:-deer-flow-dev-gateway:pg}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     ports:
-      - "2026:2026"
+      - "8001:8001"
     environment:
-      DEER_FLOW_CONFIG_PATH: /etc/deerflow/config.yaml
-      DEER_FLOW_HOME: /var/lib/deerflow
-      DATABASE_URL: postgresql://platform:platform@postgres:5432/platform
-      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-local-dev-jwt-secret-change-me}
-      DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN:-local-dev-internal-token}
+      CI: "true"
+      DEER_FLOW_PROJECT_ROOT: /app
+      DEER_FLOW_HOME: /app/backend/.deer-flow
+      DEER_FLOW_CONFIG_PATH: /app/backend/config.yaml
+      DEER_FLOW_EXTENSIONS_CONFIG_PATH: /app/backend/extensions_config.json
       DEER_FLOW_STREAM_BRIDGE_REDIS_URL: redis://redis:6379/0
-      PROVISIONER_API_KEY: ${PROVISIONER_API_KEY:-local-dev-provisioner-key}
+      DATABASE_URL: postgresql://platform:platform@postgres:5432/platform
+      DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      PLATFORM_CONTROL_PLANE_URL: http://control-plane:8080
+      NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,control-plane
+      no_proxy: localhost,127.0.0.1,::1,postgres,redis,control-plane
     volumes:
-      - ./deploy/local/config.yaml:/etc/deerflow/config.yaml:ro
-      - ./deploy/local/extensions_config.json:/etc/deerflow/extensions_config.json:ro
-      - deerflow-home:/var/lib/deerflow
-
-  sandbox-provisioner:
-    image: ghcr.io/bytedance/deer-flow:latest
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports:
-      - "8002:8002"
-    environment:
-      PROVISIONER_API_KEY: ${PROVISIONER_API_KEY:-local-dev-provisioner-key}
-      SANDBOX_SERVICE_TYPE: ClusterIP
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - ./deploy/local/config.yaml:/app/backend/config.yaml:ro
+      - ./deploy/local/extensions_config.json:/app/backend/extensions_config.json
+      - ./extensions/platform-middlewares/platform_middlewares:/app/backend/platform_middlewares:ro
+      - deerflow-home:/app/backend/.deer-flow
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5)"
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
 
   control-plane:
     build:
@@ -73,15 +78,17 @@ services:
       postgres:
         condition: service_healthy
       deerflow-gateway:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "8080:8080"
     environment:
       PLATFORM_DATABASE_URL: postgresql+asyncpg://platform:platform@postgres:5432/platform
-      PLATFORM_DEERFLOW_BASE_URL: http://deerflow-gateway:2026
-      PLATFORM_JWT_SECRET: ${AUTH_JWT_SECRET:-local-dev-jwt-secret-change-me}
-      DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN:-local-dev-internal-token}
+      PLATFORM_DEERFLOW_BASE_URL: http://deerflow-gateway:8001
+      PLATFORM_JWT_SECRET: ${AUTH_JWT_SECRET}
+      DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN}
       PLATFORM_ENVIRONMENT: development
+      PLATFORM_DEERFLOW_SERVICE_EMAIL: ${PLATFORM_DEERFLOW_SERVICE_EMAIL}
+      PLATFORM_DEERFLOW_SERVICE_PASSWORD: ${PLATFORM_DEERFLOW_SERVICE_PASSWORD}
 
 volumes:
   pgdata:

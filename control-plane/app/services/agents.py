@@ -7,6 +7,7 @@ audit trail that records who changed what.
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -48,7 +49,7 @@ async def _audit(
 async def create_draft(
     session: AsyncSession,
     *,
-    tenant_id: str,
+    tenant_id: uuid.UUID,
     actor_id: str | None,
     definition: AgentDefinition,
 ) -> Agent:
@@ -80,7 +81,7 @@ async def create_draft(
     )
     await _audit(
         session,
-        tenant_id=tenant_id,
+        tenant_id=str(tenant_id),
         actor_id=actor_id,
         action="agent.create_draft",
         resource_type="agent",

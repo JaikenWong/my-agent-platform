@@ -5,16 +5,18 @@ scopes agent definitions and memory by user id; this middleware adds the
 runtime half of the isolation story: a tool call that is not permitted for
 the calling tenant is refused before it reaches the tool.
 
-It is deliberately fail-open on policy lookup failures for deny-lists that are
-empty, and fail-closed when an explicit deny list exists. An empty policy
-means "no extra restriction", which keeps the middleware inert in
-single-tenant development deployments.
+An empty policy means "no extra restriction", which keeps the middleware
+inert in single-tenant development deployments.
+
+Both the sync and the async hooks are implemented: the gateway drives the
+agent asynchronously, so a middleware that only defines the sync hook fails
+the run.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain.agents import AgentState
@@ -64,37 +66,58 @@ class PlatformTenantGuardMiddleware(AgentMiddleware[AgentState]):
             return True
         return False
 
+    def _refusal(self, request: ToolCallRequest, tool_name: str) -> ToolMessage:
+        logger.warning("refused tool call %r", tool_name)
+        return ToolMessage(
+            content=(
+                f"Tool {tool_name!r} is not available to this agent. "
+                "Ask the operator to enable it in the agent's tool policy."
+            ),
+            tool_call_id=str(request.tool_call.get("id") or ""),
+            name=tool_name,
+            status="error",
+        )
+
+    def _unresolved_refusal(self, request: ToolCallRequest, tool_name: str) -> ToolMessage:
+        return ToolMessage(
+            content="The caller identity could not be resolved; the tool call was refused.",
+            tool_call_id=str(request.tool_call.get("id") or ""),
+            name=tool_name,
+            status="error",
+        )
+
+    def _decision(self, request: ToolCallRequest) -> ToolMessage | None:
+        """Return a refusal message, or None when the call may proceed."""
+        tool_name = str(request.tool_call.get("name") or "")
+        if not tool_name:
+            return None
+
+        user_id = resolve_effective_user_id(getattr(request, "runtime", None))
+        if user_id == "unknown" and self._deny_when_user_unresolved:
+            return self._unresolved_refusal(request, tool_name)
+        if self._is_denied(tool_name):
+            return self._refusal(request, tool_name)
+        return None
+
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Any],
     ) -> ToolMessage | Any:
-        tool_name = str(request.tool_call.get("name") or "")
-        if not tool_name:
-            return handler(request)
-
-        user_id = resolve_effective_user_id(getattr(request, "runtime", None))
-        if user_id == "unknown" and self._deny_when_user_unresolved:
-            return ToolMessage(
-                content="The caller identity could not be resolved; the tool call was refused.",
-                tool_call_id=str(request.tool_call.get("id") or ""),
-                name=tool_name,
-                status="error",
-            )
-
-        if self._is_denied(tool_name):
-            return ToolMessage(
-                content=(
-                    f"Tool {tool_name!r} is not available to this agent. "
-                    "Ask the operator to enable it in the agent's tool policy."
-                ),
-                tool_call_id=str(request.tool_call.get("id") or ""),
-                name=tool_name,
-                status="error",
-            )
-
+        refusal = self._decision(request)
+        if refusal is not None:
+            return refusal
         return handler(request)
 
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Any]],
+    ) -> ToolMessage | Any:
+        refusal = self._decision(request)
+        if refusal is not None:
+            return refusal
+        return await handler(request)
+
     def before_agent(self, state: AgentState, runtime: Runtime) -> None:
-        user_id = resolve_effective_user_id(runtime)
-        logger.debug("tenant guard active for user %r", user_id)
+        logger.debug("tenant guard active for user %r", resolve_effective_user_id(runtime))

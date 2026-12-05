@@ -1,4 +1,4 @@
-.PHONY: help up down test lint fmt schema-check build images
+.PHONY: help up down test lint fmt schema-check build images smoke
 
 CONTROL_PLANE := control-plane
 MIDDLEWARES := extensions/platform-middlewares
@@ -33,3 +33,6 @@ build:
 
 images:
 	docker build -t ghcr.io/jaikenwong/my-agent-platform-control-plane:latest $(CONTROL_PLANE)
+
+smoke:
+	./scripts/smoke.sh

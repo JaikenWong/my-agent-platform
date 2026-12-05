@@ -1,32 +1,70 @@
-# Minimal DeerFlow config for local development.
+# DeerFlow configuration for the local platform stack.
+#
+# Secret values are referenced as $VAR and injected from the environment; the
+# gateway resolves them at load time.
 config_version: 69
 log_level: info
 
+# The control plane needs this surface to publish agent definitions.
 agents_api:
   enabled: true
 
 database:
   backend: postgres
-  url: $DATABASE_URL
+  postgres_url: $DATABASE_URL
 
+# Share agent definitions across replicas through the database.
 agent_storage:
   backend: db
 
-sandbox:
-  use: deerflow.sandbox.local:LocalSandboxProvider
-  allow_host_bash: false
+# Persist run events so the wait endpoints can return the final state.
+run_events:
+  backend: db
+
+stream_bridge:
+  type: redis
 
 token_usage:
   enabled: true
 
+token_budget:
+  enabled: true
+  max_tokens: 200000
+  warn_threshold: 0.8
+  hard_stop_threshold: 1.0
+
 recursion_limit: 100
 max_recursion_limit: 1000
 
-models: []
+# Local development runs the sandbox on the host. Production uses the
+# container or K8s sandbox and keeps allow_host_bash false.
+sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+  allow_host_bash: false
 
+models:
+  - name: deepseek-chat
+    display_name: DeepSeek Chat
+    use: langchain_deepseek:ChatDeepSeek
+    model: deepseek-chat
+    api_key: $DEEPSEEK_API_KEY
+    max_tokens: 4096
+    context_window: 65536
+    supports_thinking: false
+    supports_vision: false
+    pricing:
+      currency: CNY
+      input_per_million: 2.0
+      output_per_million: 8.0
+
+# The middleware list uses the plain class-path form, which every DeerFlow
+# release accepts. Newer releases also accept a mapping with kwargs and
+# apply_to; see deploy/k8s/10-config.yaml for that shape.
+#
+# The middlewares read their control plane URL from PLATFORM_CONTROL_PLANE_URL
+# because the class-path form cannot carry constructor arguments.
 extensions:
   middlewares:
-    - class: platform_middlewares.tenant_guard:PlatformTenantGuardMiddleware
-      apply_to: both
-      kwargs:
-        denied_tool_prefixes: []
+    - platform_middlewares.tenant_guard:PlatformTenantGuardMiddleware
+    - platform_middlewares.quota:PlatformQuotaMiddleware
+    - platform_middlewares.audit:PlatformAuditMiddleware

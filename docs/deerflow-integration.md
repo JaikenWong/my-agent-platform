@@ -337,3 +337,70 @@ Skill 实现：`skills/`（`parser`、`catalog`、`installer`、`projection`、
 - Console（创建器、目录、配额看板）
 - 知识库 / Channel / A2A 的适配层
 - K8s overlay + Istio 策略
+
+## 13. 运行时集成事实（实跑验证）
+
+以下全部来自本地闭环实跑（见 [local-runbook.md](local-runbook.md)），不是文档转述。
+
+### 13.1 内部认证的优先级与 CSRF
+
+- `AuthMiddleware` 先判定内部令牌（`X-DeerFlow-Internal-Token`），再判定会话 cookie。
+  内部令牌有效时，用户是 `get_internal_user(owner_user_id)` 造出来的合成用户，
+  `X-DeerFlow-Owner-User-Id` 决定其 `id`（经 `make_safe_user_id` 归一化）。
+  **因此服务账号的会话 cookie 与内部令牌可以共存，租户归属不会丢。**
+- CSRF 双提交保护覆盖**所有** `POST/PUT/DELETE/PATCH`（auth 端点与 webhook 除外），
+  **包括带内部令牌的调用**。要求 `csrf_token` cookie 与 `X-CSRF-Token` 头同时存在且一致。
+- `csrf_token` cookie 由 auth 端点的 POST 响应下发（`Set-Cookie`），
+  所以控制面用服务账号登录一次即可长期持有。
+- `DEER_FLOW_AUTH_DISABLED=1` 会同时关闭 CSRF 与认证，
+  但此时所有匿名请求都以合成用户 `default` 身份执行——**租户隔离会失效，不要用**。
+
+### 13.2 中间件的异步钩子是强制的
+
+网关异步驱动 agent。只实现 `wrap_model_call` 而不实现 `awrap_model_call`，
+运行会以 `Asynchronous implementation of awrap_model_call is not available` 失败；
+工具钩子同理（`wrap_tool_call` / `awrap_tool_call` 必须成对提供）。
+
+### 13.3 extensions.middlewares 的两种形态
+
+| 形态 | 支持版本 | 能带参数 |
+| --- | --- | --- |
+| `"pkg.mod:Class"` | 全部 | 否 |
+| `{class, kwargs, apply_to}` | 较新的上游 | 是，`apply_to` 取 both/lead/subagent |
+
+类路径形态无法传构造参数，平台中间件因此从环境变量读取控制面地址。
+
+### 13.4 postgres_schema 与同步引擎
+
+`database.postgres_schema` 把 DeerFlow 的表放进指定 schema。当前上游的**同步**引擎
+（`app_sync_sqlalchemy_url`，供 `agent_storage.backend: db` 使用）也会应用
+`search_path`；**旧版本只对异步引擎生效**，此时设置会让同步 agent store 找不到表。
+
+Postgres 默认 `search_path` 是 `"$user", public`，`"$user"` 会命中与连接角色同名的
+schema 并遮蔽 `public`。平台自己的 schema 名必须与数据库角色错开。
+
+### 13.5 健康检查
+
+旧镜像只有 `GET /health`；当前上游另有 `GET /health/ready`，会并发探活数据库、
+checkpointer、Redis stream bridge 与 provisioner。
+
+### 13.6 镜像发布状态
+
+上游**没有**发布可拉取的容器镜像（`ghcr.io/bytedance/deer-flow` 不存在），
+必须从源码构建。构建需要 `UV_EXTRAS=postgres`（`asyncpg`、`psycopg[binary]`、
+`psycopg-pool`、`langgraph-checkpoint-postgres`）；缺 `langgraph-checkpoint-postgres`
+会让网关在启动时直接 ImportError。
+
+上游 `backend/Dockerfile` 使用 `uv sync --locked`，若仓库的 `uv.lock` 与
+`pyproject.toml` 不同步则构建会失败，去掉 `--locked` 即可。
+
+### 13.7 认证端点
+
+| 端点 | 用途 |
+| --- | --- |
+| `GET /api/v1/auth/setup-status` | 是否还没有管理员账号 |
+| `POST /api/v1/auth/initialize` | 创建第一个管理员（仅当无管理员时） |
+| `POST /api/v1/auth/register` | 注册普通账号 |
+| `POST /api/v1/auth/login/local` | 表单登录，下发 `access_token` 与 `csrf_token` cookie |
+
+邮箱域名不能是保留名（`.local` 会被 `EmailStr` 拒绝）。

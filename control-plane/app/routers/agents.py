@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import uuid
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,16 +13,17 @@ from app.config import settings
 from app.db import get_session
 from app.deerflow.client import DeerFlowClient, DeerFlowError
 from app.models import Agent
-from app.schemas import AgentDefinition, AgentRecord
+from app.schemas import AgentDefinition, AgentRecord, ChatRequest, ChatResponse
 from app.security import PlatformPrincipal, get_principal
 from app.services.agents import AgentServiceError, archive, create_draft, publish
+from app.services.conversation import ConversationError, run_conversation
+from app.services.tenants import resolve_tenant_id
+from app.services.usage import record_thread_usage
 
 router = APIRouter(prefix="/platform/v1", tags=["agents"])
 
 
 def _client(principal: PlatformPrincipal) -> DeerFlowClient:
-    import os
-
     token = os.environ.get("DEER_FLOW_INTERNAL_AUTH_TOKEN", "")
     if not token:
         raise HTTPException(
@@ -34,6 +35,8 @@ def _client(principal: PlatformPrincipal) -> DeerFlowClient:
         internal_token=token,
         owner_user_id=principal.deerflow_user_id,
         timeout=settings.deerflow_timeout_seconds,
+        service_email=settings.deerflow_service_email,
+        service_password=settings.deerflow_service_password,
     )
 
 
@@ -53,6 +56,41 @@ def _to_record(agent: Agent) -> AgentRecord:
     )
 
 
+async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name: str) -> Agent:
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    agent = await session.scalar(
+        select(Agent).where(Agent.tenant_id == tenant_id, Agent.name == name)
+    )
+    if agent is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
+    return agent
+
+
+async def _record_usage(
+    session: AsyncSession,
+    client: DeerFlowClient,
+    principal: PlatformPrincipal,
+    agent: Agent,
+    thread_id: str,
+) -> None:
+    # Store the cumulative usage snapshot of the thread so the tenant
+    # quota can be computed without double counting multi-turn chats.
+    try:
+        usage = await client.get_thread_token_usage(thread_id)
+    except Exception:  # noqa: BLE001 - accounting must not break a chat
+        return
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    by_model = usage.get("by_model") or {}
+    await record_thread_usage(
+        session,
+        tenant_id=tenant_id,
+        agent_id=agent.id,
+        thread_id=thread_id,
+        input_tokens=int(usage.get("total_input_tokens") or 0),
+        output_tokens=int(usage.get("total_output_tokens") or 0),
+        model=next(iter(by_model), None),
+    )
+
 @router.post("/agents", response_model=AgentRecord, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     definition: AgentDefinition,
@@ -60,10 +98,11 @@ async def create_agent(
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     """Create a draft agent. Publishing is a separate, explicit step."""
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     try:
         agent = await create_draft(
             session,
-            tenant_id=principal.tenant_slug,
+            tenant_id=tenant_id,
             actor_id=None,
             definition=definition,
         )
@@ -77,8 +116,9 @@ async def list_agents(
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> list[AgentRecord]:
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     result = await session.scalars(
-        select(Agent).where(Agent.tenant_id == principal.tenant_slug).order_by(Agent.name)
+        select(Agent).where(Agent.tenant_id == tenant_id).order_by(Agent.name)
     )
     return [_to_record(a) for a in result]
 
@@ -89,12 +129,7 @@ async def get_agent(
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
-    agent = await session.scalar(
-        select(Agent).where(Agent.tenant_id == principal.tenant_slug, Agent.name == name)
-    )
-    if agent is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
-    return _to_record(agent)
+    return _to_record(await _find_agent(session, principal, name))
 
 
 @router.post("/agents/{name}/publish", response_model=AgentRecord)
@@ -103,11 +138,7 @@ async def publish_agent(
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
-    agent = await session.scalar(
-        select(Agent).where(Agent.tenant_id == principal.tenant_slug, Agent.name == name)
-    )
-    if agent is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
+    agent = await _find_agent(session, principal, name)
 
     client = _client(principal)
     try:
@@ -119,17 +150,54 @@ async def publish_agent(
     return _to_record(agent)
 
 
+@router.post("/agents/{name}/chat", response_model=ChatResponse)
+async def chat_with_agent(
+    name: str,
+    body: ChatRequest,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> ChatResponse:
+    """Run a real conversation with a published agent.
+
+    The agent definition lives in the platform; the execution happens in the
+    DeerFlow Gateway, which selects the agent through its assistant_id.
+    """
+    agent = await _find_agent(session, principal, name)
+    if agent.status != "published" or not agent.deerflow_agent_name:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"agent {name!r} is not published; publish it before starting a conversation",
+        )
+
+    client = _client(principal)
+    try:
+        outcome = await run_conversation(
+            client,
+            agent_name=agent.deerflow_agent_name,
+            message=body.message,
+            thread_id=body.thread_id,
+        )
+        await _record_usage(session, client, principal, agent, outcome["thread_id"])
+    except ConversationError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    finally:
+        await client.aclose()
+
+    return ChatResponse(
+        thread_id=outcome["thread_id"],
+        status=outcome["status"],
+        reply=outcome["reply"],
+        error=outcome["error"],
+    )
+
+
 @router.delete("/agents/{name}", response_model=AgentRecord)
 async def archive_agent(
     name: str,
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
-    agent = await session.scalar(
-        select(Agent).where(Agent.tenant_id == principal.tenant_slug, Agent.name == name)
-    )
-    if agent is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
+    agent = await _find_agent(session, principal, name)
 
     client = _client(principal)
     try:
@@ -176,9 +244,9 @@ async def list_versions(
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    agent = await session.scalar(
-        select(Agent).where(Agent.tenant_id == principal.tenant_slug, Agent.name == name)
-    )
-    if agent is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
-    return {"agent_id": str(agent.id), "current_version": agent.version, "versions": [v.version for v in agent.versions]}
+    agent = await _find_agent(session, principal, name)
+    return {
+        "agent_id": str(agent.id),
+        "current_version": agent.version,
+        "versions": [v.version for v in agent.versions],
+    }

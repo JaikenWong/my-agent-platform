@@ -3,19 +3,37 @@
 from __future__ import annotations
 
 import logging
+import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import agents as agents_router
+from app.routers import quota as quota_router
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Create the platform schema on boot.
+
+    Local development convenience; a production deployment should run
+    migrations instead.
+    """
+    from app.db import init_schema
+
+    await init_schema()
+    yield
+
 
 app = FastAPI(
     title="my-agent-platform control plane",
     version="0.1.0",
     description="Multi-tenant control plane for the DeerFlow-based agent platform.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -27,6 +45,7 @@ app.add_middleware(
 )
 
 app.include_router(agents_router.router)
+app.include_router(quota_router.router)
 
 
 @app.get("/healthz")
@@ -41,8 +60,6 @@ async def readyz() -> dict[str, object]:
     DeerFlow's agent management API is gated by agents_api.enabled; without it
     the platform cannot publish agents, so readiness must fail loudly.
     """
-    import os
-
     from app.deerflow.client import DeerFlowClient
 
     token = os.environ.get("DEER_FLOW_INTERNAL_AUTH_TOKEN", "")
@@ -59,7 +76,7 @@ async def readyz() -> dict[str, object]:
             timeout=5.0,
         )
         try:
-            await client.list_tool_groups()
+            await client.list_agents()
             checks["deerflow_agents_api"] = "ok"
         except Exception as exc:  # noqa: BLE001 - readiness must never raise
             checks["deerflow_agents_api"] = f"unavailable: {exc}"
@@ -68,6 +85,5 @@ async def readyz() -> dict[str, object]:
     else:
         checks["deerflow_agents_api"] = "not probed: internal token missing"
 
-    ready = checks.get("deerflow_agents_api") == "ok"
-    checks["ready"] = ready
+    checks["ready"] = checks.get("deerflow_agents_api") == "ok"
     return checks

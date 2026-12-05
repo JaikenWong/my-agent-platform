@@ -386,9 +386,14 @@ DeerFlow 官方安全声明的核心是「默认按本机可信环境设计」�
    是空操作（所有路由放行）。要么开启它并提供 provider，要么明确把授权责任
    全部收归控制面——两者只能选一个，不能含糊。
 5. 凭据全部走 K8s Secret + 环境变量引用，平台库只存引用。
-6. stdio 类型 MCP server 等价于任意代码执行，MCP 注册权限收紧到平台管理员。
-7. 审计日志不可篡改留存。
-8. 模型调用加 `request_admission`，防止单个租户打满厂商额度。
+6. 控制面需要持有一个 DeerFlow 服务账号会话，用于拿到 CSRF cookie
+   （DeerFlow 对状态变更路由做双提交校验，内部调用也不例外）。
+   服务账号只用于拿 cookie，实际调用仍走内部令牌 + owner 头。
+7. stdio 类型 MCP server 等价于任意代码执行，MCP 注册权限收紧到平台管理员。
+8. 审计日志不可篡改留存。
+9. 模型调用加 `request_admission`，防止单个租户打满厂商额度。
+10. 平台自己的 Postgres schema 不能与数据库角色同名：默认 search_path 里的
+    `"$user"` 会命中同名 schema 并遮蔽 `public`，导致 DeerFlow 查错表。
 
 ## 12. 实施阶段
 
