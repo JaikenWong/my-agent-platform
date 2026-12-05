@@ -84,6 +84,9 @@ models:
 
 ## 4. 启动
 
+> `deploy/local/extensions_config.json` 是 DeerFlow 的**运行时状态**：平台是目录的唯一真源，
+> 每次同步都会重写它。它被提交只是为了给新环境一个起点，不是配置源。
+
 ```bash
 make up
 ```
