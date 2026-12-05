@@ -6,13 +6,16 @@ set -euo pipefail
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 TENANT="${TENANT:-acme}"
 USER="${USER:-alice}"
-AGENT_NAME="${AGENT_NAME:-smoke-agent}"
+
+# Agent names are unique per tenant, so every run gets its own name and the
+# archived leftovers do not collide with the next run.
+AGENT_NAME="${AGENT_NAME:-smoke-$(date +%s)}"
 
 auth=(-H "X-Platform-Tenant: ${TENANT}" -H "X-Platform-User: ${USER}")
 json=(-H "Content-Type: application/json")
 
-echo "==> creating the agent draft"
-curl -sS -X POST "${BASE_URL}/platform/v1/agents" "${auth[@]}" "${json[@]}" -d @- <<JSON | python3 -c "import json,sys; d=json.load(sys.stdin); print('   id:', d['id'], '| status:', d['status'])"
+echo "==> creating the agent draft (${AGENT_NAME})"
+curl -sS -X POST "${BASE_URL}/platform/v1/agents" "${auth[@]}" "${json[@]}" -d @- <<JSON | python3 -c "import json,sys; d=json.load(sys.stdin); print('   id:', d.get('id', d.get('detail')))"
 {
   "name": "${AGENT_NAME}",
   "description": "Agent created by the platform smoke test.",
@@ -24,13 +27,13 @@ JSON
 
 echo "==> publishing the agent to DeerFlow"
 curl -sS -X POST "${BASE_URL}/platform/v1/agents/${AGENT_NAME}/publish" "${auth[@]}" \
-  | python3 -c "import json,sys; d=json.load(sys.stdin); print('   status:', d['status'], '| deerflow name:', d['deerflow_agent_name'])"
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print('   status:', d.get('status', d.get('detail')))"
 
 echo "==> chatting with the agent"
 curl -sS -X POST "${BASE_URL}/platform/v1/agents/${AGENT_NAME}/chat" "${auth[@]}" "${json[@]}" \
   -d '{"message":"Introduce yourself in one sentence and compute 17*23."}' \
-  | python3 -c "import json,sys; d=json.load(sys.stdin); print('   thread:', d['thread_id']); print('   status:', d['status']); print('   reply:', d['reply'])"
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print('   thread:', d.get('thread_id')); print('   status:', d.get('status')); print('   reply:', d.get('reply', d.get('detail')))"
 
-echo "==> cleaning up"
+echo "==> archiving the agent"
 curl -sS -X DELETE "${BASE_URL}/platform/v1/agents/${AGENT_NAME}" "${auth[@]}" >/dev/null
-echo "   agent archived"
+echo "   archived ${AGENT_NAME}"
