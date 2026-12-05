@@ -12,6 +12,9 @@ agents_api:
 database:
   backend: postgres
   postgres_url: $DATABASE_URL
+  # Give DeerFlow its own schema. The platform keeps its tables in a
+  # separate one, so neither shadows the other.
+  postgres_schema: deerflow
 
 # Share agent definitions across replicas through the database.
 agent_storage:
@@ -57,14 +60,21 @@ models:
       input_per_million: 2.0
       output_per_million: 8.0
 
-# The middleware list uses the plain class-path form, which every DeerFlow
-# release accepts. Newer releases also accept a mapping with kwargs and
-# apply_to; see deploy/k8s/10-config.yaml for that shape.
-#
-# The middlewares read their control plane URL from PLATFORM_CONTROL_PLANE_URL
-# because the class-path form cannot carry constructor arguments.
+# The mapping form of the extension spec carries constructor arguments and
+# the chain scope. It requires a DeerFlow release that supports
+# ConfiguredMiddlewareSpec; older releases only accept the plain class path.
 extensions:
   middlewares:
-    - platform_middlewares.tenant_guard:PlatformTenantGuardMiddleware
-    - platform_middlewares.quota:PlatformQuotaMiddleware
-    - platform_middlewares.audit:PlatformAuditMiddleware
+    - class: platform_middlewares.tenant_guard:PlatformTenantGuardMiddleware
+      apply_to: both
+      kwargs:
+        denied_tool_prefixes: []
+    - class: platform_middlewares.quota:PlatformQuotaMiddleware
+      apply_to: lead
+      kwargs:
+        control_plane_url: http://control-plane:8080
+        fail_open: true
+    - class: platform_middlewares.audit:PlatformAuditMiddleware
+      apply_to: both
+      kwargs:
+        control_plane_url: http://control-plane:8080

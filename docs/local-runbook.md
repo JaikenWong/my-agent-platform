@@ -1,11 +1,13 @@
 # 本地运行手册
 
-本文是**已实际跑通**的本地闭环步骤与踩坑记录。所有内容基于一次完整的
+本文是**已实际跑通**的本地闭环步骤与踩坑记录。闭环在两个 DeerFlow 镜像上各验证过一遍：
+当前上游源码构建的镜像，以及机器上遗留的旧镜像。所有内容基于一次完整的
 `make up` -> `POST /platform/v1/agents` -> 发布 -> 真实对话 的实跑验证。
 
 ## 1. 前置条件
 
 | 依赖 | 说明 |
+| DeerFlow 镜像 | 当前上游源码构建；机器上若有旧镜像可用薄补丁补齐 Postgres 依赖 |
 | --- | --- |
 | Docker | 本次验证用 OrbStack 29.8.2 |
 | Python 3.12+ | 控制面本地开发与测试 |
@@ -159,7 +161,7 @@ DeerFlow 的 `agents` 查询报：
 psycopg.errors.UndefinedColumn: column agents.user_id does not exist
 ```
 
-修复：平台 schema 改名 `platform_data`（与角色名错开）。另外建议用
+修复：平台 schema 改名 `platform_data`（与角色名错开），并用 `database.postgres_schema` 把 DeerFlow 自己的表也放进独立 schema。实测两者互不干扰：
 `database.postgres_schema` 把 DeerFlow 自己的表也放进独立 schema。
 
 > 提醒：只有较新的上游才会在**同步**引擎（`app_sync_sqlalchemy_url`，供
