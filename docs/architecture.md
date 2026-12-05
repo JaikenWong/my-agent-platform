@@ -399,8 +399,26 @@ namespace: agent-platform
 
 ## 10. 可观测性、配额与计费
 
-- **Trace**：DeerFlow 全链路下发 `X-Trace-Id`，control-plane 透传并落库，
-  作为平台侧用量与审计的关联键。
+### 10.1 调用链路
+
+平台把自己的每次 API 调用记成一个 span，并在响应里回 `X-Trace-Id`。
+一次 Agent 对话结束后，平台再用同一个 trace id 把 DeerFlow 侧补齐：
+
+| span | 来源 | 内容 |
+| --- | --- | --- |
+| `api` | 控制面中间件 | 方法、路径、状态码、耗时 |
+| `run` | DeerFlow run 摘要 | 状态、LLM 调用次数、token 分解、耗时 |
+| `event` | DeerFlow 运行时事件 | `run.start` / `llm.human.input` / `llm.ai.response` / `llm.tool.result` / `run.end` |
+
+于是「控制台点了创建 → 网关跑了一次 agent → 模型调了几次 → 调了哪个工具」
+在一条 trace 上看得见。运行时事件直接取自 DeerFlow 的
+`GET /api/threads/{tid}/runs/{rid}/events`，不改上游。
+
+接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
+看单条链路。控制台左导航的「可观测性」页消费这两个接口。
+
+### 10.2 配额与计费
+
 - **Token 用量**：`token_usage.enabled` 打开后 DeerFlow 记录每次调用的
   in/out/total；配合 `pricing`（每百万 token 单价、统一币种）算真实成本。
   平台按租户聚合。

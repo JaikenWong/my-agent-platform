@@ -4,241 +4,143 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>my-agent-platform 控制台</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-<div class="aurora" aria-hidden="true"></div>
+<div class="app">
 
-<header class="topbar">
-  <div class="brand">
-    <span class="logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.6 21 7.3v9.4L12 21.4 3 16.7V7.3L12 2.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 7.2 16.6 9.7v4.6L12 16.8 7.4 14.3V9.7L12 7.2Z" fill="currentColor" opacity=".22"/></svg>
-    </span>
-    <div class="brand-text">
-      <div class="title">my-agent-platform</div>
-      <div class="subtitle">DeerFlow 2.0 Harness 之上的多租户控制台</div>
-    </div>
-  </div>
-
-  <div class="topbar-right">
-    <div class="identity">
-      <label class="field compact">
-        <span>租户</span>
-        <input id="tenant" value="acme" autocomplete="off" spellcheck="false" />
-      </label>
-      <label class="field compact">
-        <span>用户</span>
-        <input id="user" value="alice" autocomplete="off" spellcheck="false" />
-      </label>
-    </div>
-    <div id="ready" class="status pending">
-      <i class="dot"></i><span class="status-text">检查中…</span>
-    </div>
-  </div>
-</header>
-
-<main class="layout">
-  <aside class="sidebar">
-    <div class="sidebar-head">
-      <div class="seg" role="tablist">
-        <button id="view-agents" class="seg-item active" role="tab">Agent</button>
-        <button id="view-catalog" class="seg-item" role="tab">目录</button>
+  <aside class="rail">
+    <div class="rail-brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.6 21 7.3v9.4L12 21.4 3 16.7V7.3L12 2.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 7.2 16.6 9.7v4.6L12 16.8 7.4 14.3V9.7L12 7.2Z" fill="currentColor" opacity=".25"/></svg>
+      </span>
+      <div class="brand-copy">
+        <div class="brand-name">my-agent-platform</div>
+        <div class="brand-sub">DeerFlow 2.0 控制面</div>
       </div>
-      <button id="new-agent" class="btn primary sm">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        新建
-      </button>
     </div>
-    <ul id="agent-list" class="agent-list"></ul>
-    <div class="sidebar-foot">
-      <a href="/docs" target="_blank" rel="noreferrer">
-        API 文档
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </a>
+
+    <button class="rail-search" type="button" id="rail-search">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <span>搜索任何内容</span>
+      <kbd>⌘K</kbd>
+    </button>
+
+    <div class="rail-workspace">
+      <span class="ws-dot"></span>
+      <div class="ws-copy">
+        <div class="ws-name" id="ws-name">acme</div>
+        <div class="ws-sub">工作区</div>
+      </div>
+      <span class="ws-caret">▾</span>
+    </div>
+
+    <nav class="rail-menu" id="rail-menu">
+      <div class="rail-group">主菜单</div>
+      <button class="rail-item active" data-view="agents"><span class="ri-dot"></span>工作室</button>
+      <button class="rail-item" data-view="mcp"><span class="ri-dot"></span>MCP 中心</button>
+      <button class="rail-item" data-view="skills"><span class="ri-dot"></span>Skill 中心</button>
+      <button class="rail-item" data-view="models"><span class="ri-dot"></span>模型</button>
+      <button class="rail-item" data-view="traces"><span class="ri-dot"></span>可观测性</button>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="rail-user">
+        <span class="user-avatar" id="user-avatar">A</span>
+        <div>
+          <div class="ru-name" id="user-name">alice</div>
+          <div class="ru-sub" id="user-tenant">acme</div>
+        </div>
+      </div>
+      <a class="rail-link" href="/docs" target="_blank" rel="noreferrer">API 文档 →</a>
     </div>
   </aside>
 
-  <section class="content">
-    <div class="stats">
-      <div class="stat">
-        <div class="stat-value" id="s-total">–</div>
-        <div class="stat-label">Agent 总数</div>
+  <main class="main">
+    <header class="page-head">
+      <div>
+        <h1 id="page-title">工作室</h1>
+        <p id="page-sub" class="page-sub">管理租户下的 Agent 定义与发布</p>
       </div>
-      <div class="stat">
-        <div class="stat-value accent" id="s-published">–</div>
-        <div class="stat-label">已发布</div>
+      <div class="page-actions">
+        <label class="inline-search">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <input id="global-search" placeholder="搜索" autocomplete="off" />
+        </label>
+        <button id="new-agent" class="btn primary">创建 Agent</button>
       </div>
-      <div class="stat">
-        <div class="stat-value" id="s-tokens">–</div>
-        <div class="stat-label">本租户 token</div>
-      </div>
-      <div class="stat">
-        <div class="stat-value" id="s-model">–</div>
-        <div class="stat-label">当前模型</div>
-      </div>
+    </header>
+
+    <div class="page-body" id="page-body">
+
+      <!-- 工作室 -->
+      <section class="view" id="view-agents">
+        <div class="stat-strip" id="stat-strip"></div>
+        <div class="filter-bar">
+          <button class="chip">状态<span id="f-status">全部</span></button>
+          <button class="chip">排序<span>最近修改</span></button>
+          <span class="spacer"></span>
+          <span class="hint" id="agent-count"></span>
+        </div>
+        <div class="card-grid" id="agent-grid"></div>
+        <div class="empty-state" id="agent-empty" hidden>
+          <div class="empty-title">还没有 Agent</div>
+          <div class="empty-sub">用「创建 Agent」走一遍向导：选模型、写提示词、挂能力。</div>
+          <button class="btn primary" id="empty-create">创建第一个 Agent</button>
+        </div>
+      </section>
+
+      <!-- 模型 -->
+      <section class="view hidden" id="view-models">
+        <div class="filter-bar">
+          <span class="hint">平台是本部署模型目录的唯一真源，同步后立即在 DeerFlow 生效。</span>
+          <span class="spacer"></span>
+          <button class="btn" id="sync-models">同步到 DeerFlow</button>
+          <button class="btn primary" id="add-model">加入模型</button>
+        </div>
+        <div class="panel-grid" id="model-list"></div>
+      </section>
+
+      <!-- MCP 中心 -->
+      <section class="view hidden" id="view-mcp">
+        <div class="filter-bar">
+          <span class="hint">MCP server 是 Agent 的工具来源。下发后 DeerFlow 会重新发现工具。</span>
+          <span class="spacer"></span>
+          <button class="btn" id="sync-mcp">同步到 DeerFlow</button>
+          <button class="btn primary" id="add-mcp">接入 MCP</button>
+        </div>
+        <div class="panel-grid" id="mcp-list"></div>
+        <div class="section-head"><h3>部署内已注册的 server</h3><span class="hint" id="mcp-live-count"></span></div>
+        <div class="panel-grid" id="mcp-live"></div>
+      </section>
+
+      <!-- Skill 中心 -->
+      <section class="view hidden" id="view-skills">
+        <div class="filter-bar">
+          <span class="hint">Skill 内容由部署提供，平台管理启用状态。</span>
+          <span class="spacer"></span>
+          <button class="btn" id="sync-skills">同步到 DeerFlow</button>
+        </div>
+        <div class="panel-grid" id="skill-list"></div>
+      </section>
+
+      <!-- 可观测性 -->
+      <section class="view hidden" id="view-traces">
+        <div class="filter-bar">
+          <span class="hint">控制面调用与 DeerFlow 运行时的调用链，按 trace 聚合。</span>
+          <span class="spacer"></span>
+          <button class="btn" id="reload-traces">刷新</button>
+        </div>
+        <div class="panel-grid" id="trace-list"></div>
+      </section>
+
     </div>
+  </main>
+</div>
 
-    <section id="catalog" class="hidden">
-      <div class="catalog-bar">
-        <div>
-          <h3 class="catalog-title">运行时目录</h3>
-          <p class="catalog-sub">平台是本部署目录的唯一真源，同步后立即在 DeerFlow 生效，无需重启网关。</p>
-        </div>
-        <button id="catalog-sync" class="btn primary">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          同步到 DeerFlow
-        </button>
-      </div>
-      <div id="catalog-msg" class="msg"></div>
-
-      <div class="catalog-grid">
-        <section class="card">
-          <header class="card-head">
-            <div class="card-title">
-              <span class="avatar ghost" aria-hidden="true">M</span>
-              <div><h3>模型</h3><p class="card-sub">下发给 DeerFlow 的托管模型</p></div>
-            </div>
-            <span class="badge draft" id="cat-model-count">0</span>
-          </header>
-          <div class="cat-body">
-            <ul id="cat-models" class="cat-list"></ul>
-            <form id="form-model" class="cat-form">
-              <label class="field"><span>名称</span><input id="m-name" placeholder="my-model" autocomplete="off" /></label>
-              <div class="field-row">
-                <label class="field"><span>厂商</span>
-                  <select id="m-provider">
-                    <option value="openai-compatible">openai-compatible</option>
-                    <option value="deepseek">deepseek</option>
-                    <option value="openai">openai</option>
-                    <option value="anthropic">anthropic</option>
-                    <option value="moonshot-cn">moonshot-cn</option>
-                    <option value="doubao">doubao</option>
-                  </select>
-                </label>
-                <label class="field"><span>模型名</span><input id="m-model" placeholder="deepseek-chat" autocomplete="off" /></label>
-              </div>
-              <label class="field"><span>密钥环境变量</span><input id="m-secret" placeholder="DEEPSEEK_API_KEY" autocomplete="off" /></label>
-              <button class="btn primary sm" type="submit">加入目录并下发</button>
-            </form>
-          </div>
-        </section>
-
-        <section class="card">
-          <header class="card-head">
-            <div class="card-title">
-              <span class="avatar ghost" aria-hidden="true">P</span>
-              <div><h3>MCP Server</h3><p class="card-sub">工具来源，可被 Agent 勾选</p></div>
-            </div>
-            <span class="badge draft" id="cat-mcp-count">0</span>
-          </header>
-          <div class="cat-body">
-            <ul id="cat-mcp" class="cat-list"></ul>
-            <form id="form-mcp" class="cat-form">
-              <label class="field"><span>安装 ID</span><input id="p-id" placeholder="platform-echo" autocomplete="off" /></label>
-              <label class="field"><span>传输</span>
-                <select id="p-transport">
-                  <option value="stdio">stdio</option>
-                  <option value="http">http</option>
-                  <option value="sse">sse</option>
-                </select>
-              </label>
-              <label class="field"><span>命令</span><input id="p-command" placeholder="python" autocomplete="off" /></label>
-              <label class="field"><span>参数</span><input id="p-args" placeholder="/app/mcp/x/server.py" autocomplete="off" /></label>
-              <label class="field"><span>URL</span><input id="p-url" placeholder="https://example.com/mcp" autocomplete="off" /></label>
-              <button class="btn primary sm" type="submit">加入目录并下发</button>
-            </form>
-          </div>
-        </section>
-
-        <section class="card">
-          <header class="card-head">
-            <div class="card-title">
-              <span class="avatar ghost" aria-hidden="true">S</span>
-              <div><h3>Skill</h3><p class="card-sub">部署内技能的启用状态</p></div>
-            </div>
-            <span class="badge draft" id="cat-skill-count">0</span>
-          </header>
-          <div class="cat-body">
-            <ul id="cat-skills" class="cat-list"></ul>
-          </div>
-        </section>
-      </div>
-    </section>
-    <section id="chat" class="card hidden">
-      <header class="card-head">
-        <div class="card-title">
-          <span class="avatar" id="chat-avatar" aria-hidden="true"></span>
-          <div>
-            <h3 id="chat-title">对话</h3>
-            <p class="card-sub" id="chat-meta"></p>
-          </div>
-        </div>
-        <span id="chat-status" class="badge draft">draft</span>
-      </header>
-
-      <div id="messages" class="messages"></div>
-
-      <div class="composer">
-        <textarea id="chat-input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
-        <button id="send" class="btn primary">
-          发送
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-    </section>
-
-    <section id="editor" class="card">
-      <header class="card-head">
-        <div class="card-title">
-          <span class="avatar ghost" id="editor-avatar" aria-hidden="true"></span>
-          <div>
-            <h3 id="editor-title">新建 Agent</h3>
-            <p class="card-sub" id="editor-sub">定义提示词、能力与模型</p>
-          </div>
-        </div>
-        <span id="editor-status" class="badge draft">draft</span>
-      </header>
-
-      <div class="form">
-        <label class="field">
-          <span>名称 <em>小写字母、数字、连字符</em></span>
-          <input id="f-name" placeholder="research-bot" autocomplete="off" spellcheck="false" />
-        </label>
-        <label class="field">
-          <span>描述</span>
-          <input id="f-desc" placeholder="这个 Agent 做什么" autocomplete="off" />
-        </label>
-        <label class="field">
-          <span>系统提示词 <em>映射为 DeerFlow 的 SOUL.md</em></span>
-          <textarea id="f-prompt" rows="7" placeholder="你是一个…"></textarea>
-        </label>
-        <div class="field-row">
-          <label class="field">
-            <span>模型 <em>来自 DeerFlow 的模型目录</em></span>
-            <select id="f-model"></select>
-          </label>
-          <label class="field">
-            <span>思考模式</span>
-            <select id="f-thinking">
-              <option value="false">关闭</option>
-              <option value="true">开启</option>
-            </select>
-          </label>
-        </div>
-      </div>
-
-      <footer class="actions">
-        <button id="save-draft" class="btn primary">保存草稿</button>
-        <button id="publish" class="btn">发布到 DeerFlow</button>
-        <button id="archive" class="btn danger ghost">归档</button>
-        <span id="form-msg" class="msg"></span>
-      </footer>
-    </section>
-  </section>
-</main>
-
-<div id="toast" class="toast" role="status"></div>
+<div id="wizard" class="overlay hidden"></div>
+<div id="drawer" class="drawer hidden"></div>
+<div id="toast" class="toast"></div>
 <script src="/app.js"></script>
 </body>
 </html>

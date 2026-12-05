@@ -12,9 +12,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
+from app.middleware import TraceMiddleware
 from app.routers import agents as agents_router
 from app.routers import catalog as catalog_router
 from app.routers import quota as quota_router
+from app.routers import traces as traces_router
 from app.routers import usage as usage_router
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,10 @@ app.add_middleware(
 app.include_router(agents_router.router)
 app.include_router(catalog_router.router)
 app.include_router(quota_router.router)
+app.include_router(traces_router.router)
+
+# Trace propagation wraps every request and records it as a span.
+app.add_middleware(TraceMiddleware)
 app.include_router(usage_router.router)
 
 

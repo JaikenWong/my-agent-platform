@@ -51,6 +51,7 @@ services:
       DATABASE_URL: postgresql://platform:platform@postgres:5432/platform
       DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       PLATFORM_CONTROL_PLANE_URL: http://control-plane:8080
       # The gateway runs the stdio MCP servers the platform registers, so the
@@ -102,6 +103,7 @@ services:
       PLATFORM_DEERFLOW_ADMIN_PASSWORD: ${PLATFORM_DEERFLOW_ADMIN_PASSWORD}
       # The control plane injects model keys into DeerFlow model profiles,
       # so it needs the env vars the catalog references by name.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
 
 volumes:

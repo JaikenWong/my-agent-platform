@@ -239,3 +239,17 @@ class DeerFlowClient:
         """
         result = await self._request("POST", f"/api/threads/{thread_id}/runs/wait", json=payload)
         return result if isinstance(result, dict) else {}
+
+    async def list_thread_runs(self, thread_id: str) -> list[dict[str, Any]]:
+        """List the runs of a thread, newest first."""
+        result = await self._request("GET", f"/api/threads/{thread_id}/runs")
+        return list(result or [])
+
+    async def list_run_events(self, thread_id: str, run_id: str, limit: int = 500) -> list[dict[str, Any]]:
+        """Return the runtime event stream of a run."""
+        result = await self._request(
+            "GET",
+            f"/api/threads/{thread_id}/runs/{run_id}/events",
+            params={"limit": limit},
+        )
+        return list(result or [])

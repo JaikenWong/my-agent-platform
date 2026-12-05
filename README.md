@@ -77,11 +77,20 @@ make help         # 全部目标
 
 | 地址 | 内容 |
 | --- | --- |
-| `http://localhost:8080/` | 控制台（Agent 列表、创建、发布、对话） |
+| `http://localhost:8080/` | 控制台 |
 | `http://localhost:8080/docs` | 控制面 API 文档（Swagger UI） |
 | `http://localhost:8001/docs` | DeerFlow 网关自身的 API 文档 |
 
 就绪探针 `/readyz` 会实际探测 DeerFlow 的 agent 管理 API 是否可用。
+
+控制台左导航分五个区：**工作室**（Agent 列表、详情与对话）、**MCP 中心**、
+**Skill 中心**、**模型**、**可观测性**。
+
+创建 Agent 走分步向导：**选模型 → 写提示词 → 挂 MCP 与 Skill → 确认**，
+最后一步直接写入平台目录并发布到 DeerFlow。
+
+可观测性页按 trace 聚合调用链：控制面 API 调用、DeerFlow 的 run 摘要，
+以及运行时事件（`run.start` / `llm.ai.response` / `llm.tool.result` / `run.end`）。
 
 ## 许可
 

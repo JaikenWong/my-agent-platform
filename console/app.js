@@ -1,28 +1,32 @@
-/* my-agent-platform console - no build step, plain browser JS. */
+/* my-agent-platform console */
 
 const state = {
   agents: [],
-  current: null,      // the agent record being edited
-  threadId: null,     // conversation thread of the current agent
   models: [],
-  usage: null,
+  mcp: [],
+  liveMcp: [],
+  skills: [],
+  traces: [],
+  toolGroups: [],
+  current: null,
+  view: "agents",
+  threadId: null,
+  filter: "",
+  wizard: { step: 0, model: null, name: "", desc: "", prompt: "", mcp: new Set(), skills: new Set() },
 };
 
 const $ = (id) => document.getElementById(id);
 
 function headers(extra) {
   const h = {
-    "X-Platform-Tenant": $("tenant").value.trim(),
-    "X-Platform-User": $("user").value.trim(),
+    "X-Platform-Tenant": "acme",
+    "X-Platform-User": "alice",
   };
   return Object.assign(h, extra || {});
 }
 
-async function api(method, path, body, extraHeaders) {
-  const opts = {
-    method: method,
-    headers: headers(Object.assign({ "Content-Type": "application/json" }, extraHeaders || {})),
-  };
+async function api(method, path, body) {
+  const opts = { method: method, headers: headers({ "Content-Type": "application/json" }) };
   if (body !== undefined) opts.body = JSON.stringify(body);
   const res = await fetch(path, opts);
   const text = await res.text();
@@ -35,8 +39,15 @@ async function api(method, path, body, extraHeaders) {
   return data;
 }
 
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
 function initials(name) {
-  const parts = String(name || "?").split(/[-_\s]+/).filter(Boolean);
+  const parts = String(name || "?").split(/[-_\\s]+/).filter(Boolean);
   if (!parts.length) return "?";
   return parts.slice(0, 2).map((p) => p[0]).join("");
 }
@@ -50,586 +61,870 @@ function formatTokens(n) {
 
 let toastTimer = null;
 function toast(message, isError) {
-  const el = $("toast");
-  el.textContent = message;
-  el.className = "toast show" + (isError ? " err" : "");
+  const node = $("toast");
+  node.textContent = message;
+  node.className = "toast show" + (isError ? " err" : "");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = "toast"; }, 4200);
+  toastTimer = setTimeout(() => { node.className = "toast"; }, 4000);
 }
 
-function setMessage(text, kind) {
-  const el = $("form-msg");
-  el.textContent = text || "";
-  el.className = "msg" + (kind ? " " + kind : "");
-}
+/* ------------------------------ views ------------------------------ */
 
-/* ---------- readiness ---------- */
+const VIEW_META = {
+  agents: ["工作室", "管理租户下的 Agent 定义与发布"],
+  models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
+  mcp: ["MCP 中心", "工具来源的注册与下发"],
+  skills: ["Skill 中心", "部署内技能的启用状态"],
+  traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
+};
 
-async function refreshReadiness() {
-  const el = $("ready");
-  const label = el.querySelector(".status-text");
-  try {
-    const res = await fetch("/readyz");
-    const data = await res.json();
-    if (data.ready) {
-      el.className = "status ok";
-      label.textContent = "就绪";
-      el.title = "DeerFlow: " + data.deerflow_agents_api;
-    } else {
-      el.className = "status bad";
-      label.textContent = "未就绪";
-      el.title = "DeerFlow: " + (data.deerflow_agents_api || "unknown");
-    }
-  } catch (e) {
-    el.className = "status bad";
-    label.textContent = "不可达";
-    el.title = String(e);
-  }
-}
-
-/* ---------- models ---------- */
-
-async function loadModels() {
-  const select = $("f-model");
-  try {
-    const data = await api("GET", "/platform/v1/catalog/models");
-    state.models = data.models || [];
-    select.innerHTML = "";
-    if (!state.models.length) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "（DeerFlow 未配置模型）";
-      select.appendChild(opt);
-      return;
-    }
-    state.models.forEach((m) => {
-      const opt = document.createElement("option");
-      opt.value = m.name;
-      opt.textContent = m.display_name || m.name;
-      select.appendChild(opt);
-    });
-  } catch (e) {
-    toast("加载模型目录失败: " + e.message, true);
-  }
-}
-
-/* ---------- usage ---------- */
-
-async function loadUsage() {
-  try {
-    const data = await api("GET", "/platform/v1/usage");
-    state.usage = data;
-    $("s-tokens").textContent = formatTokens(data.used);
-    $("s-tokens").title = data.used + " / " + (data.limit || "无限制") + " tokens（24 小时窗口）";
-  } catch (e) {
-    $("s-tokens").textContent = "-";
-  }
-}
-
-/* ---------- agent list ---------- */
-
-function renderList() {
-  const list = $("agent-list");
-  list.innerHTML = "";
-
-  if (!state.agents.length) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "这个租户还没有 Agent。点右上角「新建」开始。";
-    list.appendChild(li);
-    updateStats();
-    return;
-  }
-
-  state.agents.forEach((agent) => {
-    const active = state.current && state.current.name === agent.name;
-
-    const li = document.createElement("li");
-    li.className = "agent-item" + (active ? " active" : "");
-    li.onclick = () => selectAgent(agent);
-
-    const tile = document.createElement("div");
-    tile.className = "tile";
-    tile.textContent = initials(agent.name);
-
-    const head = document.createElement("div");
-    head.className = "head";
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = agent.display_name || agent.name;
-    const badge = document.createElement("span");
-    badge.className = "badge " + agent.status;
-    badge.textContent = agent.status;
-    head.appendChild(name);
-    head.appendChild(badge);
-
-    const desc = document.createElement("div");
-    desc.className = "desc";
-    desc.textContent = agent.description || agent.name;
-
-    li.appendChild(tile);
-    li.appendChild(head);
-    li.appendChild(desc);
-    list.appendChild(li);
+function switchView(view) {
+  state.view = view;
+  document.querySelectorAll(".rail-item").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === view);
   });
-
-  updateStats();
+  document.querySelectorAll(".view").forEach((v) => {
+    v.classList.toggle("hidden", v.id !== "view-" + view);
+  });
+  const meta = VIEW_META[view] || VIEW_META.agents;
+  $("page-title").textContent = meta[0];
+  $("page-sub").textContent = meta[1];
+  if (view === "agents") { renderAgents(); renderStats(); }
+  if (view === "models") renderModels();
+  if (view === "mcp") renderMcp();
+  if (view === "skills") renderSkills();
+  if (view === "traces") loadTraces();
 }
 
-function updateStats() {
-  $("s-total").textContent = state.agents.length;
-  $("s-published").textContent = state.agents.filter((a) => a.status === "published").length;
-  const model = state.current && state.current.definition && state.current.definition.model
-    ? state.current.definition.model.ref
-    : null;
-  $("s-model").textContent = model || (state.models[0] ? state.models[0].name : "-");
-}
+/* ------------------------------ agents ------------------------------ */
 
 async function loadAgents() {
   try {
     state.agents = await api("GET", "/platform/v1/agents");
-    renderList();
+    renderAgents();
+    renderStats();
   } catch (e) {
     toast("加载 Agent 列表失败: " + e.message, true);
   }
 }
 
-/* ---------- editor ---------- */
+function renderAgents() {
+  const grid = $("agent-grid");
+  const empty = $("agent-empty");
+  grid.innerHTML = "";
 
-function resetEditor() {
-  state.current = null;
-  state.threadId = null;
-  $("editor-title").textContent = "新建 Agent";
-  $("editor-sub").textContent = "定义提示词、能力与模型";
-  $("editor-status").textContent = "draft";
-  $("editor-status").className = "badge draft";
-  $("editor-avatar").textContent = "+";
-  $("f-name").value = "";
-  $("f-name").disabled = false;
-  $("f-desc").value = "";
-  $("f-prompt").value = "";
-  $("f-thinking").value = "false";
-  $("publish").disabled = true;
-  $("archive").disabled = true;
-  $("chat").classList.add("hidden");
-  setMessage("");
-  renderList();
+  const q = state.filter.toLowerCase();
+  const rows = state.agents.filter((a) =>
+    !q || a.name.includes(q) || (a.description || "").toLowerCase().includes(q));
+
+  $("agent-count").textContent = rows.length + " / " + state.agents.length + " 个 Agent";
+  empty.hidden = state.agents.length > 0;
+
+  rows.forEach((agent) => {
+    const card = el("div", "acard");
+    card.onclick = () => openAgent(agent.name);
+
+    const top = el("div", "acard-top");
+    const icon = el("div", "acard-icon", initials(agent.name));
+    const names = el("div");
+    names.appendChild(el("div", "acard-name", agent.display_name || agent.name));
+    const model = agent.definition && agent.definition.model ? agent.definition.model.ref : null;
+    names.appendChild(el("div", "acard-model", model || "未指定模型"));
+    top.appendChild(icon);
+    top.appendChild(names);
+
+    card.appendChild(top);
+    card.appendChild(el("div", "acard-desc", agent.description || agent.name));
+
+    const foot = el("div", "acard-foot");
+    foot.appendChild(el("span", "badge " + agent.status, agent.status));
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    const when = agent.updated_at ? agent.updated_at.slice(0, 16).replace("T", " ") : "";
+    foot.appendChild(el("span", "hint", when));
+    card.appendChild(foot);
+
+    grid.appendChild(card);
+  });
 }
 
-function selectAgent(agent) {
-  state.current = agent;
-  state.threadId = null;
-  const def = agent.definition || {};
+async function renderStats() {
+  let used = null;
+  try {
+    const usage = await api("GET", "/platform/v1/usage");
+    used = usage.used;
+  } catch (e) { used = null; }
 
-  $("editor-title").textContent = agent.display_name || agent.name;
-  $("editor-sub").textContent = agent.description || agent.name;
-  $("editor-status").textContent = agent.status;
-  $("editor-status").className = "badge " + agent.status;
-  $("editor-avatar").textContent = initials(agent.name);
-
-  $("f-name").value = agent.name;
-  $("f-name").disabled = true;
-  $("f-desc").value = agent.description || "";
-  $("f-prompt").value = def.system_prompt || "";
-  if (def.model && def.model.ref) $("f-model").value = def.model.ref;
-  $("f-thinking").value = def.model && def.model.thinking_enabled ? "true" : "false";
-
-  $("publish").disabled = agent.status === "archived";
-  $("archive").disabled = agent.status !== "published";
-
-  $("chat").classList.remove("hidden");
-  $("chat-title").textContent = agent.display_name || agent.name;
-  $("chat-avatar").textContent = initials(agent.name);
-  $("chat-status").textContent = agent.status;
-  $("chat-status").className = "badge " + agent.status;
-  $("chat-meta").textContent = agent.status === "published"
-    ? "已发布到 DeerFlow，可以开始对话"
-    : "尚未发布，对话不可用";
-  $("messages").innerHTML = "";
-
-  setMessage("");
-  renderList();
+  // Build the fragment first and swap it in at the end. Clearing the strip
+  // before the await would let two concurrent renders duplicate the tiles.
+  const strip = $("stat-strip");
+  const fragment = document.createDocumentFragment();
+  const items = [
+    [String(state.agents.length), "Agent 总数"],
+    [String(state.agents.filter((a) => a.status === "published").length), "已发布"],
+    [formatTokens(used), "本租户 token"],
+    [String(state.models.length), "可用模型"],
+  ];
+  items.forEach(([value, label]) => {
+    const box = el("div", "stat");
+    box.appendChild(el("div", "stat-value", value));
+    box.appendChild(el("div", "stat-label", label));
+    fragment.appendChild(box);
+  });
+  strip.replaceChildren(fragment);
 }
+/* ------------------------------ wizard ------------------------------ */
 
-function definitionFromForm() {
-  const model = { ref: $("f-model").value || null };
-  model.thinking_enabled = $("f-thinking").value === "true";
-  return {
-    schema_version: "1.0",
-    name: $("f-name").value.trim(),
-    display_name: $("f-name").value.trim(),
-    description: $("f-desc").value.trim(),
-    system_prompt: $("f-prompt").value,
-    model: model,
-    visibility: "private",
+const WIZARD_STEPS = ["选择模型", "提示词", "能力", "确认"];
+
+function openWizard() {
+  state.wizard = {
+    step: 0,
+    model: state.models.length ? state.models[0].name : null,
+    name: "",
+    desc: "",
+    prompt: "",
+    mcp: new Set(),
+    skills: new Set(),
   };
+  const overlay = $("wizard");
+  overlay.innerHTML = "";
+  overlay.appendChild(buildWizardShell());
+  overlay.classList.remove("hidden");
+  renderWizard();
 }
 
-/* ---------- actions ---------- */
-
-async function saveDraft() {
-  const definition = definitionFromForm();
-  if (!definition.name) { setMessage("请填写 Agent 名称", "err"); return; }
-  if (!definition.system_prompt.trim()) { setMessage("请填写系统提示词", "err"); return; }
-  setMessage("保存中…");
-  try {
-    const agent = await api("POST", "/platform/v1/agents", definition);
-    setMessage("已保存草稿", "ok");
-    state.current = agent;
-    $("f-name").disabled = true;
-    await loadAgents();
-    selectAgent(agent);
-    toast("草稿已创建: " + agent.name);
-  } catch (e) {
-    setMessage(e.message, "err");
-    toast("保存失败: " + e.message, true);
-  }
+function closeWizard() {
+  $("wizard").classList.add("hidden");
+  $("wizard").innerHTML = "";
 }
 
-async function publishAgent() {
-  if (!state.current) return;
-  setMessage("发布中…");
-  try {
-    const agent = await api("POST", "/platform/v1/agents/" + state.current.name + "/publish");
-    setMessage("已发布到 DeerFlow", "ok");
-    await loadAgents();
-    selectAgent(agent);
-    toast("已发布: " + agent.name);
-  } catch (e) {
-    setMessage(e.message, "err");
-    toast("发布失败: " + e.message, true);
-  }
+function buildWizardShell() {
+  const box = el("div", "wizard");
+
+  const head = el("div", "wizard-head");
+  head.appendChild(el("h2", "wizard-title", "创建 Agent"));
+  head.appendChild(el("p", "wizard-sub", "按顺序配置：模型、提示词、能力，确认后写入平台并发布到 DeerFlow。"));
+  box.appendChild(head);
+
+  const steps = el("div", "steps");
+  steps.id = "wizard-steps";
+  box.appendChild(steps);
+
+  const body = el("div", "wizard-body");
+  body.id = "wizard-body";
+  box.appendChild(body);
+
+  const foot = el("div", "wizard-foot");
+  foot.id = "wizard-foot";
+  box.appendChild(foot);
+
+  return box;
 }
 
-async function archiveAgent() {
-  if (!state.current) return;
-  try {
-    await api("DELETE", "/platform/v1/agents/" + state.current.name);
-    toast("已归档: " + state.current.name);
-    await loadAgents();
-    resetEditor();
-  } catch (e) {
-    toast("归档失败: " + e.message, true);
-  }
+function renderWizard() {
+  const wiz = state.wizard;
+
+  const steps = $("wizard-steps");
+  steps.innerHTML = "";
+  WIZARD_STEPS.forEach((label, index) => {
+    const step = el("div", "step" + (index === wiz.step ? " active" : "") + (index < wiz.step ? " done" : ""));
+    step.appendChild(el("span", "step-num", index < wiz.step ? "✓" : String(index + 1)));
+    step.appendChild(el("span", null, label));
+    steps.appendChild(step);
+    if (index < WIZARD_STEPS.length - 1) steps.appendChild(el("span", "step-line"));
+  });
+
+  const body = $("wizard-body");
+  body.innerHTML = "";
+  if (wiz.step === 0) buildStepModel(body);
+  if (wiz.step === 1) buildStepPrompt(body);
+  if (wiz.step === 2) buildStepCapabilities(body);
+  if (wiz.step === 3) buildStepConfirm(body);
+
+  const foot = $("wizard-foot");
+  foot.innerHTML = "";
+  const cancel = el("button", "btn ghost", "取消");
+  cancel.onclick = closeWizard;
+  foot.appendChild(cancel);
+  foot.appendChild(el("span", "spacer"));
+  const back = el("button", "btn", "上一步");
+  back.disabled = wiz.step === 0;
+  back.onclick = () => { wiz.step -= 1; renderWizard(); };
+  foot.appendChild(back);
+  const next = el("button", "btn primary", wiz.step === WIZARD_STEPS.length - 1 ? "创建并发布" : "下一步");
+  next.onclick = () => wizardNext();
+  foot.appendChild(next);
 }
 
-/* ---------- chat ---------- */
-
-function appendMessage(who, text, kind) {
-  const box = $("messages");
-  const div = document.createElement("div");
-  div.className = "bubble " + (kind || "assistant");
-  if (who) {
-    const label = document.createElement("div");
-    label.className = "who";
-    label.textContent = who;
-    div.appendChild(label);
-  }
-  div.appendChild(document.createTextNode(text));
-  box.appendChild(div);
-  box.scrollTop = box.scrollHeight;
-  return div;
-}
-
-async function send() {
-  const input = $("chat-input");
-  const text = input.value.trim();
-  if (!text) return;
-  if (!state.current || state.current.status !== "published") {
-    toast("请先发布这个 Agent", true);
+function buildStepModel(body) {
+  body.appendChild(el("div", "hint", "选择 Agent 运行时使用的模型 profile。"));
+  const grid = el("div", "choice-grid");
+  if (!state.models.length) {
+    body.appendChild(el("div", "hint", "部署里还没有模型，请先在「模型」页加入。"));
     return;
   }
-  input.value = "";
-  appendMessage("你", text, "user");
-  const pending = appendMessage("系统", "思考中…", "system");
+  state.models.forEach((model) => {
+    const btn = el("button", "choice" + (state.wizard.model === model.name ? " selected" : ""));
+    btn.type = "button";
+    const title = el("div", "choice-title", model.display_name || model.name);
+    const sub = el("div", "choice-sub", model.model || model.name);
+    btn.appendChild(title);
+    btn.appendChild(sub);
+    if (state.wizard.model === model.name) btn.appendChild(el("span", "choice-check", "✓"));
+    btn.onclick = () => { state.wizard.model = model.name; renderWizard(); };
+    grid.appendChild(btn);
+  });
+  body.appendChild(grid);
+}
 
+function buildStepPrompt(body) {
+  const name = el("input");
+  name.id = "w-name";
+  name.placeholder = "research-bot";
+  name.value = state.wizard.name || "";
+  const nameField = el("label", "field");
+  nameField.appendChild(el("span", null, "名称"));
+  nameField.appendChild(name);
+  body.appendChild(nameField);
+
+  const desc = el("input");
+  desc.id = "w-desc";
+  desc.placeholder = "这个 Agent 做什么";
+  desc.value = state.wizard.desc || "";
+  const descField = el("label", "field");
+  descField.appendChild(el("span", null, "描述"));
+  descField.appendChild(desc);
+  body.appendChild(descField);
+
+  const prompt = el("textarea");
+  prompt.id = "w-prompt";
+  prompt.rows = 8;
+  prompt.placeholder = "你是一个…";
+  prompt.value = state.wizard.prompt || "";
+  const promptField = el("label", "field");
+  promptField.appendChild(el("span", null, "系统提示词"));
+  promptField.appendChild(el("span", null, ""));
+  promptField.appendChild(prompt);
+  body.appendChild(promptField);
+  body.appendChild(el("div", "hint", "系统提示词会写成 DeerFlow 的 SOUL.md。"));
+}
+
+function buildStepCapabilities(body) {
+  body.appendChild(el("div", "hint", "勾选这个 Agent 可以使用的 MCP server 与 Skill。发布时写进 Agent 的白名单。"));
+
+  body.appendChild(el("div", "field", "MCP server"));
+  const mcpList = el("div", "pick-list");
+  mcpList.id = "mcp-picks";
+  if (!state.mcp.length) {
+    mcpList.appendChild(el("div", "hint", "目录里还没有 MCP server。"));
+  }
+  state.mcp.forEach((item) => {
+    const on = state.wizard.mcp.has(item.installation_id);
+    const pick = el("div", "pick" + (on ? " on" : ""));
+    const box = el("span", "pick-box", on ? "✓" : "");
+    const text = el("div", "pick-text");
+    text.appendChild(el("div", "pick-name", item.installation_id));
+    text.appendChild(el("div", "pick-desc", item.transport + " · " + (item.command || item.url || "")));
+    pick.appendChild(box);
+    pick.appendChild(text);
+    pick.onclick = () => {
+      if (state.wizard.mcp.has(item.installation_id)) state.wizard.mcp.delete(item.installation_id);
+      else state.wizard.mcp.add(item.installation_id);
+      renderWizard();
+    };
+    mcpList.appendChild(pick);
+  });
+  body.appendChild(mcpList);
+
+  body.appendChild(el("div", "field", "Skill"));
+  const skillList = el("div", "pick-list");
+  skillList.id = "skill-picks";
+  if (!state.skills.length) {
+    skillList.appendChild(el("div", "hint", "部署里没有发现 skill。"));
+  }
+  state.skills.forEach((item) => {
+    const on = state.wizard.skills.has(item.name);
+    const pick = el("div", "pick" + (on ? " on" : ""));
+    pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
+    const text = el("div", "pick-text");
+    text.appendChild(el("div", "pick-name", item.name));
+    text.appendChild(el("div", "pick-desc", item.description || ""));
+    pick.appendChild(text);
+    pick.onclick = () => {
+      if (state.wizard.skills.has(item.name)) state.wizard.skills.delete(item.name);
+      else state.wizard.skills.add(item.name);
+      renderWizard();
+    };
+    skillList.appendChild(pick);
+  });
+  body.appendChild(skillList);
+}
+
+function buildStepConfirm(body) {
+  const rows = [
+    ["模型", state.wizard.model || "-"],
+    ["名称", state.wizard.name || "-"],
+    ["描述", state.wizard.desc || "-"],
+    ["MCP", state.wizard.mcp.size ? Array.from(state.wizard.mcp).join(", ") : "无"],
+    ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "无"],
+  ];
+  const summary = el("div", "summary");
+  rows.forEach(([key, value]) => {
+    const row = el("div", "summary-row");
+    row.appendChild(el("div", "summary-key", key));
+    row.appendChild(el("div", "summary-val", value));
+    summary.appendChild(row);
+  });
+  body.appendChild(summary);
+  body.appendChild(el("div", "hint", "创建后会写入平台目录，并立即发布到 DeerFlow。"));
+}
+
+function wizardNext() {
+  const wiz = state.wizard;
+  if (wiz.step === 0) {
+    if (!wiz.model) { toast("请先选择一个模型", true); return; }
+    wiz.step = 1; renderWizard(); return;
+  }
+  if (wiz.step === 1) {
+    // The body is rebuilt on every step change, so keep what was typed.
+    wiz.name = (($("w-name") || {}).value || "").trim();
+    wiz.desc = (($("w-desc") || {}).value || "").trim();
+    wiz.prompt = (($("w-prompt") || {}).value || "").trim();
+    if (!wiz.name) { toast("请填写 Agent 名称", true); return; }
+    if (!wiz.prompt) { toast("请填写系统提示词", true); return; }
+    wiz.step = 2; renderWizard(); return;
+  }
+  if (wiz.step === 2) { wiz.step = 3; renderWizard(); return; }
+  createFromWizard();
+}
+
+async function createFromWizard() {
+  const wiz = state.wizard;
+  const definition = {
+    schema_version: "1.0",
+    name: wiz.name,
+    display_name: wiz.name,
+    description: wiz.desc,
+    system_prompt: wiz.prompt,
+    model: { ref: wiz.model, thinking_enabled: false },
+    mcp: { installations: Array.from(wiz.mcp) },
+    skills: { enabled: Array.from(wiz.skills) },
+    visibility: "private",
+  };
+  try {
+    const agent = await api("POST", "/platform/v1/agents", definition);
+    await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
+    closeWizard();
+    toast("已创建并发布: " + agent.name);
+    await loadAgents();
+    openAgent(agent.name);
+  } catch (e) {
+    toast("创建失败: " + e.message, true);
+  }
+}
+/* ------------------------------ drawer ------------------------------ */
+
+function closeDrawer() {
+  $("drawer").classList.add("hidden");
+  $("drawer").innerHTML = "";
+  state.current = null;
+  state.threadId = null;
+}
+
+async function openAgent(name) {
+  let agent = null;
+  try {
+    agent = await api("GET", "/platform/v1/agents/" + name);
+  } catch (e) {
+    toast("打开 Agent 失败: " + e.message, true);
+    return;
+  }
+  state.current = agent;
+  state.threadId = null;
+
+  const drawer = $("drawer");
+  drawer.innerHTML = "";
+
+  const head = el("div", "drawer-head");
+  const title = el("div", "drawer-title", agent.display_name || agent.name);
+  head.appendChild(title);
+  const right = el("div", "panel-foot");
+  right.appendChild(el("span", "badge " + agent.status, agent.status));
+  const close = el("button", "btn sm ghost", "关闭");
+  close.onclick = closeDrawer;
+  right.appendChild(close);
+  head.appendChild(right);
+  drawer.appendChild(head);
+
+  const body = el("div", "drawer-body");
+
+  const def = agent.definition || {};
+  const info = [
+    ["模型", (def.model && def.model.ref) || "-"],
+    ["描述", agent.description || "-"],
+    ["MCP", (def.mcp && def.mcp.installations || []).join(", ") || "无"],
+    ["Skill", (def.skills && def.skills.enabled || []).join(", ") || "无"],
+  ];
+  info.forEach(([key, value]) => {
+    const row = el("div", "summary-row");
+    row.appendChild(el("div", "summary-key", key));
+    row.appendChild(el("div", "summary-val", value));
+    body.appendChild(row);
+  });
+
+  const promptBox = el("div", "field");
+  promptBox.appendChild(el("span", null, "系统提示词"));
+  const promptText = el("div", "panel-detail", def.system_prompt || "-");
+  promptText.style.whiteSpace = "pre-wrap";
+  promptBox.appendChild(promptText);
+  body.appendChild(promptBox);
+
+  const actions = el("div", "panel-foot");
+  if (agent.status !== "published") {
+    const pub = el("button", "btn primary sm", "发布到 DeerFlow");
+    pub.onclick = async () => {
+      try {
+        await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
+        toast("已发布");
+        await loadAgents();
+        openAgent(agent.name);
+      } catch (e) { toast("发布失败: " + e.message, true); }
+    };
+    actions.appendChild(pub);
+  }
+  const arch = el("button", "btn sm danger", "归档");
+  arch.onclick = async () => {
+    try {
+      await api("DELETE", "/platform/v1/agents/" + agent.name);
+      toast("已归档");
+      closeDrawer();
+      await loadAgents();
+    } catch (e) { toast("归档失败: " + e.message, true); }
+  };
+  actions.appendChild(arch);
+  body.appendChild(actions);
+
+  const messages = el("div", "messages");
+  messages.id = "chat-messages";
+  body.appendChild(messages);
+
+  const composer = el("div", "composer");
+  const input = el("textarea");
+  input.id = "chat-input";
+  input.rows = 2;
+  input.placeholder = "说点什么…（Enter 发送）";
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+  });
+  const send = el("button", "btn primary", "发送");
+  send.onclick = sendChat;
+  composer.appendChild(input);
+  composer.appendChild(send);
+  body.appendChild(composer);
+
+  drawer.appendChild(body);
+  drawer.classList.remove("hidden");
+}
+
+function appendBubble(who, text, kind) {
+  const box = $("chat-messages");
+  if (!box) return;
+  const bubble = el("div", "bubble " + (kind || "assistant"));
+  if (who) bubble.appendChild(el("div", "who", who));
+  bubble.appendChild(document.createTextNode(text));
+  box.appendChild(bubble);
+  box.scrollTop = box.scrollHeight;
+  return bubble;
+}
+
+async function sendChat() {
+  const input = $("chat-input");
+  const text = input.value.trim();
+  if (!text || !state.current) return;
+  if (state.current.status !== "published") { toast("请先发布这个 Agent", true); return; }
+  input.value = "";
+  appendBubble("你", text, "user");
+  const pending = appendBubble("系统", "思考中…", "system");
   try {
     const body = { message: text };
     if (state.threadId) body.thread_id = state.threadId;
     const out = await api("POST", "/platform/v1/agents/" + state.current.name + "/chat", body);
     state.threadId = out.thread_id;
-    pending.remove();
-    appendMessage(state.current.display_name || state.current.name, out.reply || "(空回复)", "assistant");
-    $("chat-meta").textContent = "thread " + out.thread_id;
-    loadUsage();
+    if (pending) pending.remove();
+    appendBubble(state.current.display_name || state.current.name, out.reply || "(空回复)", "assistant");
   } catch (e) {
-    pending.remove();
-    appendMessage("系统", "调用失败: " + e.message, "system");
-    toast("对话失败: " + e.message, true);
+    if (pending) pending.remove();
+    appendBubble("系统", "调用失败: " + e.message, "system");
   }
 }
 
-/* ---------- wiring ---------- */
+/* ------------------------------ catalogs ------------------------------ */
 
-$("new-agent").onclick = resetEditor;
-$("save-draft").onclick = saveDraft;
-$("publish").onclick = publishAgent;
-$("archive").onclick = archiveAgent;
-$("send").onclick = send;
-
-$("chat-input").addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter" && !ev.shiftKey) {
-    ev.preventDefault();
-    send();
-  }
-});
-
-["tenant", "user"].forEach((id) => {
-  $(id).addEventListener("change", () => {
-    resetEditor();
-    loadAgents();
-    loadUsage();
-  });
-});
-
-(async function boot() {
-  await refreshReadiness();
-  await loadModels();
-  await loadAgents();
-  await loadUsage();
-  resetEditor();
-  setInterval(refreshReadiness, 15000);
-})();
-
-/* ---------- catalog view ---------- */
-
-function switchView(view) {
-  const isCatalog = view === "catalog";
-  $("view-agents").classList.toggle("active", !isCatalog);
-  $("view-catalog").classList.toggle("active", isCatalog);
-  $("catalog").classList.toggle("hidden", !isCatalog);
-  $("chat").classList.add("hidden");
-  $("editor").classList.toggle("hidden", isCatalog);
-  $("agent-list").classList.toggle("hidden", isCatalog);
-  if (isCatalog) {
-    loadCatalog();
-  } else {
-    if (state.current) selectAgent(state.current);
-  }
-}
-
-function catalogMessage(text, kind) {
-  const el = $("catalog-msg");
-  el.textContent = text || "";
-  el.className = "msg" + (kind ? " " + kind : "");
-}
-
-function catItem(name, detail, badge) {
-  const li = document.createElement("li");
-  li.className = "cat-item";
-  const main = document.createElement("div");
-  main.className = "cat-main";
-  const title = document.createElement("div");
-  title.className = "cat-name";
-  title.textContent = name;
-  const sub = document.createElement("div");
-  sub.className = "cat-detail";
-  sub.textContent = detail || "";
-  main.appendChild(title);
-  main.appendChild(sub);
-  li.appendChild(main);
-  if (badge) {
-    li.appendChild(badge);
-  }
-  return li;
-}
-
-function statusBadge(text, kind) {
-  const b = document.createElement("span");
-  b.className = "badge " + kind;
-  b.textContent = text;
-  return b;
-}
-
-async function loadCatalog() {
-  catalogMessage("加载中…");
+async function loadCatalogs() {
   try {
     const [models, mcp, skills] = await Promise.all([
-      api("GET", "/platform/v1/catalog/models"),
+      api("GET", "/platform/v1/runtime/models"),
       api("GET", "/platform/v1/catalog/mcp"),
       api("GET", "/platform/v1/catalog/skills"),
     ]);
-    renderModels(models);
-    renderMcp(mcp);
-    renderSkills(skills);
-    catalogMessage("");
+    state.models = models.models || models;
+    state.mcp = mcp.platform || [];
+    state.liveMcp = mcp.deerflow || {};
+    state.skills = skills.skills || [];
   } catch (e) {
-    catalogMessage(e.message, "err");
+    toast("加载目录失败: " + e.message, true);
   }
 }
 
-function renderModels(data) {
-  const list = $("cat-models");
-  list.innerHTML = "";
-  const rows = data.platform || [];
-  $("cat-model-count").textContent = rows.length;
+function renderModels() {
+  const grid = $("model-list");
+  grid.innerHTML = "";
+  const rows = state.models;
   if (!rows.length) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "目录为空。用下面的表单加入一个模型。";
-    list.appendChild(li);
+    grid.appendChild(el("div", "hint", "部署里还没有模型。"));
     return;
   }
-  rows.forEach((m) => {
-    const li = catItem(
-      m.name,
-      m.provider + " · " + m.model + (m.secret_ref ? " · key: " + m.secret_ref : ""),
-      statusBadge(m.enabled ? "enabled" : "disabled", m.enabled ? "published" : "archived")
-    );
-    const del = document.createElement("button");
-    del.className = "cat-del";
-    del.textContent = "删除";
-    del.onclick = async () => {
-      try {
-        await api("DELETE", "/platform/v1/catalog/models/" + encodeURIComponent(m.name));
-        toast("已删除: " + m.name);
-        loadCatalog();
-      } catch (e) {
-        toast("删除失败: " + e.message, true);
-      }
-    };
-    li.appendChild(del);
-    list.appendChild(li);
+  rows.forEach((model) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(model.name)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", model.display_name || model.name));
+    names.appendChild(el("div", "panel-sub", model.model || model.name));
+    top.appendChild(names);
+    panel.appendChild(top);
+    panel.appendChild(el("div", "panel-detail", "来源: " + (model.source || "config")));
+    const foot = el("div", "panel-foot");
+    foot.appendChild(el("span", "badge " + (model.source === "managed" ? "ok" : "draft"), model.source || "config"));
+    panel.appendChild(foot);
+    grid.appendChild(panel);
   });
 }
 
-function renderMcp(data) {
-  const list = $("cat-mcp");
-  list.innerHTML = "";
-  const rows = data.platform || [];
-  $("cat-mcp-count").textContent = rows.length;
-  if (!rows.length) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "目录为空。加入一个 MCP server 后即可被 Agent 勾选。";
-    list.appendChild(li);
-    return;
+function renderMcp() {
+  const grid = $("mcp-list");
+  grid.innerHTML = "";
+  if (!state.mcp.length) {
+    grid.appendChild(el("div", "hint", "还没有接入 MCP server。"));
   }
-  rows.forEach((m) => {
-    const detail = m.transport + " · " + (m.command || m.url || "");
-    const li = catItem(m.installation_id, detail, statusBadge(m.enabled ? "enabled" : "disabled", m.enabled ? "published" : "archived"));
-    const del = document.createElement("button");
-    del.className = "cat-del";
-    del.textContent = "删除";
+  state.mcp.forEach((item) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(item.installation_id)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.installation_id));
+    names.appendChild(el("div", "panel-sub", item.transport + " · " + (item.command || item.url || "")));
+    top.appendChild(names);
+    panel.appendChild(top);
+    if (item.description) panel.appendChild(el("div", "panel-detail", item.description));
+    const foot = el("div", "panel-foot");
+    foot.appendChild(el("span", "badge " + (item.enabled ? "published" : "archived"), item.enabled ? "enabled" : "disabled"));
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    const del = el("button", "link-btn danger", "删除");
     del.onclick = async () => {
       try {
-        await api("DELETE", "/platform/v1/catalog/mcp/" + encodeURIComponent(m.installation_id));
-        toast("已删除: " + m.installation_id);
-        loadCatalog();
-      } catch (e) {
-        toast("删除失败: " + e.message, true);
-      }
+        await api("DELETE", "/platform/v1/catalog/mcp/" + encodeURIComponent(item.installation_id));
+        toast("已删除");
+        await loadCatalogs(); renderMcp();
+      } catch (e) { toast("删除失败: " + e.message, true); }
     };
-    li.appendChild(del);
-    list.appendChild(li);
+    foot.appendChild(del);
+    panel.appendChild(foot);
+    grid.appendChild(panel);
+  });
+
+  const live = $("mcp-live");
+  live.innerHTML = "";
+  const keys = Object.keys(state.liveMcp || {});
+  $("mcp-live-count").textContent = keys.length + " 个";
+  keys.forEach((key) => {
+    const server = state.liveMcp[key] || {};
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(key)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", key));
+    names.appendChild(el("div", "panel-sub", server.type || ""));
+    top.appendChild(names);
+    panel.appendChild(top);
+    const foot = el("div", "panel-foot");
+    foot.appendChild(el("span", "badge " + (server.enabled ? "published" : "archived"), server.enabled ? "enabled" : "disabled"));
+    panel.appendChild(foot);
+    live.appendChild(panel);
   });
 }
 
-function renderSkills(data) {
-  const list = $("cat-skills");
-  list.innerHTML = "";
-  const rows = data.skills || [];
-  $("cat-skill-count").textContent = rows.length;
-  if (!rows.length) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "部署里没有发现 skill。把 skill 目录挂到 /app/skills/public。";
-    list.appendChild(li);
+function renderSkills() {
+  const grid = $("skill-list");
+  grid.innerHTML = "";
+  if (!state.skills.length) {
+    grid.appendChild(el("div", "hint", "部署里没有发现 skill。"));
     return;
   }
-  rows.forEach((s) => {
-    const li = catItem(s.name, s.description || "", statusBadge(s.enabled ? "enabled" : "disabled", s.enabled ? "published" : "archived"));
-    const toggle = document.createElement("button");
-    toggle.className = "switch" + (s.enabled ? " on" : "");
-    toggle.setAttribute("aria-label", "切换 " + s.name);
+  state.skills.forEach((item) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(item.name)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.name));
+    names.appendChild(el("div", "panel-sub", item.enabled ? "enabled" : "disabled"));
+    top.appendChild(names);
+    panel.appendChild(top);
+    if (item.description) panel.appendChild(el("div", "panel-detail", item.description));
+    const foot = el("div", "panel-foot");
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
     toggle.onclick = async () => {
       try {
-        await api("PUT", "/platform/v1/catalog/skills/" + encodeURIComponent(s.name), { enabled: !s.enabled });
-        toast(s.name + " 已" + (s.enabled ? "停用" : "启用"));
-        loadCatalog();
-      } catch (e) {
-        toast("切换失败: " + e.message, true);
-      }
+        await api("PUT", "/platform/v1/catalog/skills/" + encodeURIComponent(item.name), { enabled: !item.enabled });
+        toast(item.name + " 已" + (item.enabled ? "停用" : "启用"));
+        await loadCatalogs(); renderSkills();
+      } catch (e) { toast("切换失败: " + e.message, true); }
     };
-    li.appendChild(toggle);
-    list.appendChild(li);
+    foot.appendChild(toggle);
+    panel.appendChild(foot);
+    grid.appendChild(panel);
   });
 }
 
-$("view-agents").onclick = () => switchView("agents");
-$("view-catalog").onclick = () => switchView("catalog");
+/* ------------------------------ traces ------------------------------ */
 
-$("form-model").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const body = {
-    name: $("m-name").value.trim(),
-    provider: $("m-provider").value,
-    model: $("m-model").value.trim(),
-    secret_ref: $("m-secret").value.trim() || null,
-    enabled: true,
-    capabilities: {},
-  };
-  if (!body.name || !body.model) {
-    catalogMessage("请填写名称和模型名", "err");
+async function loadTraces() {
+  try {
+    const data = await api("GET", "/platform/v1/traces");
+    state.traces = data.traces || [];
+  } catch (e) {
+    state.traces = [];
+  }
+  const grid = $("trace-list");
+  grid.innerHTML = "";
+  if (!state.traces.length) {
+    grid.appendChild(el("div", "hint", "还没有记录。发一次对话就会出现在这里。"));
     return;
   }
-  catalogMessage("下发中…");
-  try {
+  state.traces.forEach((trace) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", "#"));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", trace.trace_id.slice(0, 12)));
+    names.appendChild(el("div", "panel-sub", (trace.agent_name || "-") + " · " + trace.spans.length + " 个 span"));
+    top.appendChild(names);
+    panel.appendChild(top);
+    const foot = el("div", "panel-foot");
+    const run = trace.spans.find((s) => s.kind === "run");
+    if (run) {
+      foot.appendChild(el("span", "badge " + (run.status === "error" ? "err" : "ok"), run.status));
+      if (run.duration_ms) foot.appendChild(el("span", "hint", run.duration_ms + " ms"));
+    }
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    const open = el("button", "link-btn", "查看链路");
+    open.onclick = () => openTrace(trace);
+    foot.appendChild(open);
+    panel.appendChild(foot);
+    grid.appendChild(panel);
+  });
+}
+
+async function openTrace(trace) {
+  const drawer = $("drawer");
+  drawer.innerHTML = "";
+  const head = el("div", "drawer-head");
+  head.appendChild(el("div", "drawer-title", "调用链 " + trace.trace_id.slice(0, 12)));
+  const right = el("div", "panel-foot");
+  const close = el("button", "btn sm ghost", "关闭");
+  close.onclick = closeDrawer;
+  right.appendChild(close);
+  head.appendChild(right);
+  drawer.appendChild(head);
+
+  const body = el("div", "drawer-body");
+  trace.spans.forEach((span) => {
+    const row = el("div", "trace-span");
+    row.appendChild(el("div", "trace-kind", span.kind));
+    row.appendChild(el("div", "trace-title", span.title));
+    row.appendChild(el("div", "trace-dur", span.duration_ms != null ? span.duration_ms + " ms" : ""));
+    body.appendChild(row);
+    const detail = span.detail || {};
+    const text = JSON.stringify(detail);
+    if (text && text !== "{}") {
+      const note = el("div", "hint", text.slice(0, 400));
+      note.style.padding = "0 0 6px 102px";
+      body.appendChild(note);
+    }
+  });
+  drawer.appendChild(body);
+  drawer.classList.remove("hidden");
+}
+/* ------------------------------ forms ------------------------------ */
+
+function openForm(title, fields, onSubmit) {
+  const overlay = $("wizard");
+  overlay.innerHTML = "";
+  const box = el("div", "wizard");
+
+  const head = el("div", "wizard-head");
+  head.appendChild(el("h2", "wizard-title", title));
+  head.appendChild(el("p", "wizard-sub", "提交后立即下发到 DeerFlow，无需重启网关。"));
+  box.appendChild(head);
+
+  const body = el("div", "wizard-body");
+  fields.forEach((field) => {
+    const label = el("label", "field");
+    const caption = el("span", null, field.label);
+    if (field.hint) {
+      const em = el("em", null, field.hint);
+      caption.appendChild(em);
+    }
+    label.appendChild(caption);
+    let input;
+    if (field.options) {
+      input = el("select");
+      field.options.forEach((opt) => {
+        const option = el("option", null, opt);
+        option.value = opt;
+        input.appendChild(option);
+      });
+    } else {
+      input = el("input");
+      input.placeholder = field.placeholder || "";
+    }
+    input.id = "form-" + field.key;
+    label.appendChild(input);
+    body.appendChild(label);
+  });
+  box.appendChild(body);
+
+  const foot = el("div", "wizard-foot");
+  const cancel = el("button", "btn ghost", "取消");
+  cancel.onclick = closeWizard;
+  foot.appendChild(cancel);
+  foot.appendChild(el("span", "spacer"));
+  const submit = el("button", "btn primary", "加入并下发");
+  submit.onclick = async () => {
+    const values = {};
+    fields.forEach((field) => {
+      const node = $("form-" + field.key);
+      values[field.key] = node ? node.value.trim() : "";
+    });
+    try {
+      await onSubmit(values);
+      closeWizard();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  foot.appendChild(submit);
+  box.appendChild(foot);
+
+  overlay.appendChild(box);
+  overlay.classList.remove("hidden");
+}
+
+function addModelForm() {
+  openForm("加入模型", [
+    { key: "name", label: "名称", placeholder: "my-model" },
+    { key: "provider", label: "厂商", options: ["openai-compatible", "deepseek", "openai", "anthropic", "moonshot-cn", "doubao"] },
+    { key: "model", label: "模型名", placeholder: "deepseek-chat" },
+    { key: "base_url", label: "端点", placeholder: "https://api.example.com/v1", hint: "可留空" },
+    { key: "secret_ref", label: "密钥环境变量", placeholder: "DEEPSEEK_API_KEY", hint: "只存变量名" },
+  ], async (v) => {
+    const body = {
+      name: v.name,
+      provider: v.provider,
+      model: v.model,
+      base_url: v.base_url || null,
+      secret_ref: v.secret_ref || null,
+      enabled: true,
+      capabilities: {},
+    };
     const out = await api("POST", "/platform/v1/catalog/models", body);
-    await loadCatalog();
-    await loadModels();
-    catalogMessage("已下发: " + (out.pushed || []).join(", "), "ok");
-    toast("模型已加入目录并下发");
-  } catch (e) {
-    catalogMessage(e.message, "err");
-    toast("下发失败: " + e.message, true);
-  }
-});
+    toast("已下发: " + (out.pushed || []).join(", "));
+    await loadCatalogs(); renderModels();
+  });
+}
 
-$("form-mcp").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const transport = $("p-transport").value;
-  const argsRaw = $("p-args").value.trim();
-  const body = {
-    installation_id: $("p-id").value.trim(),
-    transport: transport,
-    command: transport === "stdio" ? $("p-command").value.trim() || null : null,
-    args: argsRaw ? argsRaw.split(/\s+/) : [],
-    url: transport === "stdio" ? null : $("p-url").value.trim() || null,
-    enabled: true,
-  };
-  if (!body.installation_id) {
-    catalogMessage("请填写安装 ID", "err");
-    return;
-  }
-  catalogMessage("下发中…");
-  try {
+function addMcpForm() {
+  openForm("接入 MCP", [
+    { key: "installation_id", label: "安装 ID", placeholder: "platform-echo" },
+    { key: "transport", label: "传输", options: ["stdio", "http", "sse"] },
+    { key: "command", label: "命令", placeholder: "python", hint: "stdio 用" },
+    { key: "args", label: "参数", placeholder: "/app/mcp/x/server.py", hint: "空格分隔" },
+    { key: "url", label: "URL", placeholder: "https://example.com/mcp", hint: "http/sse 用" },
+  ], async (v) => {
+    const body = {
+      installation_id: v.installation_id,
+      transport: v.transport,
+      command: v.transport === "stdio" ? v.command || null : null,
+      args: v.args ? v.args.split(/\\s+/) : [],
+      url: v.transport === "stdio" ? null : v.url || null,
+      enabled: true,
+    };
     const out = await api("POST", "/platform/v1/catalog/mcp", body);
-    await loadCatalog();
-    catalogMessage("已下发: " + (out.pushed || []).join(", "), "ok");
-    toast("MCP server 已加入目录并下发");
-  } catch (e) {
-    catalogMessage(e.message, "err");
-    toast("下发失败: " + e.message, true);
-  }
-});
+    toast("已下发: " + (out.pushed || []).join(", "));
+    await loadCatalogs(); renderMcp();
+  });
+}
 
-$("catalog-sync").onclick = async () => {
-  catalogMessage("同步中…");
+async function syncEverything(message) {
   try {
     const out = await api("POST", "/platform/v1/catalog/sync");
     const models = (out.models && out.models.pushed) || [];
     const mcp = (out.mcp && out.mcp.pushed) || [];
     const skills = (out.skills && out.skills.pushed) || [];
-    await loadCatalog();
-    await loadModels();
-    catalogMessage(
-      "已同步 — 模型 " + models.length + " 个，MCP " + mcp.length + " 个，Skill " + skills.length + " 个",
-      "ok"
-    );
-    toast("目录已同步到 DeerFlow");
+    toast(message + " — 模型 " + models.length + "，MCP " + mcp.length + "，Skill " + skills.length);
+    await loadCatalogs();
+    if (state.view === "models") renderModels();
+    if (state.view === "mcp") renderMcp();
+    if (state.view === "skills") renderSkills();
   } catch (e) {
-    catalogMessage(e.message, "err");
     toast("同步失败: " + e.message, true);
   }
-};
+}
+
+/* ------------------------------ wiring ------------------------------ */
+
+document.querySelectorAll(".rail-item").forEach((button) => {
+  button.onclick = () => switchView(button.dataset.view);
+});
+
+$("new-agent").onclick = () => openWizard();
+$("empty-create").onclick = () => openWizard();
+$("add-model").onclick = () => addModelForm();
+$("add-mcp").onclick = () => addMcpForm();
+$("sync-models").onclick = () => syncEverything("模型已同步");
+$("sync-mcp").onclick = () => syncEverything("MCP 已同步");
+$("sync-skills").onclick = () => syncEverything("Skill 已同步");
+$("reload-traces").onclick = () => loadTraces();
+
+$("global-search").addEventListener("input", (ev) => {
+  state.filter = ev.target.value.trim();
+  if (state.view !== "agents") switchView("agents");
+  else renderAgents();
+});
+
+$("rail-search").onclick = () => $("global-search").focus();
+
+$("rail-workspace") && ($("rail-workspace").onclick = () => {
+  const tenant = window.prompt("租户 slug", "acme");
+  if (tenant) { $("ws-name").textContent = tenant; $("user-tenant").textContent = tenant; }
+});
+
+(async function boot() {
+  await loadCatalogs();
+  await loadAgents();
+  switchView("agents");
+  setInterval(loadStats, 20000);
+})();
+
+async function loadStats() {
+  await renderStats();
+}

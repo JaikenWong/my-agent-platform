@@ -52,6 +52,27 @@ sandbox:
   allow_host_bash: false
 
 models:
+  # The first entry is the runtime default. It is a free OpenRouter route,
+  # so the local stack needs no paid provider to run.
+  - name: openrouter-free
+    display_name: OpenRouter Free (Nemotron 3.5 Lightning)
+    use: langchain_openai:ChatOpenAI
+    model: nvidia/nemotron-3.5-lightning:free
+    api_base: https://openrouter.ai/api/v1
+    api_key: $OPENROUTER_API_KEY
+    request_timeout: 600.0
+    max_retries: 2
+    max_tokens: 4096
+    context_window: 1000000
+    temperature: 0.7
+    supports_thinking: false
+    supports_vision: false
+    pricing:
+      currency: CNY
+      input_per_million: 0
+      output_per_million: 0
+
+  # Paid alternative, kept for comparison.
   - name: deepseek-chat
     display_name: DeepSeek Chat
     use: langchain_deepseek:ChatDeepSeek

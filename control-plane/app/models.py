@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -21,10 +21,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 # "public" for every connection using the default search_path.
 SCHEMA = "platform_data"
 
-
 class Base(DeclarativeBase):
     pass
-
 
 class Tenant(Base):
     __tablename__ = "tenants"
@@ -35,7 +33,6 @@ class Tenant(Base):
     name: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(32), default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
 
 class User(Base):
     __tablename__ = "users"
@@ -52,7 +49,6 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(32), default="member")
     deerflow_user_id: Mapped[str] = mapped_column(String(128), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
 
 class Agent(Base):
     __tablename__ = "agents"
@@ -75,7 +71,6 @@ class Agent(Base):
 
     versions: Mapped[list[AgentVersion]] = relationship(back_populates="agent", cascade="all, delete-orphan")
 
-
 class AgentVersion(Base):
     __tablename__ = "agent_versions"
     __table_args__ = (
@@ -91,7 +86,6 @@ class AgentVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     agent: Mapped[Agent] = relationship(back_populates="versions")
-
 
 class UsageRecord(Base):
     __tablename__ = "usage_records"
@@ -112,7 +106,6 @@ class UsageRecord(Base):
     cost: Mapped[float | None] = mapped_column(Float)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
-
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = {"schema": SCHEMA}
@@ -125,7 +118,6 @@ class AuditLog(Base):
     resource_id: Mapped[str | None] = mapped_column(String(128))
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
-
 
 class ModelCatalogEntry(Base):
     """Model catalog. tenant_id IS NULL means a platform-wide model."""
@@ -145,7 +137,6 @@ class ModelCatalogEntry(Base):
     secret_ref: Mapped[str | None] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     capabilities: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-
 
 class SkillCatalogEntry(Base):
     """Skill enablement owned by the platform.
@@ -168,7 +159,6 @@ class SkillCatalogEntry(Base):
     description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-
 class McpServerEntry(Base):
     """MCP server registry. Only references are stored, never credentials."""
 
@@ -190,3 +180,32 @@ class McpServerEntry(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     routing: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     description: Mapped[str | None] = mapped_column(Text)
+
+class TraceRecord(Base):
+    """One span of the call chain.
+
+    The control plane records its own API calls, and after an agent run it
+    records the DeerFlow side: the run summary, every event the runtime
+    emitted, and the token usage of the thread. One trace groups the spans
+    of a single logical operation.
+    """
+
+    __tablename__ = "trace_records"
+    __table_args__ = (
+        Index("ix_trace_tenant_started", "tenant_id", "started_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    trace_id: Mapped[str] = mapped_column(String(64), index=True)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    agent_name: Mapped[str | None] = mapped_column(String(63))
+    thread_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    run_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(32), default="api")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(16), default="ok")
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

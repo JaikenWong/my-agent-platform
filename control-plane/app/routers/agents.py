@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -150,10 +150,40 @@ async def publish_agent(
     return _to_record(agent)
 
 
+
+async def _collect_trace(
+    session: AsyncSession,
+    client: DeerFlowClient,
+    request: Request,
+    principal: PlatformPrincipal,
+    agent: Agent,
+    thread_id: str,
+) -> None:
+    """Record the DeerFlow side of the run under the request trace id."""
+    from app.services.tracing import collect_run_trace
+
+    trace_id = getattr(request.state, "trace_id", None)
+    if not trace_id:
+        return
+    try:
+        tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+        await collect_run_trace(
+            session,
+            client,
+            trace_id=trace_id,
+            tenant_id=tenant_id,
+            agent_id=agent.id,
+            agent_name=agent.name,
+            thread_id=thread_id,
+        )
+        await session.commit()
+    except Exception:  # noqa: BLE001 - observability must not break a chat
+        await session.rollback()
 @router.post("/agents/{name}/chat", response_model=ChatResponse)
 async def chat_with_agent(
     name: str,
     body: ChatRequest,
+    request: Request,
     principal: PlatformPrincipal = Depends(get_principal),
     session: AsyncSession = Depends(get_session),
 ) -> ChatResponse:
@@ -178,6 +208,7 @@ async def chat_with_agent(
             thread_id=body.thread_id,
         )
         await _record_usage(session, client, principal, agent, outcome["thread_id"])
+        await _collect_trace(session, client, request, principal, agent, outcome["thread_id"])
     except ConversationError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     finally:
