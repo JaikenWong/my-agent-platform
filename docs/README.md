@@ -48,9 +48,10 @@ make k8s-verify    # 验 mTLS 与跨服务鉴权
 
 ```
 control-plane/          平台控制面（FastAPI）
-  app/auth/             身份提供方适配器（dev / feishu）与会话
-  app/routers/          agents / catalog / traces / metrics / auth ...
-  app/services/         projection（定义->AgentConfig）/ catalog（下发）/ knowledge / observability
+  app/auth/             身份提供方适配器（dev / feishu / oidc）与会话
+  app/channels/         渠道适配层（base + feishu）—— 只做验真与回包
+  app/routers/          agents / catalog / traces / metrics / auth / channels ...
+  app/services/         projection（定义->AgentConfig）/ catalog（下发）/ knowledge / observability / channels
   app/models.py         平台自己的表（platform_data schema）
 extensions/platform-middlewares/   注入进 DeerFlow 进程的租户中间件
 console/                控制台（无构建步骤的单页应用）
@@ -79,4 +80,7 @@ scripts/                构建 / 下发 / 验证脚本
 - 鉴权矩阵：网关只认 control-plane 身份，控制面只认 console 与网关，其余 403 RBAC
 - 知识库：登记 -> 按名字绑定 -> 发布 -> 网关侧确实是 `knowledge_scope`
 - 身份：飞书 SSO 整条链路（登录 -> 回调 -> 会话 -> 带 Cookie 调业务 API）实测通过
-- 单测：76 个
+- 渠道：飞书事件 -> 平台验签 -> 绑定路由 -> DeerFlow 真实运行 -> 回包，全程实测；
+  无签名/错签名 401、重复事件不重复回包、未绑定给提示
+- 灰度：canary 切流 100-0 / 90-10 / 0-100 / 回滚四档实测
+- 单测：105 个

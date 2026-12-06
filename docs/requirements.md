@@ -103,16 +103,36 @@
 | R-6.1 | 平台能在 K8s 上跑起来 | OrbStack 集群 apply 全部清单 | 已完成 |
 | R-6.2 | 跨服务调用全 mTLS | 工作负载证书由 Istio CA 签发；网格外明文被重置 | 已完成 |
 | R-6.3 | 多副本共享扩展配置与 Agent 定义 | 共享 PVC + `agent_storage.backend=db` | 已完成 |
-| R-6.4 | 灰度切流 | canary VirtualService 已就位（权重 0），未实测 | 部分 |
+| R-6.4 | 灰度切流 | canary VirtualService 已就位（权重 0），实测 100-0 / 90-10 / 0-100 / 回滚 | 已完成 |
 | R-6.5 | Helm overlay（不重写上游 chart） | | 规划中 |
 
 ### R-7 未来能力
 
 | # | 需求 | 状态 |
 | --- | --- | --- |
-| R-7.1 | Channel：租户连接管理 + 事件归一化 + 幂等 | 规划中 |
+| R-7.1 | Channel：租户连接管理 + 事件归一化 + 幂等 | 平台侧已实现，见 R-8 |
 | R-7.2 | A2A：Agent 卡片 + 任务生命周期映射到 thread/run | 规划中 |
 | R-7.3 | 知识库侧的 provider 接入（RAGFlow / LightRAG / Qdrant） | 规划中（平台侧已就绪） |
+
+### R-8 渠道适配层
+
+外部 IM 的消息进平台，平台按绑定选 Agent，用 DeerFlow 真实跑一次再回包。
+取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)，实测见
+[local-runbook.md 第 13 节](local-runbook.md)。
+
+| 编号 | 需求 | 证据 | 状态 |
+| --- | --- | --- | --- |
+| R-8.1 | 回调必须验真：签名 / Verification Token / 解密 | 无签名 401、错签名 401、两者都没配直接拒绝 | 已完成 |
+| R-8.2 | 归属由绑定决定，不由消息决定 | 一个会话只属于一个租户；绑定里记渠道/会话/外部用户/Agent | 已完成 |
+| R-8.3 | 渠道运行用发布者的 DeerFlow 身份 | 发布时记录 `agents.deerflow_owner_user_id` | 已完成 |
+| R-8.4 | 同一会话保持上下文 | 绑定记 thread，第二轮复用同一个 thread | 已完成 |
+| R-8.5 | 事件幂等 | `channel_events` 唯一索引；重复事件回 `{"duplicate":true}` 且不重复回包 | 已完成 |
+| R-8.6 | 回调要快，运行放后台 | 先答 200，run 在后台任务里 | 已完成 |
+| R-8.7 | 没绑定时给出人看得懂的提示并记录会话 | 回「这个会话还没有绑定平台 Agent」；会话进「已发现的会话」 | 已完成 |
+| R-8.8 | 渠道对话计入租户配额与审计 | 网关中间件照常判定；`audit_logs` 有 channel.message / channel.replied | 已完成 |
+| R-8.9 | 控制台能管理渠道 | 「渠道」页：状态、绑定 CRUD、已发现的会话 | 已完成 |
+| R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
+| R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
 
 ## 5. 质量约束
 

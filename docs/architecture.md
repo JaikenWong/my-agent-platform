@@ -27,7 +27,7 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 | `platform-console` | 无构建步骤的单页应用（规划中迁 Next.js） | Agent 创建器、模型目录、发布、对话 | 是 |
 | `platform-control-plane` | FastAPI + Postgres | 租户/RBAC、Agent 注册表、目录、配置下发、配额计量、审计 | 是 |
 | `deerflow-gateway` | 原生 DeerFlow | Agent 定义 CRUD、执行运行时、沙箱、记忆、子 Agent | **否，直接复用** |
-| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 规划中（知识库的平台侧已在控制面实现） |
+| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 规划中（知识库的平台侧与 **Channel 适配层**已在控制面实现） |
 | `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、审计埋点 | 是（以插件注入） |
 
 ### 2.2 关键数据流
@@ -72,7 +72,18 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
    -> 投影成 AgentConfig.knowledge_scope
 ```
 
-> 完整的拓扑图与这四条链路的可视化见 [architecture.html](architecture.html)。
+**⑤ 渠道对话（飞书机器人 → 平台对话）**
+
+```
+外部 IM 的回调 -> control-plane
+   验真：签名 / Verification Token / 解密（都没有配置时直接拒绝）
+   路由：绑定决定会话属于哪个租户、哪个 Agent（消息本身不决定归属）
+   运行：用**发布者**的 DeerFlow 身份起 run（DeerFlow 按用户隔离 Agent 定义）
+        -> 网关的租户中间件照常判定配额与审计
+   回包：回到原会话；没绑定就回提示并把会话记进「已发现的会话」
+```
+
+> 完整的拓扑图与这几条链路的可视化见 [architecture.html](architecture.html)。
 
 ### 2.3 为什么是「包裹 Gateway」而不是「自建 Runtime」
 
@@ -428,13 +439,30 @@ DeerFlow 侧没有知识库注册表，平台只保留「租户名 ↔ dataset i
 
 未选任何知识库时**不下发** `knowledge_scope`，Agent 继承部署侧的默认作用域。
 
-### 7.2 Channel
+### 7.2 Channel（已实现平台侧）
 
-- DeerFlow 自带 channel 管理器：Telegram、Slack、飞书、企业微信、微信、钉钉、Discord、QQ、
-  GitHub、Buzz。
-- 平台做法：Channel 连接是**租户资源**，平台侧保存凭据并下发，消息归一化成平台内部事件
-  后再转成 DeerFlow run。Channel 侧需要平台自己的限流与幂等，DeerFlow 的
-  `dedupe_store` / `run_policy` 可作参考但不直接复用为平台语义。
+上游自带 channel 管理器：Telegram、Slack、飞书、企业微信、微信、钉钉、Discord、QQ、
+GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界——不知道租户、Agent、
+配额与审计。单租户部署直接用它最省事。
+
+平台这一层是给**多租户**用的：入口放在控制面，因为只有控制面知道
+「这个会话属于哪个租户、该用哪个 Agent、配额还剩多少」。
+
+平台侧已经落地的：
+
+| 东西 | 位置 | 说明 |
+| --- | --- | --- |
+| 适配器基类 | `control-plane/app/channels/base.py` | 只做两件事：验真与回包 |
+| 飞书适配器 | `control-plane/app/channels/feishu.py` | 签名 / Verification Token / AES 解密 / 回包 |
+| 路由服务 | `control-plane/app/services/channels.py` | 绑定解析、事件去重、跑 run、回包 |
+| 绑定表 | `platform_data.channel_bindings` | 会话 → 租户 → Agent → thread |
+| 管理 API | `/platform/v1/channels*` | 渠道状态、绑定 CRUD、已发现的会话 |
+
+平台自己的限流与幂等不直接复用 DeerFlow 的 `dedupe_store` / `run_policy`：
+那两个是**进程内**的语义，平台的绑定与去重要跨副本共享，所以落在数据库里。
+
+取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)，实测见
+[local-runbook.md 第 13 节](local-runbook.md)。
 
 ### 7.3 A2A
 

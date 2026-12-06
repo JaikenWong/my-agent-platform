@@ -13,6 +13,7 @@ Agent 的实际运行仍然由**原生 DeerFlow Gateway** 承担，不修改 Dee
 ```mermaid
 flowchart LR
   B["浏览器 / 控制台"] -->|"会话 Cookie"| C["control-plane<br/>目录 · 身份 · 配额 · 审计"]
+  IM["外部 IM<br/>飞书机器人"] -->|"回调 + 验签"| C
   C -->|"内部令牌 + owner 头"| G["deerflow-gateway<br/>原生 DeerFlow，零改动"]
   G -->|"每个任务一个 Pod"| S["沙箱"]
   C -.->|"中间件注入"| G
@@ -33,7 +34,7 @@ flowchart LR
 | 文档 | 内容 |
 | --- | --- |
 | [docs/README.md](docs/README.md) | **文档地图**：按问题找文档、十分钟上手 |
-| [docs/architecture.html](docs/architecture.html) | **架构图文版**：拓扑、四条链路、隔离四层 |
+| [docs/architecture.html](docs/architecture.html) | **架构图文版**：拓扑、五条链路、隔离四层 |
 | [docs/requirements.md](docs/requirements.md) | 需求清单与逐条验收状态 |
 | [docs/architecture.md](docs/architecture.md) | 总体架构、租户模型、Agent 生命周期、部署与治理 |
 | [docs/deerflow-integration.md](docs/deerflow-integration.md) | DeerFlow 2.0 复用面与扩展点的事实清单（含源码位置） |
@@ -46,6 +47,7 @@ flowchart LR
 ```
 console/               控制台（无构建步骤的单页应用，由控制面托管）
 control-plane/          平台控制面（FastAPI + Postgres + SQLAlchemy）
+  app/channels/         渠道适配层：外部 IM 的消息进平台，按绑定选 Agent
 extensions/
   platform-middlewares/ 以 DeerFlow AgentMiddleware 形式注入的租户/配额/审计中间件
 schema/                 Agent 定义 JSON Schema（平台侧契约）

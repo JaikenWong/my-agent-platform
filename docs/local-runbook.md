@@ -515,6 +515,12 @@ select name, user_id, left(soul, 60) from deerflow.agents;
     Docker 守护进程无响应、`kubectl` 报 TLS handshake timeout。
     恢复：`orb stop && orb start`（集群的 Pod 会自己回来，compose 的容器要
     `docker compose up -d` 再拉一次）。根治办法是给虚拟机多分几个 vCPU。
+12. **AuthorizationPolicy 的 `paths` 是精确匹配，除非以 `*` 结尾。**
+    策略里写 `/platform/v1/catalog` 只放行这个路径本身，
+    控制台真正调的 `/platform/v1/catalog/models` 会被网格 403
+    （返回体是 `RBAC: access denied`，不是应用的 JSON 错误，容易被当成应用故障）。
+    现在写的是 `/platform/v1/catalog*`，并把子路径加进了
+    `scripts/k8s-verify.sh` 的矩阵，防止再犯。
 
 ## 10. 知识库中心与可观测性
 
@@ -778,3 +784,160 @@ POST /platform/v1/catalog/models  (member)
 - 会话存在数据库里而不是自签 JWT：登出能立刻撤销，多副本也不用额外存储。
 - 切回占位头模式：`PLATFORM_IDENTITY_PROVIDER=dev`，
   控制台会自动继续发 `X-Platform-*` 头。
+
+## 13. 渠道适配层（飞书机器人 → 平台对话）
+
+### 13.1 它做什么
+
+外部 IM 的消息进平台，平台按**绑定**找到租户与 Agent，用 DeerFlow 真实跑一次，
+再把答案发回原来的会话。四步：
+
+1. **验真**：飞书事件订阅的回调带签名（`X-Lark-Signature`）或 Verification Token，
+   两者都没有配置时**一律拒绝**。
+2. **路由**：绑定决定这个会话属于哪个租户、哪个 Agent。
+   消息里的任何字段都不参与归属判断。
+3. **运行**：用**发布者**的 DeerFlow 身份跑（DeerFlow 按用户隔离 Agent 定义），
+   复用同一个 thread 保持上下文。
+4. **回包**：回到原会话；没绑定的话回一句提示，并把会话记进"已发现的会话"。
+
+> 设计取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)。
+
+### 13.2 飞书后台要配的四件事
+
+飞书开发者后台 → 事件订阅 → 订阅方式选「发送至开发者服务器」：
+
+| 项 | 值 |
+| --- | --- |
+| 请求地址 | `${平台地址}/platform/v1/channels/feishu/events` |
+| Verification Token | 随便填，填了要同步到平台配置 |
+| Encrypt Key | 填了平台就用签名校验；不填也能用 Token 校验 |
+
+平台侧对应配置（都在 `.env` / K8s Secret 里，不进数据库）：
+
+```bash
+PLATFORM_CHANNEL_FEISHU_ENABLED=true
+FEISHU_VERIFICATION_TOKEN=...
+FEISHU_ENCRYPT_KEY=...
+PLATFORM_FEISHU_APP_ID=...          # 与登录同一个应用即可
+PLATFORM_FEISHU_APP_SECRET=...
+```
+
+回调地址在控制台「渠道」页也会显示（`GET /platform/v1/channels` 返回 `webhook_url`）。
+
+### 13.3 绑定一个会话
+
+```bash
+H='-H Content-Type:application/json -H X-Platform-Tenant:acme -H X-Platform-User:alice'
+
+# 1) 先有一个已发布的 Agent
+curl -sS -X POST $H http://localhost:8080/platform/v1/agents -d '{
+  "schema_version":"1.0","name":"channel-agent",
+  "system_prompt":"你是渠道验证助手。用一句话回答用户的问题。",
+  "model":{"ref":"deepseek-chat"}}'
+curl -sS -X POST $H http://localhost:8080/platform/v1/agents/channel-agent/publish
+
+# 2) 绑定：会话 oc_channel_test 由 channel-agent 回答
+curl -sS -X POST $H http://localhost:8080/platform/v1/channels/bindings -d '{
+  "channel":"feishu","chat_id":"oc_channel_test","external_user_id":"","agent":"channel-agent"}'
+```
+
+`external_user_id` 留空表示群里所有人都能触发；填了就只有那个人能触发。
+
+### 13.4 实测记录（本地栈，真实 DeerFlow 运行）
+
+用一个记录回包的假飞书（`deploy/k8s/fixtures/feishu-mock.py`）验证整条链路，
+把平台的渠道 API base 指到它：
+
+```bash
+python3 -c "import http.server, importlib.util; spec = importlib.util.spec_from_file_location('m','deploy/k8s/fixtures/feishu-mock.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); http.server.HTTPServer(('0.0.0.0',8099), m.Handler).serve_forever()" &
+# .env 里：PLATFORM_CHANNEL_FEISHU_API_BASE=http://host.docker.internal:8099
+```
+
+发一个真实形状的飞书事件（带正确签名）：
+
+```python
+import hashlib, json, urllib.request
+
+TOKEN, KEY = "local-test-token", "local-test-encrypt-key"
+body = json.dumps({
+  "schema": "2.0",
+  "header": {"event_id": "evt-local-2", "event_type": "im.message.receive_v1", "token": TOKEN},
+  "event": {
+    "sender": {"sender_id": {"union_id": "on_local_user"}, "sender_type": "user"},
+    "message": {"message_id": "om_local_2", "chat_id": "oc_channel_test",
+                "chat_type": "group", "message_type": "text",
+                "content": json.dumps({"text": "用一句话介绍你自己"})},
+  }}).encode()
+
+req = urllib.request.Request("http://localhost:8080/platform/v1/channels/feishu/events", data=body, method="POST")
+req.add_header("X-Lark-Request-Timestamp", "1700000000")
+req.add_header("X-Lark-Request-Nonce", "n2")
+req.add_header("X-Lark-Signature", hashlib.sha256(f"1700000000n2{KEY}".encode() + body).hexdigest())
+print(urllib.request.urlopen(req).read())
+```
+
+实测结果：
+
+| 场景 | 结果 |
+| --- | --- |
+| URL 校验握手 | `200 {"challenge":"ch-local-1"}` |
+| 事件回调（有绑定） | `200 {"ok":true}`，假飞书收到回包：`我是渠道验证助手，专门帮你快速验证和确认信息渠道是否畅通。` |
+| 第二轮（同一会话） | 复用同一个 thread，回答里带着上一轮上下文 |
+| 不带签名 | `401 {"detail":"the callback carries no signature headers"}` |
+| 签名不对 | `401 {"detail":"the callback signature does not match"}` |
+| 未绑定的会话 | 回一句「这个会话还没有绑定平台 Agent…」 |
+| 重复事件 | `200 {"ok":true,"duplicate":true}`，回包数不变 |
+
+平台侧的落库（`platform_data`）：
+
+```text
+channel_bindings: feishu | oc_channel_test | thread e12eeaf5-… | enabled=t
+channel_chats:    1（那条没绑定的会话）
+audit_logs:       channel.message × 2, channel.replied × 2
+usage_records:    run_id=e12eeaf5-… model=deepseek-flash in=11667 out=46
+trace_records:    api(POST …/channels/feishu/events) → run → event(llm.human.input / llm.ai.response / run.end)
+```
+
+### 13.5 集群里怎么验
+
+```bash
+# 凭据进 Secret（不进仓库）
+FEISHU_VERIFICATION_TOKEN=... FEISHU_ENCRYPT_KEY=... PLATFORM_CHANNEL_FEISHU_ENABLED=true ./scripts/k8s-secrets.sh
+kubectl apply -f deploy/k8s/     # 控制面带上渠道配置
+kubectl rollout restart deploy/platform-control-plane -n agent-platform
+
+# 从集群外打进去（控制台是唯一对外工作负载，回调经它转发）
+kubectl port-forward -n agent-platform svc/platform-console 8080:80
+```
+
+Istio 侧放行的是 `/platform/v1/channels*`（控制台身份 → 控制面），
+其余身份仍然是 403。
+
+集群里的实测记录（2026-12）：
+
+| 场景 | 结果 |
+| --- | --- |
+| URL 校验握手（经控制台转发） | `200 {"challenge":"ch-cluster-1"}` |
+| 事件回调（有绑定） | `200 {"ok":true}`，集群里的假飞书收到回包：`我是 channel-agent，用于验证渠道链路是否通畅的助手；你提问，我便用一句话作答。` |
+| 落库 | `channel_bindings` 记下 thread `f98e194a-…`；`audit_logs` 有 channel.message / channel.replied；`usage_records` 记 deepseek-flash（in 5701 / out 22）；trace 里有 run 与 event span |
+
+集群里用的是**假飞书**（`deploy/k8s/fixtures/feishu-mock.yaml`，不在 `k8s-up.sh` 里），
+控制面的 `PLATFORM_CHANNEL_FEISHU_API_BASE` 指向它，所以回包能在集群里看到。
+接真的机器人时把 Secret 里的 `feishu-channel-api-base` 清空（回到 open.feishu.cn），
+再把 `feishu-verification-token` / `feishu-encrypt-key` 换成飞书后台里的真值。
+
+> 顺带修掉一个老问题：控制台调用 `/platform/v1/catalog/models` 这类**子路径**，
+> 以前会被网格 403（策略的 paths 是精确匹配）。见第 9.7 节的第 12 条。
+
+### 13.6 几个要点
+
+- **回调地址必须能被飞书访问**：当前部署里它走
+  「飞书 → ingressgateway → console(nginx) → control-plane」，
+  控制面本身不对外（Istio 策略只放行控制台与网关身份）。
+- **别把 IM 的密钥写进代码或数据库**：只进环境变量与 K8s Secret。
+- **事件里的 `token` 在 schema 2.0 里在 `header` 下**，老 schema 在顶层；
+  平台两处都读（这是实测踩出来的）。
+- **同一个应用既能做登录又能做机器人**：`app_id` / `app_secret` 共用，
+  但 Token 与 Encrypt Key 是事件订阅独有的。
+- **渠道对话照样计入租户配额**：配额由网关里的平台中间件在模型调用前判定，
+  渠道运行走的是同一条路径。
