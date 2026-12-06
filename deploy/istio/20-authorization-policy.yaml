@@ -19,8 +19,10 @@ metadata:
   namespace: agent-platform
 spec:
   selector:
+    # Both revisions carry this label, so one policy covers them. The
+    # revision is told apart by the app label the Services select on.
     matchLabels:
-      app: deerflow-gateway
+      gateway: "true"
   action: ALLOW
   rules:
     - from:
@@ -48,14 +50,23 @@ spec:
               - cluster.local/ns/agent-platform/sa/platform-console
       to:
         - operation:
-            # Exactly the endpoints the console calls. The quota and audit
-            # callbacks belong to the gateway, not to the console.
+            # The endpoints the console calls. Istio matches these paths
+            # exactly unless they end in "*", and the console really does
+            # call sub paths such as /platform/v1/catalog/models -- so the
+            # prefixes are spelled out.
+            #
+            # The quota and audit callbacks belong to the gateway, not to
+            # the console.
             paths:
-              - "/platform/v1/agents"
-              - "/platform/v1/catalog"
-              - "/platform/v1/runtime"
-              - "/platform/v1/traces"
-              - "/platform/v1/usage"
+              - "/platform/v1/agents*"
+              - "/platform/v1/catalog*"
+              - "/platform/v1/runtime*"
+              - "/platform/v1/traces*"
+              - "/platform/v1/usage*"
+              # The Feishu bot callback reaches the control plane through
+              # the console, which is the only workload the outside world
+              # can talk to.
+              - "/platform/v1/channels*"
     - from:
         - source:
             principals:

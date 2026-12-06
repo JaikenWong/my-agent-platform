@@ -1,32 +1,13 @@
-# External traffic reaches the console only. The console forwards the
-# platform API to the control plane with its own service identity, so the
-# control plane never needs an ingress rule of its own.
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
-  name: platform-ingress
-  namespace: agent-platform
-spec:
-  hosts:
-    - platform.example.com
-  gateways:
-    - platform-gateway
-  http:
-    - route:
-        - destination:
-            host: platform-console
-            port:
-              number: 3000
----
-# A canary rollout of a new gateway revision.
+# Split the gateway traffic between the stable revision and the canary.
 #
-# The canary destination carries weight 0 until a deerflow-gateway-canary
-# Service exists; shift the weights to move traffic. The control plane and
-# the console therefore keep talking to the stable gateway by default.
+# The canary Service only exists when the canary deployment is applied
+# (deploy/k8s/35-deerflow-gateway-canary.yaml). With its weight at 0 the
+# split changes nothing, so the canary can be deployed and then opened up
+# without touching the stable pods.
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
-  name: deerflow-gateway-canary
+  name: deerflow-gateway-split
   namespace: agent-platform
 spec:
   hosts:

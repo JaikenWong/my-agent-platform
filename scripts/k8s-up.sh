@@ -41,6 +41,9 @@ kubectl wait --for=condition=Ready pod -l app=platform-console -n "$NAMESPACE" -
 kubectl wait --for=condition=Ready pod -l app=sandbox-provisioner -n "$NAMESPACE" --timeout=180s
 
 echo "==> the mesh policies"
+# The split policy replaced an older one that carried the canary host as its
+# own name; it has to be removed or it swallows the gateway traffic.
+kubectl delete virtualservice deerflow-gateway-canary -n "$NAMESPACE" --ignore-not-found
 kubectl apply -f deploy/istio/
 
 echo "the platform is running in ${NAMESPACE}"
