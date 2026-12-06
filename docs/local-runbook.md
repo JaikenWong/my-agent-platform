@@ -417,6 +417,20 @@ make k8s-verify
   外部流量必须走 `deploy/istio/05-gateway.yaml` 里的 Gateway。
 - `platform-console` 只能调控制台的五个入口（agents / catalog / runtime /
   traces / usage），配额与审计回调只留给网关身份。
+- 同样的调用，**带着合法内部令牌但换一个身份**，网关同样返回 403：
+  说明拦截发生在网格层，而不是靠令牌本身。
+  ```bash
+  TOKEN=$(kubectl get secret platform-secrets -n agent-platform \
+    -o jsonpath='{.data.deerflow-internal-auth-token}' | base64 -d)
+  # control-plane 身份 -> 200
+  kubectl exec -n agent-platform probe-control-plane -- curl -s -m 20 \
+    -o /dev/null -w '%{http_code}\n' -H "X-DeerFlow-Internal-Token: $TOKEN" \
+    http://deerflow-gateway.agent-platform.svc.cluster.local:8001/api/agents
+  # 换成 mesh-outsider 身份 -> 403 RBAC: access denied
+  kubectl exec -n agent-platform probe-outsider -- curl -s -m 20 \
+    -H "X-DeerFlow-Internal-Token: $TOKEN" \
+    http://deerflow-gateway.agent-platform.svc.cluster.local:8001/api/agents
+  ```
 
 ### 9.5 浏览器链路
 
@@ -430,7 +444,42 @@ curl --noproxy '*' -H 'Host: platform.example.com' -H 'X-Platform-Tenant: acme' 
 控制台页面、静态资源、平台 API 全部 200，
 链路是「浏览器 → ingress 网关 → 控制台 → 控制面」，每一跳都在网格里走 mTLS。
 
-### 9.6 这轮踩到的坑
+### 9.6 集群里的完整闭环
+
+控制面 → 网关这条被允许的 mTLS 链路，跑一遍真实发布：
+
+```bash
+kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080
+
+# 1) 登记模型并下发到网关
+curl -X POST http://127.0.0.1:18081/platform/v1/catalog/models \
+  -H 'Content-Type: application/json' -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"name":"openrouter-free","provider":"openai-compatible",
+       "model":"nvidia/nemotron-3.5-lightning:free",
+       "base_url":"https://openrouter.ai/api/v1","secret_ref":"OPENROUTER_API_KEY"}'
+
+# 2) 建草稿 3) 发布
+curl -X POST http://127.0.0.1:18081/platform/v1/agents \
+  -H 'Content-Type: application/json' -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"name":"k8s-greeter","system_prompt":"You are a concise assistant.",
+       "model":{"ref":"openrouter-free"}}'
+curl -X POST http://127.0.0.1:18081/platform/v1/agents/k8s-greeter/publish \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice'
+```
+
+实测：`/readyz` 返回 `"deerflow_agents_api":"ok","ready":true`（这就是控制面
+用内部令牌调网关的 agent API 成功），发布后 DeerFlow 侧确实落了行：
+
+```
+select name, user_id, left(soul, 60) from deerflow.agents;
+    name     |               user_id                |             soul
+-------------+--------------------------------------+------------------------------
+ k8s-greeter | platform-acme-alice-dd8bd4655fc06f94 | You are a concise assistant.
+```
+
+平台表与 DeerFlow 表在同一个 Postgres 里、schema 互不遮蔽。
+
+### 9.7 这轮踩到的坑
 
 1. **`kubectl apply` 会把 Namespace 的标签抹掉。**
    `k8s-secrets.sh` 原来用 `kubectl create namespace --dry-run=client | kubectl apply -f -`
