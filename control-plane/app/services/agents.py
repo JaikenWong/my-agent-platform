@@ -173,6 +173,10 @@ async def publish(
 
     agent.status = "published"
     agent.deerflow_agent_name = definition.name
+    # DeerFlow scopes an agent definition by the user it belongs to, so the
+    # platform records which bucket holds the published copy. A channel
+    # conversation has to run in the same bucket.
+    agent.deerflow_owner_user_id = client.owner_user_id
     agent.published_at = datetime.now(UTC)
     agent.visibility = definition.visibility
 

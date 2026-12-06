@@ -44,6 +44,13 @@ kubectl create secret generic platform-secrets -n "$NAMESPACE" \
   --from-literal=deerflow-admin-password="${PLATFORM_DEERFLOW_ADMIN_PASSWORD}" \
   --from-literal=feishu-app-id="${FEISHU_APP_ID:-}" \
   --from-literal=feishu-app-secret="${FEISHU_APP_SECRET:-}" \
+  --from-literal=identity-provider="${PLATFORM_IDENTITY_PROVIDER:-dev}" \
+  --from-literal=public-url="${PLATFORM_PUBLIC_URL:-}" \
+  --from-literal=admin-subjects="${PLATFORM_ADMIN_SUBJECTS:-}" \
+  --from-literal=feishu-verification-token="${FEISHU_VERIFICATION_TOKEN:-}" \
+  --from-literal=feishu-encrypt-key="${FEISHU_ENCRYPT_KEY:-}" \
+  --from-literal=channel-feishu-enabled="${PLATFORM_CHANNEL_FEISHU_ENABLED:-false}" \
+  --from-literal=feishu-channel-api-base="${PLATFORM_CHANNEL_FEISHU_API_BASE:-}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 echo "the platform secret is in place in ${NAMESPACE}"

@@ -100,11 +100,20 @@ spec:
             # feishu. Flip it to feishu and fill in the application
             # credentials below once the redirect URL is registered.
             - name: PLATFORM_IDENTITY_PROVIDER
-              value: "dev"
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: identity-provider
             - name: PLATFORM_PUBLIC_URL
-              value: ""
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: public-url
             - name: PLATFORM_ADMIN_SUBJECTS
-              value: ""
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: admin-subjects
             - name: PLATFORM_FEISHU_APP_ID
               valueFrom:
                 secretKeyRef:
@@ -115,6 +124,29 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: feishu-app-secret
+            # The Feishu bot callback. The channel adapter refuses a
+            # callback that does not carry the Verification Token or a
+            # valid signature, so the channel stays closed by default.
+            - name: PLATFORM_CHANNEL_FEISHU_ENABLED
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: channel-feishu-enabled
+            - name: PLATFORM_FEISHU_VERIFICATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: feishu-verification-token
+            - name: PLATFORM_FEISHU_ENCRYPT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: feishu-encrypt-key
+            - name: PLATFORM_CHANNEL_FEISHU_API_BASE
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: feishu-channel-api-base
             - name: PLATFORM_ENVIRONMENT
               value: production
           volumeMounts:

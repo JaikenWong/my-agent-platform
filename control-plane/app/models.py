@@ -65,6 +65,10 @@ class Agent(Base):
     visibility: Mapped[str] = mapped_column(String(32), default="private")
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB)
     deerflow_agent_name: Mapped[str | None] = mapped_column(String(63))
+    # The platform user whose DeerFlow bucket holds the published agent.
+    # A channel run has to use the same bucket, otherwise the gateway
+    # would not find the agent definition.
+    deerflow_owner_user_id: Mapped[str | None] = mapped_column(String(128))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -285,3 +289,82 @@ class TraceRecord(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class ChannelBinding(Base):
+    """One conversation on a channel, bound to one agent of one tenant.
+
+    The binding is what turns an inbound message into a platform
+    conversation: it says which tenant owns the chat, which agent answers
+    it and who the run belongs to. The chat itself belongs to exactly one
+    tenant, so the target is unique across tenants.
+    """
+
+    __tablename__ = "channel_bindings"
+    __table_args__ = (
+        UniqueConstraint("channel", "chat_id", "external_user_id", name="uq_channel_binding_target"),
+        Index("ix_channel_binding_tenant", "tenant_id"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.tenants.id"))
+    # The platform user who manages the binding. Its DeerFlow bucket is
+    # the fallback identity for the run.
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.users.id"))
+    channel: Mapped[str] = mapped_column(String(32))
+    chat_id: Mapped[str] = mapped_column(String(128))
+    # The external user the binding is limited to. Empty means every member
+    # of the chat reaches the agent.
+    external_user_id: Mapped[str] = mapped_column(String(128), default="")
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.agents.id"))
+    # The DeerFlow thread of the conversation, so a chat keeps its context.
+    thread_id: Mapped[str | None] = mapped_column(String(64))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ChannelChat(Base):
+    """A chat the platform has seen, whether it is bound or not.
+
+    A chat that messages the bot but is not bound yet shows up here, which
+    is how an administrator learns the chat id without opening the console
+    of the messaging app.
+    """
+
+    __tablename__ = "channel_chats"
+    __table_args__ = (
+        UniqueConstraint("channel", "chat_id", name="uq_channel_chat"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    channel: Mapped[str] = mapped_column(String(32))
+    chat_id: Mapped[str] = mapped_column(String(128))
+    chat_type: Mapped[str] = mapped_column(String(32), default="")
+    last_user_id: Mapped[str] = mapped_column(String(128), default="")
+    last_text: Mapped[str] = mapped_column(Text, default="")
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChannelEvent(Base):
+    """A callback the platform already handled.
+
+    Providers retry a callback they did not get an answer for, so the same
+    event can arrive twice. The unique target makes the second one a no-op.
+    """
+
+    __tablename__ = "channel_events"
+    __table_args__ = (
+        UniqueConstraint("channel", "event_id", name="uq_channel_event"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    channel: Mapped[str] = mapped_column(String(32))
+    event_id: Mapped[str] = mapped_column(String(128))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+

@@ -7,6 +7,9 @@ const state = {
   liveMcp: [],
   skills: [],
   knowledge: [],
+  channels: [],
+  channelBindings: [],
+  channelChats: [],
   traces: [],
   traceOverview: null,
   identity: null,
@@ -120,6 +123,7 @@ const VIEW_META = {
   mcp: ["MCP 中心", "工具来源的注册与下发"],
   skills: ["Skill 中心", "部署内技能的启用状态"],
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
+  channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
 };
 
@@ -139,6 +143,7 @@ function switchView(view) {
   if (view === "mcp") renderMcp();
   if (view === "skills") renderSkills();
   if (view === "knowledge") renderKnowledge();
+  if (view === "channels") loadChannels();
   if (view === "traces") loadTraces();
 }
 
@@ -1393,4 +1398,158 @@ function openBindingEditor(agent) {
 
   overlay.appendChild(box);
   overlay.classList.remove("hidden");
+}
+
+/* ------------------------------ channels ------------------------------ */
+
+async function loadChannels() {
+  const [status, bindings, chats] = await Promise.all([
+    api("GET", "/platform/v1/channels"),
+    api("GET", "/platform/v1/channels/bindings"),
+    api("GET", "/platform/v1/channels/chats"),
+  ]);
+  state.channels = status || [];
+  state.channelBindings = bindings || [];
+  state.channelChats = chats || [];
+  renderChannels();
+}
+
+function renderChannels() {
+  const list = $("channel-list");
+  list.innerHTML = "";
+  state.channels.forEach((item) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(item.label)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.label));
+    names.appendChild(el("div", "panel-sub", item.detail || ""));
+    top.appendChild(names);
+    panel.appendChild(top);
+
+    const info = el("div", "panel-detail");
+    info.textContent = "回调地址 " + (item.webhook_url || item.webhook_path);
+    panel.appendChild(info);
+
+    const foot = el("div", "panel-foot");
+    foot.appendChild(el("span", "badge " + (item.enabled && item.configured ? "ok" : "err"),
+      item.enabled && item.configured ? "enabled" : "not ready"));
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    if (item.app_id) foot.appendChild(el("span", "hint", item.app_id));
+    panel.appendChild(foot);
+    list.appendChild(panel);
+  });
+
+  const count = $("channel-binding-count");
+  count.textContent = state.channelBindings.length + " 个绑定";
+
+  const bindings = $("channel-bindings");
+  bindings.innerHTML = "";
+  if (!state.channelBindings.length) {
+    bindings.appendChild(el("div", "hint", "还没有绑定。把机器人拉进群里发一句话，它会出现在下面的「已发现的会话」里，点「绑定」就能接上 Agent。"));
+  }
+  state.channelBindings.forEach((item) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(item.agent)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.agent));
+    names.appendChild(el("div", "panel-sub", item.channel + " · " + item.chat_id
+      + (item.external_user_id ? " · 仅 " + item.external_user_id : " · 全员")));
+    top.appendChild(names);
+    panel.appendChild(top);
+
+    const detail = el("div", "panel-detail");
+    detail.textContent = (item.thread_id ? "会话 " + item.thread_id : "还没有跑过对话")
+      + (item.last_seen_at ? " · 最近 " + item.last_seen_at : "");
+    panel.appendChild(detail);
+
+    const foot = el("div", "panel-foot");
+    foot.appendChild(el("span", "badge " + (item.enabled ? "ok" : "err"), item.enabled ? "enabled" : "disabled"));
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+
+    const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
+    toggle.onclick = async () => {
+      try {
+        await api("PATCH", "/platform/v1/channels/bindings/" + item.id, { enabled: !item.enabled });
+        toast(item.agent + " 已" + (item.enabled ? "停用" : "启用"));
+        await loadChannels();
+      } catch (e) { toast("切换失败: " + e.message, true); }
+    };
+    foot.appendChild(toggle);
+
+    const remove = el("button", "btn sm danger", "删除");
+    remove.onclick = async () => {
+      try {
+        await api("DELETE", "/platform/v1/channels/bindings/" + item.id);
+        toast("已删除绑定");
+        await loadChannels();
+      } catch (e) { toast("删除失败: " + e.message, true); }
+    };
+    foot.appendChild(remove);
+    panel.appendChild(foot);
+    bindings.appendChild(panel);
+  });
+
+  const chats = $("channel-chats");
+  chats.innerHTML = "";
+  if (!state.channelChats.length) {
+    chats.appendChild(el("div", "hint", "机器人还没有收到过消息。"));
+  }
+  state.channelChats.forEach((chat) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(chat.chat_id)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", chat.chat_id));
+    names.appendChild(el("div", "panel-sub", chat.channel + " · " + (chat.chat_type || "group")
+      + " · " + (chat.bound ? "已绑定" : "未绑定")));
+    top.appendChild(names);
+    panel.appendChild(top);
+
+    if (chat.last_text) panel.appendChild(el("div", "panel-detail", chat.last_text));
+
+    const foot = el("div", "panel-foot");
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    const bind = el("button", "btn sm" + (chat.bound ? "" : " primary"), chat.bound ? "再绑定" : "绑定");
+    bind.onclick = () => addChannelBindingForm(chat);
+    foot.appendChild(bind);
+    panel.appendChild(foot);
+    chats.appendChild(panel);
+  });
+}
+
+function addChannelBindingForm(chat) {
+  const published = state.agents.filter((a) => a.status === "published").map((a) => a.name);
+  const fields = [
+    { key: "channel", label: "渠道", options: ["feishu"] },
+    { key: "chat_id", label: "会话 ID", placeholder: "oc_...", hint: chat ? chat.chat_id : "机器人收到的会话 id" },
+    { key: "external_user_id", label: "限定用户", placeholder: "on_...", hint: "留空表示群里所有人都能触发" },
+    { key: "agent", label: "Agent", options: published.length ? published : ["先发布一个 Agent"] },
+  ];
+  openForm("绑定会话到 Agent", fields, async (v) => {
+    const body = {
+      channel: v.channel || "feishu",
+      chat_id: v.chat_id,
+      external_user_id: v.external_user_id || "",
+      agent: v.agent,
+    };
+    const out = await api("POST", "/platform/v1/channels/bindings", body);
+    toast("已绑定: " + out.agent);
+    await loadChannels();
+  });
+  if (chat) {
+    const node = $("form-chat_id");
+    if (node) node.value = chat.chat_id;
+  }
+}
+
+if ($("add-binding")) {
+  $("add-binding").onclick = () => addChannelBindingForm(null);
 }

@@ -43,3 +43,22 @@ async def init_schema() -> None:
     async with engine.begin() as conn:
         await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}"))
         await conn.run_sync(Base.metadata.create_all)
+
+    await _apply_column_migrations()
+
+
+async def _apply_column_migrations() -> None:
+    """Add the columns that were introduced after the first deployment.
+
+    ``create_all`` never alters an existing table, so a column added to a
+    model later has to be migrated explicitly. Every statement is
+    idempotent, so running it twice changes nothing.
+    """
+    from app.models import SCHEMA
+
+    statements = [
+        f"ALTER TABLE {SCHEMA}.agents ADD COLUMN IF NOT EXISTS deerflow_owner_user_id VARCHAR(128)",
+    ]
+    async with engine.begin() as conn:
+        for statement in statements:
+            await conn.execute(text(statement))

@@ -18,6 +18,7 @@ from app.routers import agents as agents_router
 from app.routers import auth as auth_router
 from app.routers import audit as audit_router
 from app.routers import catalog as catalog_router
+from app.routers import channels as channels_router
 from app.routers import metrics as metrics_router
 from app.routers import quota as quota_router
 from app.routers import traces as traces_router
@@ -127,6 +128,7 @@ app.include_router(agents_router.router)
 app.include_router(auth_router.router)
 app.include_router(audit_router.router)
 app.include_router(catalog_router.router)
+app.include_router(channels_router.router)
 app.include_router(metrics_router.router)
 app.include_router(quota_router.router)
 app.include_router(traces_router.router)

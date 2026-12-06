@@ -49,3 +49,35 @@ async def record_thread_usage(
         )
     )
     await session.commit()
+
+
+async def record_run_usage(
+    session: AsyncSession,
+    *,
+    client,
+    tenant_id: uuid.UUID,
+    agent_id: uuid.UUID | None,
+    thread_id: str,
+) -> None:
+    """Store the cumulative usage of a finished run.
+
+    The token usage is read back from DeerFlow, which keeps the total per
+    thread. The snapshot is what the tenant quota is computed from.
+    """
+    try:
+        usage = await client.get_thread_token_usage(thread_id)
+    except Exception:  # noqa: BLE001 - accounting must not break a conversation
+        return
+    if not isinstance(usage, dict):
+        return
+
+    by_model = usage.get("by_model") or {}
+    await record_thread_usage(
+        session,
+        tenant_id=tenant_id,
+        agent_id=agent_id,
+        thread_id=thread_id,
+        input_tokens=int(usage.get("total_input_tokens") or 0),
+        output_tokens=int(usage.get("total_output_tokens") or 0),
+        model=next(iter(by_model), None),
+    )

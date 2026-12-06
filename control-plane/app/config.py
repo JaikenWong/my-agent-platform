@@ -77,6 +77,35 @@ class Settings(BaseSettings):
         description="Set it when the platform is served over HTTPS.",
     )
 
+    # --- Channels ----------------------------------------------------------
+    # The channel adapters turn an inbound message of an external IM app
+    # into a platform conversation. The Feishu bot shares the application
+    # credentials with the login provider; the two features are separate.
+    channel_feishu_enabled: bool = Field(
+        default=False,
+        description="Accept Feishu bot callbacks on the channel endpoint.",
+    )
+    feishu_verification_token: str = Field(
+        default="",
+        description="The Verification Token of the Feishu event subscription.",
+    )
+    feishu_encrypt_key: str = Field(
+        default="",
+        description="The Encrypt Key of the Feishu event subscription.",
+    )
+    channel_feishu_api_base: str = Field(
+        default="",
+        description=(
+            "The API base the channel adapter talks to. It defaults to the "
+            "login provider's base and is only separate so the channel "
+            "transport can be pointed somewhere else in a test."
+        ),
+    )
+    channel_run_timeout_seconds: float = Field(
+        default=600.0,
+        description="How long a channel run may take before the answer is abandoned.",
+    )
+
     # --- Runtime state -----------------------------------------------------
     extensions_config_path: str = Field(
         default="",

@@ -41,6 +41,7 @@
       <button class="rail-item" data-view="mcp"><span class="ri-dot"></span>MCP 中心</button>
       <button class="rail-item" data-view="skills"><span class="ri-dot"></span>Skill 中心</button>
       <button class="rail-item" data-view="knowledge"><span class="ri-dot"></span>知识库</button>
+      <button class="rail-item" data-view="channels"><span class="ri-dot"></span>渠道</button>
       <button class="rail-item" data-view="models"><span class="ri-dot"></span>模型</button>
       <button class="rail-item" data-view="traces"><span class="ri-dot"></span>可观测性</button>
     </nav>
@@ -134,6 +135,20 @@
           <button class="btn primary" id="add-knowledge">新建知识库</button>
         </div>
         <div class="panel-grid" id="knowledge-list"></div>
+      </section>
+
+      <!-- 渠道 -->
+      <section class="view hidden" id="view-channels">
+        <div class="filter-bar">
+          <span class="hint">渠道适配层：外部 IM 的消息进平台，平台按绑定选 Agent，跑完再回包。绑定之后，群里 @机器人 就是租户的 Agent 在回答。</span>
+          <span class="spacer"></span>
+          <button class="btn primary" id="add-binding">新建绑定</button>
+        </div>
+        <div class="panel-grid" id="channel-list"></div>
+        <div class="section-head"><h3>会话绑定</h3><span class="hint" id="channel-binding-count"></span></div>
+        <div class="panel-grid" id="channel-bindings"></div>
+        <div class="section-head"><h3>已发现的会话</h3><span class="hint">机器人收到过的会话，点「绑定」即可接上 Agent</span></div>
+        <div class="panel-grid" id="channel-chats"></div>
       </section>
 
       <!-- 可观测性 -->

@@ -233,3 +233,74 @@ class CatalogSyncResponse(BaseModel):
     models: dict[str, Any] = Field(default_factory=dict)
     mcp: dict[str, Any] = Field(default_factory=dict)
     skills: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChannelBindingCreate(BaseModel):
+    """Bind a chat on a channel to an agent of the tenant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel: str = Field(default="feishu", min_length=1, max_length=32)
+    chat_id: str = Field(min_length=1, max_length=128)
+    external_user_id: str = Field(
+        default="",
+        max_length=128,
+        description="The external user the binding is limited to. Empty accepts every member.",
+    )
+    agent: str = Field(min_length=1, max_length=63)
+
+
+class ChannelBindingUpdate(BaseModel):
+    """Switch a binding on or off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class ChannelBindingRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    channel: str
+    chat_id: str
+    external_user_id: str
+    agent: str
+    agent_id: str
+    owner_user_id: str | None = None
+    thread_id: str | None = None
+    enabled: bool
+    last_seen_at: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class ChannelChatRecord(BaseModel):
+    """A chat the platform has seen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel: str
+    chat_id: str
+    chat_type: str
+    last_user_id: str
+    last_text: str
+    last_seen_at: str | None = None
+    bound: bool
+
+
+class ChannelStatusRecord(BaseModel):
+    """What the deployment can talk to."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    label: str
+    enabled: bool
+    configured: bool
+    app_id: str = ""
+    verification_token: bool = False
+    encrypt_key: bool = False
+    webhook_path: str
+    webhook_url: str = ""
+    detail: str

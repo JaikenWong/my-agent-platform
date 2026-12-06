@@ -30,6 +30,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "usage:read",
             "quota:read",
             "audit:read",
+            "channels:read",
+            "channels:write",
         }
     ),
     ROLE_ADMIN: frozenset(
@@ -45,6 +47,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "usage:read",
             "quota:read",
             "audit:read",
+            "channels:read",
+            "channels:write",
         }
     ),
     # A member works with the agents of their tenant and reads the catalog,
@@ -59,6 +63,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "traces:read",
             "usage:read",
             "quota:read",
+            "channels:read",
         }
     ),
 }

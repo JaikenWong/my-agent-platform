@@ -115,15 +115,20 @@ probe_code() {
   echo "${code:-000}"
 }
 
-printf '%-22s %-26s %-26s %-26s %s\n' "probe" "gateway /api/agents" "cp /platform/v1/agents" "cp /platform/v1/quota" "console /"
+printf '%-22s %-26s %-26s %-26s %-26s %s\n' "probe" "gateway /api/agents" "cp /platform/v1/agents" "cp /platform/v1/catalog/models" "cp /platform/v1/quota" "console /"
 for probe in probe-outsider probe-control-plane probe-console probe-gateway; do
   gateway_code="$(probe_code "$probe" "http://$GATEWAY/api/agents")"
   cp_code="$(probe_code "$probe" "http://$CONTROL_PLANE/platform/v1/agents" \
     -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice')"
+  # A sub path, not just the collection: Istio matches the paths of the
+  # policy exactly unless they end in "*", and the console really does
+  # call /catalog/models.
+  catalog_code="$(probe_code "$probe" "http://$CONTROL_PLANE/platform/v1/catalog/models" \
+    -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice')"
   quota_code="$(probe_code "$probe" "http://$CONTROL_PLANE/platform/v1/quota/alice" \
     -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice')"
   console_code="$(probe_code "$probe" "http://$CONSOLE/")"
-  printf '%-22s %-26s %-26s %-26s %s\n' "$probe" "$gateway_code" "$cp_code" "$quota_code" "$console_code"
+  printf '%-22s %-26s %-26s %-26s %-26s %s\n' "$probe" "$gateway_code" "$cp_code" "$catalog_code" "$quota_code" "$console_code"
 done
 
 echo

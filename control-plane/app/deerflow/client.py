@@ -86,6 +86,11 @@ class DeerFlowClient:
             service_password=service_password,
         )
 
+    @property
+    def owner_user_id(self) -> str:
+        """The DeerFlow identity every call of this client acts for."""
+        return self._owner_user_id
+
     def _headers(self) -> dict[str, str]:
         headers = {
             "Accept": "application/json",
