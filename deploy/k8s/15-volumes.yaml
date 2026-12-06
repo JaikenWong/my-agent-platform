@@ -1,0 +1,37 @@
+# Shared volumes.
+#
+# deerflow-extensions carries the extensions document: the control plane
+# generates it on startup and rewrites it whenever the catalog is pushed, the
+# gateway reads it. DeerFlow treats DEER_FLOW_EXTENSIONS_CONFIG_PATH as an
+# operator assertion -- a missing file is a startup error, not an empty
+# catalogue -- so both sides must share the same volume.
+#
+# deerflow-home carries the agent home (memory, uploads, per-thread data).
+#
+# Both are ReadWriteOnce because the local-path provisioner that ships with
+# OrbStack only implements RWO, and a single node can mount one volume into
+# several pods. A multi-node production cluster must use an RWX CSI driver
+# (NFS / EFS / CephFS), otherwise the replicas drift apart.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: deerflow-extensions
+  namespace: agent-platform
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: deerflow-home
+  namespace: agent-platform
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi

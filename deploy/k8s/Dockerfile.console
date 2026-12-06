@@ -1,0 +1,6 @@
+# The console image: nginx serving the no-build single page app and
+# forwarding the platform API to the control plane.
+FROM nginx:alpine
+
+COPY deploy/k8s/nginx-console.conf /etc/nginx/conf.d/default.conf
+COPY console /usr/share/nginx/html

@@ -1,0 +1,124 @@
+# Verification scaffolding: four identities inside the mesh.
+#
+#   probe-outsider   a service account no policy knows about
+#   probe-control-plane  the identity the gateway's agent API accepts
+#   probe-console    the identity the control plane's API accepts
+#   probe-gateway    the identity the platform middlewares use to call back
+#
+# The probe outside the mesh (probe-plaintext, in the default namespace) has
+# no sidecar, so it can only speak plain HTTP. It is the proof that
+# PeerAuthentication STRICT is really enforced.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mesh-outsider
+  namespace: agent-platform
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-outsider
+  namespace: agent-platform
+  labels:
+    app: probe
+spec:
+  serviceAccountName: mesh-outsider
+  containers:
+    - name: probe
+      image: curlimages/curl:8.11.1
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-control-plane
+  namespace: agent-platform
+  labels:
+    app: probe
+spec:
+  serviceAccountName: platform-control-plane
+  containers:
+    - name: probe
+      image: curlimages/curl:8.11.1
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-console
+  namespace: agent-platform
+  labels:
+    app: probe
+spec:
+  serviceAccountName: platform-console
+  containers:
+    - name: probe
+      image: curlimages/curl:8.11.1
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-gateway
+  namespace: agent-platform
+  labels:
+    app: probe
+spec:
+  serviceAccountName: deerflow-gateway
+  containers:
+    - name: probe
+      image: curlimages/curl:8.11.1
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-plaintext
+  namespace: default
+  labels:
+    app: probe
+spec:
+  containers:
+    - name: probe
+      image: curlimages/curl:8.11.1
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi

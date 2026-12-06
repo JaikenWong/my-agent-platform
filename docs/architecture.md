@@ -430,6 +430,21 @@ namespace: agent-platform
 
 只有一条时先用 Ingress + NetworkPolicy 顶，避免运维复杂度过早膨胀。
 
+### 9.4 实测结论（OrbStack + Istio 1.31.4）
+
+清单已 apply 到真实集群并验证：
+
+- **mTLS 生效**。工作负载证书由 Istio CA 签发（SPIFFE 身份），入站监听只接受
+  TLS，客户端在 Envoy 里锁定服务端身份，网格外的明文请求被直接重置。
+- **跨服务鉴权生效**。网关的 agent API 只接受 control-plane 身份；控制面只接受
+  console 身份（控制台的五个入口）与 gateway 身份（配额与审计回调）；
+  其余身份一律 `RBAC: access denied`。
+- **控制台是唯一对外暴露的工作负载**。浏览器 → ingress 网关 → 控制台 → 控制面，
+  每一跳都在网格里走 mTLS；控制面本身不接受网格外的流量。
+- 共享卷用 PVC：extensions 文档由控制面写到共享卷，网关用 initContainer 等它出现。
+
+实测步骤、结果与踩坑见 [local-runbook.md](local-runbook.md) 第 9 节。
+
 ## 10. 可观测性、配额与计费
 
 ### 10.1 调用链路

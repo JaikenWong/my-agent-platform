@@ -1,11 +1,11 @@
-.PHONY: help up down test lint fmt schema-check build images smoke
+.PHONY: help up down test lint fmt schema-check build images smoke k8s-istio k8s-build k8s-up k8s-verify
 
 CONTROL_PLANE := control-plane
 MIDDLEWARES := extensions/platform-middlewares
 
 help:
 	@echo "Targets:"
-	@grep -E '^[a-zA-Z_-]+:' $(MAKEFILE_LIST) | cut -d: -f1 | sort | sed 's/^/  /'
+	@grep -E '^[a-zA-Z0-9_-]+:' $(MAKEFILE_LIST) | cut -d: -f1 | sort | sed 's/^/  /'
 
 up:
 	docker compose up -d --build
@@ -36,3 +36,18 @@ images:
 
 smoke:
 	./scripts/smoke.sh
+
+# --- Kubernetes + Istio ---------------------------------------------------
+# The Istio control plane, then the images, then the manifests, then the
+# mesh verification.
+k8s-istio:
+	./scripts/k8s-istio.sh
+
+k8s-build:
+	./scripts/k8s-build.sh
+
+k8s-up:
+	./scripts/k8s-up.sh
+
+k8s-verify:
+	./scripts/k8s-verify.sh

@@ -1,3 +1,7 @@
+# The platform's own datastores.
+#
+# In production these are managed services (RDS / ElastiCache) and the
+# manifests below are replaced by the connection strings in the secret.
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,6 +34,7 @@ spec:
       containers:
         - name: postgres
           image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
           ports:
             - name: postgres
               containerPort: 5432
@@ -46,13 +51,19 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "platform"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          # Sized for a single node development cluster.
           resources:
             requests:
-              cpu: 500m
-              memory: 1Gi
+              cpu: 50m
+              memory: 256Mi
             limits:
-              cpu: "2"
-              memory: 4Gi
+              cpu: "1"
+              memory: 1Gi
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -95,14 +106,16 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
           ports:
             - name: redis
               containerPort: 6379
           args: ["--appendonly", "yes"]
+          # Sized for a single node development cluster.
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: 25m
+              memory: 64Mi
             limits:
-              cpu: "1"
-              memory: 1Gi
+              cpu: 500m
+              memory: 512Mi

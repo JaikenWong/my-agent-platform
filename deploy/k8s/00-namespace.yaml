@@ -1,3 +1,7 @@
+# The platform namespace.
+#
+# istio-injection puts every workload in this namespace into the mesh, so
+# PeerAuthentication and AuthorizationPolicy apply to all of them.
 apiVersion: v1
 kind: Namespace
 metadata:

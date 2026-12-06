@@ -38,6 +38,8 @@ data:
     sandbox:
       use: deerflow.community.aio_sandbox:AioSandboxProvider
       provisioner_url: $SANDBOX_PROVISIONER_URL
+      # The provisioner rejects every /api/* request while this is unset.
+      provisioner_api_key: $PROVISIONER_API_KEY
       allow_host_bash: false
       network:
         mode: allowlist
@@ -84,20 +86,3 @@ data:
           apply_to: both
           kwargs:
             control_plane_url: http://platform-control-plane.agent-platform.svc.cluster.local:8080
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: deerflow-extensions
-  namespace: agent-platform
-data:
-  # MCP servers and skill enablement. The control plane rewrites this file
-  # on the shared volume; DeerFlow revalidates it by content signature, so
-  # every replica converges without a restart.
-  extensions_config.json: |
-    {
-      "middlewares": [],
-      "mcpInterceptors": [],
-      "mcpServers": {},
-      "skills": {}
-    }

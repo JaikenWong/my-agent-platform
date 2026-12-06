@@ -1,6 +1,13 @@
-# Strict mTLS across the whole namespace. The gateway, the control plane and
-# the provisioner must all present service identities.
-apiVersion: security.istio.io/v1beta1
+# Strict mTLS for the whole platform namespace.
+#
+# The gateway, the control plane, the console and the provisioner must all
+# present a service identity, so plain HTTP between them is rejected and
+# every connection is encrypted end to end.
+#
+# The ingress gateway lives in istio-system and is left on the default
+# PERMISSIVE mode on purpose: browsers still reach it over plain HTTP, and
+# it originates mTLS towards the mesh.
+apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
   name: default

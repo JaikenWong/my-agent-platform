@@ -343,3 +343,122 @@ docker compose exec -T postgres psql -U platform -d platform \
   -c 'select action, resource_id from platform_data.audit_logs'
   -c 'select run_id, model, input_tokens, output_tokens from platform_data.usage_records'
 ```
+
+## 9. K8s + Istio（已在 OrbStack 集群实测）
+
+本节是 P3 的实测记录：清单真的 apply 到了 OrbStack 的 Kubernetes 集群，
+mTLS 与跨服务鉴权都用真实请求验证过。
+
+### 9.1 装 Istio 控制面
+
+```bash
+make k8s-istio
+```
+
+两个要点：
+
+- **版本要对得上**。OrbStack 的 Kubernetes 是 1.36，Istio 1.18 只支持
+  1.24–1.28，`istioctl install` 会直接拒绝；这里用 **1.31.4**
+  （支持 1.32–1.37）。`scripts/k8s-istio.sh` 会按需下载发行包。
+- **资源请求要调小**。OrbStack 默认只给虚拟机 1 个 vCPU
+  （`orb config show` 里的 `cpu: 1`），不调小排不下：
+  istiod 200m、sidecar 10m、ingress 网关 50m。
+
+### 9.2 构建镜像并下发
+
+```bash
+make k8s-build
+make k8s-up
+```
+
+`k8s-up.sh` 的顺序有讲究：命名空间 → Secret → 配置与共享卷 → 数据面 →
+控制面 → 网关 → 控制台/provisioner → 最后 Istio 策略。
+网关用 initContainer 等控制面把 extensions 文档写到共享卷上，
+所以不会因为缺文件启动失败。
+
+镜像有三个：
+
+| 镜像 | 构成 |
+| --- | --- |
+| `deerflow-gateway:platform` | 上游 `deerflow-backend:local` + 平台中间件包 + 本地 skill/MCP 素材 |
+| `my-agent-platform-control-plane:latest` | 控制面 + 控制台静态资源 |
+| `my-agent-platform-console:latest` | nginx + 控制台静态资源 + 反代配置 |
+
+### 9.3 验证 mTLS
+
+```bash
+make k8s-verify
+```
+
+实测结果：
+
+| 验证项 | 结果 |
+| --- | --- |
+| 生效的 PeerAuthentication | `Workload mTLS mode: STRICT` |
+| 工作负载证书 | `issuer=O=cluster.local`，SAN `spiffe://cluster.local/ns/agent-platform/sa/deerflow-gateway` |
+| 网关入站监听 | `{"destinationPort": 8001, "transportProtocol": "tls"}`，带 `envoy.filters.http.rbac` |
+| 客户端锁定服务端身份 | `tlsMode: istio`（ISTIO_MUTUAL），`matchSubjectAltNames: spiffe://cluster.local/ns/agent-platform/sa/platform-control-plane` |
+| 网格外的明文请求 | `Recv failure: Connection reset by peer`（STRICT 真的生效） |
+
+### 9.4 验证跨服务鉴权
+
+四个探针各带一种身份（`deploy/k8s/probes/probe-pods.yaml`）：
+
+| 探针身份 | 网关 `/api/agents` | 控制面 `/platform/v1/agents` | 控制面 `/platform/v1/quota` | 控制台 `/` |
+| --- | --- | --- | --- | --- |
+| `mesh-outsider` | 403 | 403 | 403 | 403 |
+| `platform-control-plane` | **401** | 403 | 403 | 403 |
+| `platform-console` | 403 | **200** | 403 | 403 |
+| `deerflow-gateway` | 403 | 403 | **200** | 403 |
+
+- 401 而不是 403：说明请求**穿过了网格策略**，是 DeerFlow 自己的鉴权拒绝的。
+- 403 的响应体是 `RBAC: access denied`，来自 Envoy。
+- 控制台那一列全是 403：控制台只接受 ingress 网关的身份，
+  外部流量必须走 `deploy/istio/05-gateway.yaml` 里的 Gateway。
+- `platform-console` 只能调控制台的五个入口（agents / catalog / runtime /
+  traces / usage），配额与审计回调只留给网关身份。
+
+### 9.5 浏览器链路
+
+```bash
+kubectl port-forward -n istio-system svc/istio-ingressgateway 18080:80
+curl --noproxy '*' -H 'Host: platform.example.com' http://127.0.0.1:18080/
+curl --noproxy '*' -H 'Host: platform.example.com' -H 'X-Platform-Tenant: acme' \
+  http://127.0.0.1:18080/platform/v1/agents
+```
+
+控制台页面、静态资源、平台 API 全部 200，
+链路是「浏览器 → ingress 网关 → 控制台 → 控制面」，每一跳都在网格里走 mTLS。
+
+### 9.6 这轮踩到的坑
+
+1. **`kubectl apply` 会把 Namespace 的标签抹掉。**
+   `k8s-secrets.sh` 原来用 `kubectl create namespace --dry-run=client | kubectl apply -f -`
+   建命名空间，而它生成的 YAML 里没有 `istio-injection: enabled`，
+   apply 之后标签消失，整个命名空间根本没进网格
+   （`istioctl x describe pod` 会说 "not part of mesh"）。
+   现在只在命名空间不存在时 `kubectl create`，不再 apply。
+2. **网关的端口是 8001，不是 2026。** 2026 是上游 compose 里 nginx 的端口；
+   镜像的 CMD 起的是 `uvicorn ... --port 8001`。原清单写的是 2026。
+3. **控制面的就绪探针不能用 `/readyz`。** `/readyz` 会去探网关，
+   而网关又等控制面先写出 extensions 文档 → 互相等待。
+   控制面用 `/healthz`，网关用 `/health/ready`。
+4. **kubelet 探针会被 AuthorizationPolicy 拦。** 探针来自节点、没有网格身份，
+   所以三个 Deployment 都加了
+   `sidecar.istio.io/rewriteAppHTTPProbers: "true"`，
+   让 kubelet 直接探应用容器。
+5. **provisioner 要读 namespace。** 这是集群级权限，namespaced Role 给不了，
+   单独给一个只读 namespace 的 ClusterRole。
+6. **网关要有自己的 ServiceAccount。** 否则它的身份是 `default`，
+   AuthorizationPolicy 里的 `sa/deerflow-gateway` 永远匹配不上。
+7. **控制台反代必须保留上游的 Host 头。**
+   `proxy_set_header Host $host;` 会把 Host 改成浏览器的
+   `platform.example.com`，网格就找不到目标服务，
+   流量掉到 passthrough cluster，明文被 STRICT 的一侧重置 → 503。
+   改成 `proxy_set_header Host $proxy_host;` 之后恢复 200。
+8. **单 vCPU 节点排不下。** OrbStack 默认 `cpu: 1`，
+   清单里的 requests 是按单节点开发集群调的；生产集群要按真实规格调大。
+9. **策略更新有传播窗口。** `kubectl apply` 之后一两秒内，
+   某个副本可能还在用旧策略，会看到忽 200 忽 403。
+10. **宿主机有 HTTP 代理**（`http_proxy`），直接 curl LoadBalancer 的 IP
+    会被代理接管并返回 502；用 `--noproxy '*'` 或 port-forward。

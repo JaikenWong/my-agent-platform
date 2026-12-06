@@ -1,10 +1,18 @@
-# Network-level tenant isolation.
+# Cross-service authorization.
 #
-# The DeerFlow gateway exposes the agent management API (agents_api.enabled),
-# which reads and writes agent definitions and SOUL.md. Only the control
-# plane may call it -- browsers and the console talk to the control plane,
-# never to the gateway directly.
-apiVersion: security.istio.io/v1beta1
+# Three rules, one per reachable surface:
+#
+#  1. The gateway exposes the agent management API (agents_api.enabled), which
+#     reads and writes agent definitions. Only the control plane may call it --
+#     the browser talks to the console, never to the gateway.
+#  2. The control plane's platform API is reachable by the console (which
+#     forwards the browser's calls) and by the gateway (the platform
+#     middlewares call back for quota and audit).
+#  3. The console is the only workload the outside world can reach, through
+#     the ingress gateway.
+#
+# Every other principal gets 403 RBAC: access denied.
+apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
   name: gateway-only-control-plane
@@ -18,12 +26,12 @@ spec:
     - from:
         - source:
             principals:
-              - "cluster.local/ns/agent-platform/sa/platform-control-plane"
+              - cluster.local/ns/agent-platform/sa/platform-control-plane
       to:
         - operation:
-            paths: ["/api/*", "/health", "/docs", "/openapi.json"]
+            paths: ["/api/*", "/health", "/health/ready", "/docs", "/openapi.json"]
 ---
-apiVersion: security.istio.io/v1beta1
+apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
   name: control-plane-ingress
@@ -37,7 +45,40 @@ spec:
     - from:
         - source:
             principals:
-              - "cluster.local/ns/agent-platform/sa/platform-console"
+              - cluster.local/ns/agent-platform/sa/platform-console
       to:
         - operation:
-            paths: ["/platform/*", "/healthz", "/readyz"]
+            # Exactly the endpoints the console calls. The quota and audit
+            # callbacks belong to the gateway, not to the console.
+            paths:
+              - "/platform/v1/agents"
+              - "/platform/v1/catalog"
+              - "/platform/v1/runtime"
+              - "/platform/v1/traces"
+              - "/platform/v1/usage"
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/agent-platform/sa/deerflow-gateway
+      to:
+        - operation:
+            paths: ["/platform/v1/audit", "/platform/v1/quota/*", "/platform/v1/usage*"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: console-ingress
+  namespace: agent-platform
+spec:
+  selector:
+    matchLabels:
+      app: platform-console
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+      to:
+        - operation:
+            paths: ["/*"]

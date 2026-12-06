@@ -1,0 +1,11 @@
+# The gateway image the cluster runs.
+#
+# It is the upstream DeerFlow image plus the platform middleware package and
+# the local fixtures the platform registers. No DeerFlow source file is
+# patched: the middlewares are loaded through the supported
+# config.yaml extensions.middlewares extension point.
+FROM deerflow-backend:local
+
+COPY extensions/platform-middlewares/platform_middlewares /app/backend/platform_middlewares
+COPY deploy/skills /app/skills
+COPY deploy/mcp /app/mcp

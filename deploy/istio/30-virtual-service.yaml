@@ -1,6 +1,7 @@
-# Route external traffic to the console and the control plane, and allow a
-# canary rollout of a new gateway revision.
-apiVersion: networking.istio.io/v1beta1
+# External traffic reaches the console only. The console forwards the
+# platform API to the control plane with its own service identity, so the
+# control plane never needs an ingress rule of its own.
+apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
   name: platform-ingress
@@ -11,21 +12,18 @@ spec:
   gateways:
     - platform-gateway
   http:
-    - match:
-        - uri:
-            prefix: /api/
-      route:
-        - destination:
-            host: platform-control-plane
-            port:
-              number: 8080
     - route:
         - destination:
             host: platform-console
             port:
               number: 3000
 ---
-apiVersion: networking.istio.io/v1beta1
+# A canary rollout of a new gateway revision.
+#
+# The canary destination carries weight 0 until a deerflow-gateway-canary
+# Service exists; shift the weights to move traffic. The control plane and
+# the console therefore keep talking to the stable gateway by default.
+apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
   name: deerflow-gateway-canary
@@ -38,10 +36,10 @@ spec:
         - destination:
             host: deerflow-gateway
             port:
-              number: 2026
-          weight: 90
+              number: 8001
+          weight: 100
         - destination:
             host: deerflow-gateway-canary
             port:
-              number: 2026
-          weight: 10
+              number: 8001
+          weight: 0

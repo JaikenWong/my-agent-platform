@@ -1,3 +1,9 @@
+# The control plane: tenant facing API, catalog and the console assets.
+#
+# The readiness probe deliberately uses /healthz and not /readyz: /readyz
+# probes the DeerFlow gateway, and the gateway waits for the extensions
+# document this control plane generates. Probing /readyz here would make the
+# two deployments depend on each other forever.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -20,11 +26,16 @@ spec:
     metadata:
       labels:
         app: platform-control-plane
+      annotations:
+        # The kubelet probes the app container directly instead of going
+        # through the sidecar, so the mesh policies do not reject the
+        # probe traffic (its source is the node, not a mesh principal).
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
       serviceAccountName: platform-control-plane
       containers:
         - name: control-plane
-          image: ghcr.io/jaikenwong/my-agent-platform-control-plane:latest
+          image: my-agent-platform-control-plane:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -34,7 +45,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: platform-secrets
-                  key: database-url
+                  key: platform-database-url
             # Must match DeerFlow's AUTH_JWT_SECRET and the shared internal
             # token below.
             - name: PLATFORM_JWT_SECRET
@@ -48,12 +59,51 @@ spec:
                   name: platform-secrets
                   key: deerflow-internal-auth-token
             - name: PLATFORM_DEERFLOW_BASE_URL
-              value: http://deerflow-gateway.agent-platform.svc.cluster.local:2026
+              value: http://deerflow-gateway.agent-platform.svc.cluster.local:8001
+            # The shared volume the gateway reads.
+            - name: PLATFORM_EXTENSIONS_CONFIG_PATH
+              value: /app/backend/extensions/extensions_config.json
+            - name: PLATFORM_DEERFLOW_SERVICE_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deerflow-service-email
+            - name: PLATFORM_DEERFLOW_SERVICE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deerflow-service-password
+            - name: PLATFORM_DEERFLOW_ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deerflow-admin-email
+            - name: PLATFORM_DEERFLOW_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deerflow-admin-password
+            # The control plane injects model keys into DeerFlow model
+            # profiles, so it needs the env vars the catalog references by
+            # name.
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: openrouter-api-key
+            - name: DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deepseek-api-key
             - name: PLATFORM_ENVIRONMENT
               value: production
+          volumeMounts:
+            - name: extensions
+              mountPath: /app/backend/extensions
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: /healthz
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -63,13 +113,18 @@ spec:
               port: http
             initialDelaySeconds: 15
             periodSeconds: 20
+          # Sized for a single node development cluster.
           resources:
             requests:
-              cpu: 200m
-              memory: 512Mi
+              cpu: 75m
+              memory: 256Mi
             limits:
-              cpu: "1"
-              memory: 1Gi
+              cpu: 500m
+              memory: 768Mi
+      volumes:
+        - name: extensions
+          persistentVolumeClaim:
+            claimName: deerflow-extensions
 ---
 apiVersion: v1
 kind: Service

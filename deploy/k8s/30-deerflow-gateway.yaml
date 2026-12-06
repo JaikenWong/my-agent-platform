@@ -1,14 +1,19 @@
+# The native DeerFlow gateway, unmodified.
+#
+# The image is the upstream build plus the platform middleware package and
+# the local fixtures; nothing in the DeerFlow source tree is patched.
+#
+# The upstream image listens on 8001 (the port the image's CMD binds), not on
+# 2026 -- 2026 is the port the upstream nginx front end listens on in the
+# compose topology.
+# The gateway runs under its own service account so the mesh can tell it
+# apart from every other workload. The AuthorizationPolicy that guards the
+# agent management API names this identity.
 apiVersion: v1
-kind: PersistentVolumeClaim
+kind: ServiceAccount
 metadata:
-  name: deerflow-home
+  name: deerflow-gateway
   namespace: agent-platform
-spec:
-  accessModes:
-    - ReadWriteMany
-  resources:
-    requests:
-      storage: 50Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -18,7 +23,7 @@ metadata:
   labels:
     app: deerflow-gateway
 spec:
-  replicas: 3
+  replicas: 2
   selector:
     matchLabels:
       app: deerflow-gateway
@@ -31,18 +36,51 @@ spec:
         # catalog into the shared volume; the checksum annotation forces a
         # rolling restart when the config itself changes.
         checksum/config: "replace-me"
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
+      serviceAccountName: deerflow-gateway
+      initContainers:
+        # DeerFlow treats DEER_FLOW_EXTENSIONS_CONFIG_PATH as an operator
+        # assertion: a missing file is a startup error. The control plane
+        # writes that file on the shared volume, so the gateway waits for it
+        # instead of crash looping.
+        - name: wait-for-extensions
+          image: my-agent-platform-control-plane:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              for i in $(seq 1 150); do
+                if [ -s /app/backend/extensions/extensions_config.json ]; then
+                  echo "the extensions document is ready"
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "the extensions document never appeared" >&2
+              exit 1
+          volumeMounts:
+            - name: extensions
+              mountPath: /app/backend/extensions
       containers:
         - name: gateway
-          image: ghcr.io/bytedance/deer-flow:latest
+          image: deerflow-gateway:platform
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
-              containerPort: 2026
+              containerPort: 8001
           env:
+            - name: CI
+              value: "true"
+            - name: DEER_FLOW_PROJECT_ROOT
+              value: /app
             - name: DEER_FLOW_CONFIG_PATH
-              value: /etc/deerflow/config.yaml
+              value: /app/backend/config.yaml
             - name: DEER_FLOW_HOME
-              value: /var/lib/deerflow
+              value: /app/backend/.deer-flow
+            - name: DEER_FLOW_EXTENSIONS_CONFIG_PATH
+              value: /app/backend/extensions/extensions_config.json
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -70,30 +108,57 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: provisioner-api-key
+            # The platform middlewares call back into the control plane.
+            - name: PLATFORM_CONTROL_PLANE_URL
+              value: http://platform-control-plane.agent-platform.svc.cluster.local:8080
+            # The gateway runs the stdio MCP servers the platform registers,
+            # so the control plane can reference them by path.
+            - name: PLATFORM_MCP_FIXTURE_DIR
+              value: /app/mcp
+            # DeerFlow only runs npx/uvx for API-managed stdio MCP servers by
+            # default. The local verification fixture needs python as well.
+            - name: DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST
+              value: python,python3,npx,uvx
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: openrouter-api-key
+            - name: DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: deepseek-api-key
           volumeMounts:
             - name: config
-              mountPath: /etc/deerflow
+              mountPath: /app/backend/config.yaml
+              subPath: config.yaml
+              readOnly: true
             - name: home
-              mountPath: /var/lib/deerflow
+              mountPath: /app/backend/.deer-flow
+            - name: extensions
+              mountPath: /app/backend/extensions
           readinessProbe:
             httpGet:
-              path: /health
+              path: /health/ready
               port: http
-            initialDelaySeconds: 10
+            initialDelaySeconds: 20
             periodSeconds: 10
+            failureThreshold: 6
           livenessProbe:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 30
+            initialDelaySeconds: 40
             periodSeconds: 30
+          # Sized for a single node development cluster.
           resources:
             requests:
+              cpu: 75m
+              memory: 512Mi
+            limits:
               cpu: "1"
               memory: 2Gi
-            limits:
-              cpu: "4"
-              memory: 8Gi
       volumes:
         - name: config
           configMap:
@@ -101,6 +166,9 @@ spec:
         - name: home
           persistentVolumeClaim:
             claimName: deerflow-home
+        - name: extensions
+          persistentVolumeClaim:
+            claimName: deerflow-extensions
 ---
 apiVersion: v1
 kind: Service
@@ -112,5 +180,5 @@ spec:
     app: deerflow-gateway
   ports:
     - name: http
-      port: 2026
+      port: 8001
       targetPort: http

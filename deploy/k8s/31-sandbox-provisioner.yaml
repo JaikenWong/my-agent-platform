@@ -18,6 +18,9 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log", "pods/status"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -33,6 +36,33 @@ subjects:
     name: sandbox-provisioner
     namespace: agent-platform
 ---
+---
+# The provisioner reads its own namespace when it starts. Reading a namespace
+# is a cluster scoped permission, so it cannot live in the namespaced Role
+# above. Only the read is granted: the namespace is created by the
+# deployment, never by the provisioner.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sandbox-provisioner-namespace-reader
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sandbox-provisioner-namespace-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sandbox-provisioner-namespace-reader
+subjects:
+  - kind: ServiceAccount
+    name: sandbox-provisioner
+    namespace: agent-platform
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,7 +71,7 @@ metadata:
   labels:
     app: sandbox-provisioner
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app: sandbox-provisioner
@@ -49,12 +79,14 @@ spec:
     metadata:
       labels:
         app: sandbox-provisioner
+      annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
     spec:
       serviceAccountName: sandbox-provisioner
       containers:
         - name: provisioner
-          image: ghcr.io/bytedance/deer-flow:latest
-          args: ["serve-provisioner"]
+          image: deerflow-provisioner:local
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8002
@@ -66,25 +98,37 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: provisioner-api-key
+            # Where the sandbox Pods are created. No kubeconfig is mounted,
+            # so the provisioner falls back to the in-cluster configuration.
+            - name: K8S_NAMESPACE
+              value: agent-platform
+            # The image the sandbox Pods run. A production deployment uses
+            # the all-in-one sandbox image; the local build keeps the
+            # standard slim Python image so no extra registry is needed.
+            - name: SANDBOX_IMAGE
+              value: python:3.12-slim-bookworm
             - name: SANDBOX_SERVICE_TYPE
               value: ClusterIP
-            - name: SANDBOX_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
           readinessProbe:
             httpGet:
               path: /health
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          # Sized for a single node development cluster.
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: 50m
+              memory: 128Mi
             limits:
-              cpu: 500m
-              memory: 512Mi
+              cpu: 300m
+              memory: 384Mi
 ---
 apiVersion: v1
 kind: Service

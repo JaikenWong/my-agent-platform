@@ -1,0 +1,73 @@
+# The console: a static single page app behind an nginx that forwards the
+# platform API to the control plane.
+#
+# The browser therefore only ever talks to the console, and the console
+# forwards the API calls with its own service identity. That is what lets
+# the AuthorizationPolicy keep the control plane unreachable from outside
+# the mesh.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-console
+  namespace: agent-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-console
+  namespace: agent-platform
+  labels:
+    app: platform-console
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: platform-console
+  template:
+    metadata:
+      labels:
+        app: platform-console
+      annotations:
+        sidecar.istio.io/rewriteAppHTTPProbers: "true"
+    spec:
+      serviceAccountName: platform-console
+      containers:
+        - name: console
+          image: my-agent-platform-console:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          # Sized for a single node development cluster.
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-console
+  namespace: agent-platform
+spec:
+  selector:
+    app: platform-console
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
