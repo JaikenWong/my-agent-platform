@@ -51,3 +51,8 @@ k8s-up:
 
 k8s-verify:
 	./scripts/k8s-verify.sh
+
+# Configure the Feishu single sign on from the environment and check that
+# Feishu accepts the redirect URL.
+feishu-verify:
+	./scripts/k8s-feishu-verify.sh

@@ -625,7 +625,17 @@ curl -s http://localhost:8080/platform/v1/auth/me            # 现在的身份
 curl -X POST http://localhost:8080/platform/v1/auth/logout  # 撤销会话
 ```
 
-### 11.4 不用真凭据也能验整条链路
+### 11.4 填好凭据后一条命令验配置
+
+```bash
+FEISHU_APP_ID=cli_xxx FEISHU_APP_SECRET=xxx ./scripts/k8s-feishu-verify.sh
+```
+
+它会：把凭据写进集群的 Secret、把控制面切到 feishu provider、打印平台拼出来的
+授权链接，然后**直接问飞书"这个回调地址登记了吗"**——回调地址没登记时飞书会直接
+报错，脚本能分辨是"应用 id 不对"还是"回调地址没登记"。这一步不需要人登录。
+
+### 11.5 不用真凭据也能验整条链路
 
 `deploy/k8s/fixtures/feishu-mock.yaml` 是一个飞书接口的替身，
 回答登录时要用的三个调用，因此整条链路可以离线验证：
@@ -653,7 +663,7 @@ GET  /platform/v1/agents          -> 200（只带 Cookie，不带任何身份头
 GET  /platform/v1/agents(无会话)   -> 401
 ```
 
-### 11.5 几个要点
+### 11.6 几个要点
 
 - 飞书返回的邮箱是管理员导入的、用户没有实时验证过，**不要拿它当登录凭证**；
   平台用 `union_id` 做主体标识。
