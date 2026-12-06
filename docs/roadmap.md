@@ -38,6 +38,7 @@
 - [x] 热生效验证：三条链路都不重启网关即生效
 - [x] extensions 文档改为启动时生成，不入库
 - [x] 多租户隔离修复：同步下发全量目录，靠白名单收窄 + 发布时校验归属
+- [x] 可观测性：调用链按 trace 聚合（耗时/失败/token）+ 筛选 + Prometheus 指标端点
 - [ ] 剩余：skill 审核态与灰度
 
 验收已通过：在控制台改 MCP 启用状态、加入模型、切换 skill，Gateway 无需重启即生效。
@@ -58,9 +59,11 @@
 验收已通过：清单 apply 到 OrbStack 集群，跨服务调用全 mTLS，非授权服务间调用被拒。
 实测记录见 [local-runbook.md](local-runbook.md) 第 9 节。
 
-## P4 — 能力扩展（仅设计）
+## P4 — 能力扩展
 
-- [ ] 知识库：租户知识库目录 -> `knowledge_scope` 投影
+- [x] 知识库：**平台侧已完成** —— 租户知识库目录、按名字绑定、`knowledge_scope` 投影、
+  归属与启停校验、控制台知识库中心。检索侧仍由 DeerFlow 的 provider 负责
+  （平台不重复实现 RAG 链路）
 - [ ] Channel：租户连接管理 + 事件归一化 + 幂等
 - [ ] A2A：`platform-adapters/a2a`，A2A Task <-> thread/run 映射
 

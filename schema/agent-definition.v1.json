@@ -126,7 +126,17 @@
       "properties": {
         "scope": {
           "type": ["object", "null"],
-          "description": "DeerFlow KnowledgeScope 结构，原样透传。"
+          "description": "DeerFlow KnowledgeScope 结构，平台校验后原样透传。"
+        },
+        "bases": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "知识库中心里的知识库名。平台把名字解析成 provider 的 dataset id 再投影。"
+        },
+        "mode": {
+          "type": ["string", "null"],
+          "enum": ["all", "selected", "disabled", null],
+          "description": "作用域模式：all 检索全部，disabled 关闭检索，selected 按 bases 选择。"
         }
       }
     },

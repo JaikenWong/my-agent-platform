@@ -2,19 +2,32 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import TraceRecord
 from app.security import PlatformPrincipal, get_principal
+from app.services.observability import load_spans, overview, summarise_traces
 from app.services.tenants import resolve_tenant_id
 
 router = APIRouter(prefix="/platform/v1/traces", tags=["traces"])
+
+
+def _parse_since(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"since is not an ISO timestamp: {value!r}",
+        ) from exc
 
 
 @router.get("")
@@ -23,22 +36,45 @@ async def list_traces(
     session: AsyncSession = Depends(get_session),
     limit: int = Query(default=100, ge=1, le=500),
     kind: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    agent: str | None = Query(default=None),
+    since: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    """List the recent spans of the calling tenant."""
-    from app.services.tracing import list_traces
+    """List the recent traces of the calling tenant.
 
+    The spans of one logical operation share a trace id, so the response
+    groups them and adds the aggregate of each group: how long it took, how
+    many spans it holds, how many failed and how many tokens it burned.
+    """
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    spans = await list_traces(session, tenant_id=tenant_id, limit=limit, kind=kind)
-    traces: dict[str, dict[str, Any]] = {}
-    for span in spans:
-        entry = traces.setdefault(
-            span["trace_id"],
-            {"trace_id": span["trace_id"], "spans": [], "agent_name": span.get("agent_name")},
-        )
-        entry["spans"].append(span)
-        if span.get("agent_name") and not entry.get("agent_name"):
-            entry["agent_name"] = span["agent_name"]
-    return {"traces": list(traces.values())}
+    spans = await load_spans(
+        session,
+        tenant_id,
+        limit=2000,
+        kind=kind,
+        status=status,
+        agent_name=agent,
+        since=_parse_since(since),
+    )
+    grouped = summarise_traces(spans)
+    return {
+        "traces": [
+            {
+                "trace_id": trace["trace_id"],
+                "agent_name": trace["agent_name"],
+                "span_count": trace["span_count"],
+                "kinds": trace["kinds"],
+                "error_count": trace["error_count"],
+                "run_status": trace["run_status"],
+                "duration_ms": trace["duration_ms"],
+                "started_at": trace["started_at"],
+                "tokens": trace["tokens"],
+                "spans": trace["spans"],
+            }
+            for trace in grouped[:limit]
+        ],
+        "overview": overview(grouped),
+    }
 
 
 @router.get("/{trace_id}")
@@ -61,20 +97,38 @@ async def get_trace(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"trace {trace_id!r} not found",
         )
+    spans = [
+        {
+            "kind": row.kind,
+            "title": row.title,
+            "status": row.status,
+            "duration_ms": row.duration_ms,
+            "thread_id": row.thread_id,
+            "run_id": row.run_id,
+            "started_at": row.started_at.isoformat() if row.started_at else None,
+            "detail": row.detail or {},
+        }
+        for row in rows
+    ]
+    agent_name = next((row.agent_name for row in rows if row.agent_name), None)
+    summary = summarise_traces(
+        [
+            {
+                "trace_id": trace_id,
+                "kind": span["kind"],
+                "title": span["title"],
+                "status": span["status"],
+                "duration_ms": span["duration_ms"],
+                "agent_name": agent_name,
+                "started_at": span["started_at"],
+                "detail": span["detail"],
+            }
+            for span in spans
+        ]
+    )
     return {
         "trace_id": trace_id,
-        "agent_name": next((r.agent_name for r in rows if r.agent_name), None),
-        "spans": [
-            {
-                "kind": row.kind,
-                "title": row.title,
-                "status": row.status,
-                "duration_ms": row.duration_ms,
-                "thread_id": row.thread_id,
-                "run_id": row.run_id,
-                "started_at": row.started_at.isoformat() if row.started_at else None,
-                "detail": row.detail or {},
-            }
-            for row in rows
-        ],
+        "agent_name": agent_name,
+        "spans": spans,
+        "overview": overview(summary),
     }

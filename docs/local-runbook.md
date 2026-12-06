@@ -511,3 +511,75 @@ select name, user_id, left(soul, 60) from deerflow.agents;
    某个副本可能还在用旧策略，会看到忽 200 忽 403。
 10. **宿主机有 HTTP 代理**（`http_proxy`），直接 curl LoadBalancer 的 IP
     会被代理接管并返回 502；用 `--noproxy '*'` 或 port-forward。
+
+## 10. 知识库中心与可观测性
+
+### 10.1 知识库中心
+
+知识库是**租户资源**：平台登记「租户名 ↔ provider 的 dataset id」，
+Agent 按**名字**绑定，平台在发布时解析成 dataset id 并校验归属。
+
+```bash
+# 1) 登记一个知识库
+curl -X POST http://localhost:8080/platform/v1/catalog/knowledge-bases \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"name":"handbook","display_name":"员工手册",
+       "description":"入职与报销制度",
+       "dataset_id":"ds-handbook-1","provider":"ragflow","enabled":true}'
+
+# 2) 看目录
+curl http://localhost:8080/platform/v1/catalog/knowledge-bases \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice'
+
+# 3) 建 Agent 时按名字绑
+curl -X POST http://localhost:8080/platform/v1/agents \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"name":"kb-agent","system_prompt":"回答时先查员工手册。",
+       "model":{"ref":"openrouter-free"},
+       "knowledge":{"bases":["handbook"]}}'
+
+# 4) 发布
+curl -X POST http://localhost:8080/platform/v1/agents/kb-agent/publish \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice'
+```
+
+实测：发布后 DeerFlow 侧的 agent config 里出现了
+
+```json
+"knowledge_scope": {
+  "mode": "selected",
+  "version": 1,
+  "dataset_ids": ["ds-handbook-1"]
+}
+```
+
+绑定无效时发布会被拒（409，错误信息说清是哪一条）：
+
+```
+the bindings cannot take effect: knowledge base 'nope' is not in the knowledge center
+the bindings cannot take effect: knowledge base 'handbook' is disabled in the knowledge center; enable it first
+```
+
+控制台左导航新增「知识库」页：登记、启停、看每个知识库被几个 Agent 绑了；
+创建向导与 Agent 抽屉里的「编辑能力绑定」都能勾选。
+
+### 10.2 调用链的聚合与指标
+
+```bash
+# 汇总 + 列表（可按类型/状态/Agent/时间筛）
+curl 'http://localhost:8080/platform/v1/traces?kind=run&status=error&since=2026-12-06T00:00:00Z' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice'
+
+# Prometheus 指标
+curl http://localhost:8080/platform/v1/metrics \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice'
+```
+
+指标全部从落库的 span 与用量记录算出来，多副本口径一致、重启不丢。
+控制台「可观测性」页现在是：筛选（类型/状态/时间）+ 汇总条（调用链/运行/失败/token/p95）
++ 链路列表（每条带耗时、span 数、token）+ 抽屉里的瀑布流；「指标」按钮直接看 Prometheus 原文。
+
+> 坑：`loadCatalogs()` 早期用 `Promise.all`，一个目录接口抖动就把四个目录全清空。
+> 现在每个目录各自 catch，一个失败只影响自己。

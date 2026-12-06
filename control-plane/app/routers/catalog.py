@@ -16,15 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import get_session
 from app.deerflow.admin import DeerFlowAdminClient, DeerFlowAdminError
-from app.models import McpServerEntry, ModelCatalogEntry, SkillCatalogEntry
+from app.models import Agent, KnowledgeBaseEntry, McpServerEntry, ModelCatalogEntry, SkillCatalogEntry
 from app.schemas import (
     CatalogSyncResponse,
+    KnowledgeBaseRequest,
+    KnowledgeBaseStateRequest,
     McpCatalogRequest,
     ModelCatalogRequest,
     SkillStateRequest,
 )
 from app.security import PlatformPrincipal, get_principal
 from app.services.catalog import sync_all, sync_mcp_servers, sync_models, sync_skills
+from app.services.knowledge import list_bases
 from app.services.tenants import resolve_tenant_id
 
 router = APIRouter(prefix="/platform/v1/catalog", tags=["catalog"])
@@ -321,6 +324,133 @@ async def set_skill(
         await admin.aclose()
 
     return {"name": name, "enabled": body.enabled}
+
+
+@router.get("/knowledge-bases")
+async def list_knowledge_bases(
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """List the knowledge bases the tenant may bind to an agent.
+
+    Unlike the model, MCP and skill catalogs, this one is not pushed to
+    DeerFlow: the datasets live in the retrieval provider, and the platform
+    only keeps the tenant facing name and the provider id.
+    """
+    tenant_id = await _tenant_id(session, principal)
+    rows = await list_bases(session, tenant_id)
+
+    agents = list(
+        await session.scalars(select(Agent).where(Agent.tenant_id == tenant_id))
+    )
+    bindings: dict[str, int] = {}
+    for agent in agents:
+        definition = agent.definition or {}
+        names = ((definition.get("knowledge") or {}).get("bases")) or []
+        for name in names:
+            bindings[name] = bindings.get(name, 0) + 1
+
+    return {
+        "knowledge_bases": [
+            {
+                "name": row.name,
+                "display_name": row.display_name,
+                "description": row.description,
+                "dataset_id": row.dataset_id,
+                "provider": row.provider,
+                "enabled": bool(row.enabled),
+                "platform_wide": row.tenant_id is None,
+                "bound_agents": bindings.get(row.name, 0),
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.post("/knowledge-bases")
+async def upsert_knowledge_base(
+    body: KnowledgeBaseRequest,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Create or update a knowledge base of the tenant."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(KnowledgeBaseEntry).where(
+            KnowledgeBaseEntry.tenant_id == tenant_id,
+            KnowledgeBaseEntry.name == body.name,
+        )
+    )
+    if row is None:
+        row = KnowledgeBaseEntry(tenant_id=tenant_id, name=body.name)
+        session.add(row)
+    row.display_name = body.display_name
+    row.description = body.description
+    row.dataset_id = body.dataset_id
+    row.provider = body.provider
+    row.enabled = body.enabled
+    await session.commit()
+    await session.refresh(row)
+
+    return {
+        "knowledge_base": {
+            "name": row.name,
+            "display_name": row.display_name,
+            "description": row.description,
+            "dataset_id": row.dataset_id,
+            "provider": row.provider,
+            "enabled": bool(row.enabled),
+            "platform_wide": row.tenant_id is None,
+        }
+    }
+
+
+@router.put("/knowledge-bases/{name}")
+async def set_knowledge_base(
+    name: str,
+    body: KnowledgeBaseStateRequest,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Enable or disable a knowledge base."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(KnowledgeBaseEntry).where(
+            KnowledgeBaseEntry.tenant_id == tenant_id, KnowledgeBaseEntry.name == name
+        )
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"knowledge base {name!r} not found",
+        )
+    row.enabled = body.enabled
+    await session.commit()
+    return {"name": name, "enabled": body.enabled}
+
+
+@router.delete("/knowledge-bases/{name}")
+async def delete_knowledge_base(
+    name: str,
+    principal: PlatformPrincipal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Remove a knowledge base from the tenant catalog."""
+    tenant_id = await _tenant_id(session, principal)
+    row = await session.scalar(
+        select(KnowledgeBaseEntry).where(
+            KnowledgeBaseEntry.tenant_id == tenant_id, KnowledgeBaseEntry.name == name
+        )
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"knowledge base {name!r} not found",
+        )
+    await session.delete(row)
+    await session.commit()
+    return {"name": name, "deleted": True}
 
 
 @router.post("/sync", response_model=CatalogSyncResponse)

@@ -181,6 +181,37 @@ class McpServerEntry(Base):
     routing: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     description: Mapped[str | None] = mapped_column(Text)
 
+class KnowledgeBaseEntry(Base):
+    """Tenant knowledge base catalog.
+
+    DeerFlow names a knowledge base a "dataset": an opaque id owned by the
+    retrieval provider. The platform keeps the tenant facing name and the
+    provider id apart, so an agent binds a knowledge base by name while the
+    provider id stays a deployment concern.
+
+    The retrieval itself stays in DeerFlow. The platform owns the catalog,
+    the ownership and the projection -- never the RAG pipeline.
+    """
+
+    __tablename__ = "knowledge_bases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_knowledge_base_tenant_name"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    display_name: Mapped[str | None] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    # The DeerFlow scope id: provider owned, opaque. Never assume it is a
+    # RAGFlow UUID.
+    dataset_id: Mapped[str] = mapped_column(String(256))
+    provider: Mapped[str] = mapped_column(String(64), default="ragflow")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TraceRecord(Base):
     """One span of the call chain.
 

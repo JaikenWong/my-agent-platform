@@ -14,13 +14,18 @@ from __future__ import annotations
 from typing import Any
 
 from app.schemas import AgentDefinition
+from app.services.knowledge import KnowledgeError, validate_scope
 
 
 class ProjectionError(ValueError):
     """The definition cannot be projected onto DeerFlow."""
 
 
-def project_to_deerflow(definition: AgentDefinition) -> tuple[dict[str, Any], str]:
+def project_to_deerflow(
+    definition: AgentDefinition,
+    *,
+    knowledge_scope: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], str]:
     """Return (agent_config_document, soul_markdown).
 
     The returned config only contains keys the platform actually manages, so
@@ -46,8 +51,17 @@ def project_to_deerflow(definition: AgentDefinition) -> tuple[dict[str, Any], st
     if definition.subagents is not None and definition.subagents.allowed is not None:
         config["allowed_subagents"] = list(definition.subagents.allowed)
 
-    if definition.knowledge is not None and definition.knowledge.scope is not None:
-        config["knowledge_scope"] = definition.knowledge.scope
+    # The knowledge scope is either resolved from the tenant catalog (the
+    # caller passes it) or handed over raw. Either way it is validated
+    # against DeerFlow's own contract here, so an invalid scope never
+    # reaches the gateway as a 422.
+    if knowledge_scope is not None:
+        config["knowledge_scope"] = knowledge_scope
+    elif definition.knowledge is not None and definition.knowledge.scope is not None:
+        try:
+            config["knowledge_scope"] = validate_scope(definition.knowledge.scope)
+        except KnowledgeError as exc:
+            raise ProjectionError(f"the knowledge scope is invalid: {exc}") from exc
 
     if definition.runtime is not None and not definition.runtime.memory_enabled:
         config["memory_enabled"] = False

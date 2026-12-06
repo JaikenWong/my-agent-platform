@@ -40,6 +40,7 @@
       <button class="rail-item active" data-view="agents"><span class="ri-dot"></span>工作室</button>
       <button class="rail-item" data-view="mcp"><span class="ri-dot"></span>MCP 中心</button>
       <button class="rail-item" data-view="skills"><span class="ri-dot"></span>Skill 中心</button>
+      <button class="rail-item" data-view="knowledge"><span class="ri-dot"></span>知识库</button>
       <button class="rail-item" data-view="models"><span class="ri-dot"></span>模型</button>
       <button class="rail-item" data-view="traces"><span class="ri-dot"></span>可观测性</button>
     </nav>
@@ -124,13 +125,43 @@
         <div class="panel-grid" id="skill-list"></div>
       </section>
 
+      <!-- 知识库 -->
+      <section class="view hidden" id="view-knowledge">
+        <div class="filter-bar">
+          <span class="hint">知识库是租户资源。平台登记名字与 provider 的 dataset id，Agent 按名字绑定；检索由 DeerFlow 侧的 provider 完成。</span>
+          <span class="spacer"></span>
+          <button class="btn primary" id="add-knowledge">新建知识库</button>
+        </div>
+        <div class="panel-grid" id="knowledge-list"></div>
+      </section>
+
       <!-- 可观测性 -->
       <section class="view hidden" id="view-traces">
         <div class="filter-bar">
           <span class="hint">控制面调用与 DeerFlow 运行时的调用链，按 trace 聚合。</span>
           <span class="spacer"></span>
+          <select id="trace-kind">
+            <option value="">全部类型</option>
+            <option value="api">api</option>
+            <option value="run">run</option>
+            <option value="event">event</option>
+          </select>
+          <select id="trace-status">
+            <option value="">全部状态</option>
+            <option value="ok">ok</option>
+            <option value="error">error</option>
+            <option value="completed">completed</option>
+          </select>
+          <select id="trace-window">
+            <option value="">全部时间</option>
+            <option value="1">最近 1 小时</option>
+            <option value="24">最近 24 小时</option>
+            <option value="168">最近 7 天</option>
+          </select>
           <button class="btn" id="reload-traces">刷新</button>
+          <button class="btn" id="open-metrics">指标</button>
         </div>
+        <div class="stat-strip" id="trace-stats"></div>
         <div class="panel-grid" id="trace-list"></div>
       </section>
 

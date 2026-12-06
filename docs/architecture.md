@@ -317,12 +317,33 @@ Agent 定义里的 MCP 与 Skill 白名单不是最终生效集合。DeerFlow �
 | 继承组 | 无 | 两个 server 的四个工具 |
 ## 7. 未来能力的演进路径
 
-### 7.1 知识库
+### 7.1 知识库（已实现平台侧）
 
 - DeerFlow 已有 `knowledge_scope`（Agent 级 RAGFlow 作用域）与 `/api/knowledge` 路由，
   以及 RAGFlow / LightRAG / Qdrant / Milvus 等社区集成。
 - 平台做法：知识库是**租户资源**，平台侧建目录与权限，投影成 `knowledge_scope`。
   检索质量调参与召回策略留给 DeerFlow，平台不重复实现 RAG 链路。
+
+平台侧已经落地的部分：
+
+| 部件 | 位置 | 说明 |
+| --- | --- | --- |
+| 租户目录 | `platform_data.knowledge_bases` | 名字 ↔ provider 的 dataset id、启停、归属 |
+| 目录 API | `/platform/v1/catalog/knowledge-bases` | 列表 / 新建 / 启停 / 删除 |
+| Agent 绑定 | 定义里的 `knowledge.bases` | 按**名字**选，平台解析成 dataset id |
+| 投影 | `AgentConfig.knowledge_scope` | `{version:1, mode:"selected", dataset_ids:[...]}` |
+| 归属校验 | 发布前 | 引用别的租户或已停用的知识库 → 409，不发出去 |
+| 契约校验 | 平台侧 | 复刻 `deerflow.knowledge_scope` v1，无效 scope 在平台侧就拒 |
+
+与模型/MCP/Skill 目录的一个关键差别：知识库**不下发**。dataset 活在检索 provider 里，
+DeerFlow 侧没有知识库注册表，平台只保留「租户名 ↔ dataset id」的映射与权限。
+
+绑定有两种写法，二选一，不能混用：
+
+- `knowledge.bases: ["handbook"]` —— 按目录里的名字选，平台解析并校验归属；
+- `knowledge.scope: {...}` —— 直接给 DeerFlow 的 KnowledgeScope，平台校验后原样透传。
+
+未选任何知识库时**不下发** `knowledge_scope`，Agent 继承部署侧的默认作用域。
 
 ### 7.2 Channel
 
@@ -464,6 +485,40 @@ namespace: agent-platform
 
 接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
 看单条链路。控制台左导航的「可观测性」页消费这两个接口。
+
+### 10.1.2 聚合与指标
+
+链路不止能列出来，还要能回答「这个租户现在怎么样」。因此在 span 之上做了两层聚合：
+
+**trace 级聚合**（`GET /platform/v1/traces` 一并返回）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `span_count` / `kinds` | 这条链上有多少 span，按类型 |
+| `error_count` | 失败的 span 数 |
+| `run_status` | run 的最终状态 |
+| `duration_ms` | 链上最慢的一段 |
+| `tokens` | input / output / total（取自 run span 的摘要） |
+
+列表接口还支持筛选：`kind`（api/run/event）、`status`、`agent`、`since`（ISO 时间），
+并返回一个 `overview`：调用链数、运行数、失败 span、token 汇总、耗时的 p50/p95。
+
+**Prometheus 指标**（`GET /platform/v1/metrics`）：
+
+```
+platform_traces_total              调用链总数
+platform_spans_total{kind}         span 数，按类型
+platform_errors_total               失败的 span 数
+platform_runs_total{status}         运行数，按状态
+platform_run_duration_seconds       耗时的 p50/p95/sum/count
+platform_tokens_total{direction}    token 汇总
+platform_usage_records_total        用量记录数
+platform_usage_cost_total           累计成本
+```
+
+指标**全部从落库的 span 与用量记录算出来**，不依赖进程内的计数器：
+多副本口径一致，重启后不丢。指标按租户统计，抓取时带上
+`X-Platform-Tenant` 与 `X-Platform-User`。
 
 ### 10.1.1 链路是怎么串起来的
 

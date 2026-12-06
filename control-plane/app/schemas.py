@@ -61,9 +61,19 @@ class SubagentSelection(BaseModel):
 
 
 class KnowledgeSelection(BaseModel):
+    """What the agent may retrieve.
+
+    Either bind knowledge bases by their catalog name ("bases") or hand
+    DeerFlow a raw scope ("scope"). The platform resolves names to provider
+    ids; a raw scope is passed through after the platform validated it
+    against DeerFlow's own contract.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     scope: dict[str, Any] | None = None
+    bases: list[str] | None = None
+    mode: Literal["all", "selected", "disabled"] | None = None
 
 
 class RuntimeOptions(BaseModel):
@@ -182,6 +192,31 @@ class McpCatalogRequest(BaseModel):
     enabled: bool = False
     description: str | None = None
     routing: dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeBaseRequest(BaseModel):
+    """A knowledge base the platform manages for a tenant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    display_name: str | None = Field(default=None, max_length=200)
+    description: str | None = None
+    dataset_id: str = Field(
+        min_length=1,
+        max_length=256,
+        description="The provider owned scope id DeerFlow passes to the retrieval provider.",
+    )
+    provider: str = Field(default="ragflow", max_length=64)
+    enabled: bool = True
+
+
+class KnowledgeBaseStateRequest(BaseModel):
+    """Enable or disable a knowledge base."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
 
 
 class SkillStateRequest(BaseModel):

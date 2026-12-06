@@ -15,13 +15,30 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deerflow.client import DeerFlowClient, DeerFlowError
-from app.models import Agent, AgentVersion, AuditLog, McpServerEntry, SkillCatalogEntry
+from app.models import (
+    Agent,
+    AgentVersion,
+    AuditLog,
+    KnowledgeBaseEntry,
+    McpServerEntry,
+    SkillCatalogEntry,
+)
 from app.schemas import AgentDefinition
+from app.services.knowledge import KnowledgeError, resolve_scope
 from app.services.projection import project_to_deerflow
 
 
 class AgentServiceError(RuntimeError):
     """An agent operation failed."""
+
+
+class BindingError(AgentServiceError):
+    """The agent's bindings cannot take effect.
+
+    Kept apart from a generic service error because the cause is the
+    request, not the deployment: a 409 tells the caller that the
+    definition has to change, while a 502 would blame DeerFlow.
+    """
 
 
 async def _audit(
@@ -105,9 +122,14 @@ async def publish(
 
     problems = await validate_bindings(session, agent.tenant_id, definition)
     if problems:
-        raise AgentServiceError("the bindings cannot take effect: " + "; ".join(problems))
+        raise BindingError("the bindings cannot take effect: " + "; ".join(problems))
 
-    config, soul = project_to_deerflow(definition)
+    try:
+        knowledge_scope = await resolve_scope(session, agent.tenant_id, definition.knowledge)
+    except KnowledgeError as exc:
+        raise BindingError(f"the bindings cannot take effect: {exc}") from exc
+
+    config, soul = project_to_deerflow(definition, knowledge_scope=knowledge_scope)
 
     payload: dict[str, Any] = {
         "name": definition.name,
@@ -196,6 +218,8 @@ def check_bindings(
     skill_states: dict[str, bool],
     mcp_states: dict[str, bool],
     mcp_owned: set[str] | None = None,
+    knowledge_states: dict[str, bool] | None = None,
+    knowledge_owned: set[str] | None = None,
 ) -> list[str]:
     """Return the bindings that cannot take effect, given the catalog state.
 
@@ -223,6 +247,23 @@ def check_bindings(
         if not mcp_states[installation_id]:
             problems.append(
                 f"MCP server {installation_id!r} is disabled in the MCP center; enable it first"
+            )
+
+    # Knowledge bases are tenant resources. The deployment hosts the datasets
+    # of every tenant, so an agent may only name the ones its own tenant
+    # owns, and only the enabled ones.
+    for name in (definition.knowledge.bases if definition.knowledge else None) or []:
+        if knowledge_states is None:
+            continue
+        if name not in knowledge_states:
+            problems.append(f"knowledge base {name!r} is not in the knowledge center")
+            continue
+        if knowledge_owned is not None and name not in knowledge_owned:
+            problems.append(f"knowledge base {name!r} belongs to another tenant")
+            continue
+        if not knowledge_states[name]:
+            problems.append(
+                f"knowledge base {name!r} is disabled in the knowledge center; enable it first"
             )
 
     return problems
@@ -259,4 +300,22 @@ async def validate_bindings(
     all_rows = await session.scalars(select(McpServerEntry))
     mcp_states = {row.installation_id: bool(row.enabled) for row in all_rows}
 
-    return check_bindings(definition, skill_states, mcp_states, mcp_owned)
+    # Knowledge bases are owned by a tenant as well. The provider hosts every
+    # tenant's datasets, and the agent whitelist narrows them.
+    knowledge_rows = await session.scalars(select(KnowledgeBaseEntry))
+    knowledge_states = {row.name: bool(row.enabled) for row in knowledge_rows}
+    owned_knowledge = await session.scalars(
+        select(KnowledgeBaseEntry).where(
+            or_(KnowledgeBaseEntry.tenant_id == tenant_id, KnowledgeBaseEntry.tenant_id.is_(None))
+        )
+    )
+    knowledge_owned = {row.name for row in owned_knowledge}
+
+    return check_bindings(
+        definition,
+        skill_states,
+        mcp_states,
+        mcp_owned,
+        knowledge_states,
+        knowledge_owned,
+    )

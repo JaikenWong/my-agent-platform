@@ -15,7 +15,7 @@ from app.deerflow.client import DeerFlowClient, DeerFlowError
 from app.models import Agent, AgentVersion
 from app.schemas import AgentDefinition, AgentRecord, ChatRequest, ChatResponse
 from app.security import PlatformPrincipal, get_principal
-from app.services.agents import AgentServiceError, archive, create_draft, publish
+from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tenants import resolve_tenant_id
 from app.services.usage import record_thread_usage
@@ -192,6 +192,10 @@ async def publish_agent(
     client.trace_id = getattr(request.state, "trace_id", None)
     try:
         agent = await publish(session, agent=agent, client=client, actor_id=None)
+    except BindingError as exc:
+        # The definition points at something that cannot take effect. The
+        # caller has to fix the definition, so this is not a gateway error.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except AgentServiceError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     finally:

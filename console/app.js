@@ -6,13 +6,16 @@ const state = {
   mcp: [],
   liveMcp: [],
   skills: [],
+  knowledge: [],
   traces: [],
+  traceOverview: null,
+  traceFilter: { kind: "", status: "", window: "" },
   toolGroups: [],
   current: null,
   view: "agents",
   threadId: null,
   filter: "",
-  wizard: { step: 0, model: null, name: "", desc: "", prompt: "", mcp: new Set(), skills: new Set() },
+  wizard: { step: 0, model: null, name: "", desc: "", prompt: "", mcp: new Set(), skills: new Set(), knowledge: new Set() },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -75,6 +78,7 @@ const VIEW_META = {
   models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
   mcp: ["MCP 中心", "工具来源的注册与下发"],
   skills: ["Skill 中心", "部署内技能的启用状态"],
+  knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
 };
 
@@ -93,6 +97,7 @@ function switchView(view) {
   if (view === "models") renderModels();
   if (view === "mcp") renderMcp();
   if (view === "skills") renderSkills();
+  if (view === "knowledge") renderKnowledge();
   if (view === "traces") loadTraces();
 }
 
@@ -367,6 +372,33 @@ function buildStepCapabilities(body) {
     skillList.appendChild(pick);
   });
   body.appendChild(skillList);
+
+  body.appendChild(el("div", "field", "知识库"));
+  const kbList = el("div", "pick-list");
+  kbList.id = "knowledge-picks";
+  if (!state.knowledge.length) {
+    kbList.appendChild(el("div", "hint", "知识库中心里还没有知识库。"));
+  }
+  state.knowledge.forEach((item) => {
+    const on = state.wizard.knowledge.has(item.name);
+    const usable = item.enabled !== false;
+    const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
+    pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
+    const text = el("div", "pick-text");
+    text.appendChild(el("div", "pick-name", item.display_name || item.name));
+    text.appendChild(el("div", "pick-desc",
+      usable ? (item.description || item.dataset_id) : (item.description || item.dataset_id) + "（已在知识库中心停用）"));
+    pick.appendChild(text);
+    if (usable) {
+      pick.onclick = () => {
+        if (state.wizard.knowledge.has(item.name)) state.wizard.knowledge.delete(item.name);
+        else state.wizard.knowledge.add(item.name);
+        renderWizard();
+      };
+    }
+    kbList.appendChild(pick);
+  });
+  body.appendChild(kbList);
 }
 
 function buildStepConfirm(body) {
@@ -376,6 +408,7 @@ function buildStepConfirm(body) {
     ["描述", state.wizard.desc || "-"],
     ["MCP", state.wizard.mcp.size ? Array.from(state.wizard.mcp).join(", ") : "继承部署默认"],
     ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "继承部署默认"],
+    ["知识库", state.wizard.knowledge.size ? Array.from(state.wizard.knowledge).join(", ") : "不启用检索"],
   ];
   const summary = el("div", "summary");
   rows.forEach(([key, value]) => {
@@ -423,6 +456,7 @@ async function createFromWizard() {
   // "inherit the deployment default".
   if (wiz.mcp.size) definition.mcp = { installations: Array.from(wiz.mcp) };
   if (wiz.skills.size) definition.skills = { enabled: Array.from(wiz.skills) };
+  if (wiz.knowledge.size) definition.knowledge = { bases: Array.from(wiz.knowledge) };
   try {
     const agent = await api("POST", "/platform/v1/agents", definition);
     await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
@@ -591,19 +625,24 @@ async function sendChat() {
 /* ------------------------------ catalogs ------------------------------ */
 
 async function loadCatalogs() {
-  try {
-    const [models, mcp, skills] = await Promise.all([
-      api("GET", "/platform/v1/runtime/models"),
-      api("GET", "/platform/v1/catalog/mcp"),
-      api("GET", "/platform/v1/catalog/skills"),
-    ]);
-    state.models = models.models || models;
+  // Each catalog is loaded on its own: one endpoint hiccup must not blank
+  // the other three.
+  const [models, mcp, skills, knowledge] = await Promise.all([
+    api("GET", "/platform/v1/runtime/models").catch(() => null),
+    api("GET", "/platform/v1/catalog/mcp").catch(() => null),
+    api("GET", "/platform/v1/catalog/skills").catch(() => null),
+    api("GET", "/platform/v1/catalog/knowledge-bases").catch(() => null),
+  ]);
+  const failed = [models, mcp, skills, knowledge].filter((result) => result === null).length;
+  if (models) state.models = models.models || models;
+  if (mcp) {
     state.mcp = mcp.platform || [];
     state.liveMcp = mcp.deerflow || {};
-    state.skills = skills.skills || [];
-  } catch (e) {
-    toast("加载目录失败: " + e.message, true);
   }
+  if (skills) state.skills = skills.skills || [];
+  if (knowledge) state.knowledge = knowledge.knowledge_bases || [];
+  if (failed === 4) toast("加载目录失败", true);
+  else if (failed) toast("部分目录加载失败", true);
 }
 
 function renderModels() {
@@ -721,15 +760,118 @@ function renderSkills() {
   });
 }
 
+function renderKnowledge() {
+  const grid = $("knowledge-list");
+  grid.innerHTML = "";
+  if (!state.knowledge.length) {
+    grid.appendChild(el("div", "hint", "还没有知识库。新建一个，把 provider 的 dataset id 登记进来，Agent 就能按名字绑定它。"));
+    return;
+  }
+  state.knowledge.forEach((item) => {
+    const panel = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(item.name)));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.display_name || item.name));
+    names.appendChild(el("div", "panel-sub",
+      (item.provider || "provider") + " · " + item.dataset_id
+      + " · " + item.bound_agents + " 个 Agent 绑定"));
+    top.appendChild(names);
+    panel.appendChild(top);
+    if (item.description) panel.appendChild(el("div", "panel-detail", item.description));
+    const foot = el("div", "panel-foot");
+    foot.appendChild(el("span", "badge " + (item.enabled ? "ok" : "err"), item.enabled ? "enabled" : "disabled"));
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    foot.appendChild(spacer);
+    const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
+    toggle.onclick = async () => {
+      try {
+        await api("PUT", "/platform/v1/catalog/knowledge-bases/" + encodeURIComponent(item.name),
+          { enabled: !item.enabled });
+        toast(item.name + " 已" + (item.enabled ? "停用" : "启用"));
+        await loadCatalogs(); renderKnowledge();
+      } catch (e) { toast("切换失败: " + e.message, true); }
+    };
+    foot.appendChild(toggle);
+    panel.appendChild(foot);
+    grid.appendChild(panel);
+  });
+}
+
+function addKnowledgeForm() {
+  openForm("新建知识库", [
+    { key: "name", label: "名称", placeholder: "handbook" },
+    { key: "display_name", label: "显示名", placeholder: "员工手册", hint: "可留空" },
+    { key: "dataset_id", label: "Dataset ID", placeholder: "ragflow-dataset-1", hint: "provider 的 scope id" },
+    { key: "provider", label: "Provider", options: ["ragflow", "lightrag", "qdrant", "milvus"] },
+    { key: "description", label: "描述", placeholder: "这个知识库放什么", hint: "可留空" },
+  ], async (v) => {
+    const body = {
+      name: v.name,
+      display_name: v.display_name || null,
+      dataset_id: v.dataset_id,
+      provider: v.provider || "ragflow",
+      description: v.description || null,
+      enabled: true,
+    };
+    const out = await api("POST", "/platform/v1/catalog/knowledge-bases", body);
+    toast("已登记: " + out.knowledge_base.name);
+    await loadCatalogs(); renderKnowledge();
+  });
+}
+
 /* ------------------------------ traces ------------------------------ */
 
+function traceQuery() {
+  const params = new URLSearchParams();
+  const filter = state.traceFilter;
+  if (filter.kind) params.set("kind", filter.kind);
+  if (filter.status) params.set("status", filter.status);
+  if (filter.window) {
+    const hours = Number(filter.window);
+    params.set("since", new Date(Date.now() - hours * 3600 * 1000).toISOString());
+  }
+  const query = params.toString();
+  return query ? "?" + query : "";
+}
+
+function renderTraceStats() {
+  const strip = $("trace-stats");
+  const data = state.traceOverview || {};
+  const duration = data.duration_ms || {};
+  const tokens = data.tokens || {};
+  const fragment = document.createDocumentFragment();
+  const items = [
+    [String(data.traces || 0), "调用链"],
+    [String(data.runs || 0), "运行"],
+    [String(data.errors || 0), "失败 span"],
+    [formatTokens(tokens.total), "token"],
+    [(duration.p95 || 0) + " ms", "p95 耗时"],
+    [String(data.spans || 0), "span"],
+  ];
+  items.forEach(([value, label]) => {
+    const box = el("div", "stat");
+    box.appendChild(el("div", "stat-value", value));
+    box.appendChild(el("div", "stat-label", label));
+    fragment.appendChild(box);
+  });
+  strip.replaceChildren(fragment);
+}
+
 async function loadTraces() {
+  let data = {};
   try {
-    const data = await api("GET", "/platform/v1/traces");
+    data = await api("GET", "/platform/v1/traces" + traceQuery());
     state.traces = data.traces || [];
+    state.traceOverview = data.overview || null;
   } catch (e) {
     state.traces = [];
+    state.traceOverview = null;
+    toast("加载调用链失败: " + e.message, true);
   }
+  renderTraceStats();
+
   const grid = $("trace-list");
   grid.innerHTML = "";
   if (!state.traces.length) {
@@ -742,14 +884,25 @@ async function loadTraces() {
     top.appendChild(el("div", "panel-icon", "#"));
     const names = el("div");
     names.appendChild(el("div", "panel-name", trace.trace_id.slice(0, 12)));
-    names.appendChild(el("div", "panel-sub", (trace.agent_name || "-") + " · " + trace.spans.length + " 个 span"));
+    names.appendChild(el("div", "panel-sub",
+      (trace.agent_name || "-") + " · " + trace.span_count + " 个 span · "
+      + (trace.duration_ms || 0) + " ms"));
     top.appendChild(names);
     panel.appendChild(top);
+
+    const kinds = Object.entries(trace.kinds || {})
+      .map(([kind, count]) => kind + " " + count).join(" · ");
+    if (kinds) panel.appendChild(el("div", "panel-detail", kinds));
+
     const foot = el("div", "panel-foot");
-    const run = trace.spans.find((s) => s.kind === "run");
-    if (run) {
-      foot.appendChild(el("span", "badge " + (run.status === "error" ? "err" : "ok"), run.status));
-      if (run.duration_ms) foot.appendChild(el("span", "hint", run.duration_ms + " ms"));
+    if (trace.run_status) {
+      foot.appendChild(el("span", "badge " + (trace.run_status === "error" ? "err" : "ok"), trace.run_status));
+    }
+    if (trace.tokens && trace.tokens.total) {
+      foot.appendChild(el("span", "hint", formatTokens(trace.tokens.total) + " token"));
+    }
+    if (trace.error_count) {
+      foot.appendChild(el("span", "badge err", trace.error_count + " 失败"));
     }
     const spacer = el("span");
     spacer.style.flex = "1";
@@ -760,6 +913,33 @@ async function loadTraces() {
     panel.appendChild(foot);
     grid.appendChild(panel);
   });
+}
+
+async function openMetrics() {
+  const drawer = $("drawer");
+  drawer.innerHTML = "";
+  const head = el("div", "drawer-head");
+  head.appendChild(el("div", "drawer-title", "指标 (Prometheus)"));
+  const right = el("div", "panel-foot");
+  const close = el("button", "btn sm ghost", "关闭");
+  close.onclick = closeDrawer;
+  right.appendChild(close);
+  head.appendChild(right);
+  drawer.appendChild(head);
+
+  const body = el("div", "drawer-body");
+  body.appendChild(el("div", "hint", "指标按租户统计，抓取时带上 X-Platform-Tenant 与 X-Platform-User。"));
+  const pre = el("pre", "metrics-pre", "加载中…");
+  body.appendChild(pre);
+  drawer.appendChild(body);
+  drawer.classList.remove("hidden");
+
+  try {
+    const text = await api("GET", "/platform/v1/metrics");
+    pre.textContent = typeof text === "string" ? text : JSON.stringify(text, null, 2);
+  } catch (e) {
+    pre.textContent = "加载失败: " + e.message;
+  }
 }
 
 async function openTrace(trace) {
@@ -775,20 +955,50 @@ async function openTrace(trace) {
   drawer.appendChild(head);
 
   const body = el("div", "drawer-body");
+
+  const summary = el("div", "panel-foot");
+  summary.appendChild(el("span", "hint", (trace.agent_name || "-") + " · "
+    + trace.span_count + " 个 span · " + (trace.duration_ms || 0) + " ms"));
+  if (trace.tokens && trace.tokens.total) {
+    summary.appendChild(el("span", "hint", formatTokens(trace.tokens.total) + " token"));
+  }
+  if (trace.error_count) {
+    summary.appendChild(el("span", "badge err", trace.error_count + " 失败"));
+  }
+  body.appendChild(summary);
+
+  // A waterfall: every span drawn against the slowest one, so the shape of
+  // the call chain is readable at a glance.
+  const durations = trace.spans
+    .map((span) => span.duration_ms)
+    .filter((value) => typeof value === "number");
+  const slowest = durations.length ? Math.max.apply(null, durations) : 0;
+  const waterfall = el("div", "trace-waterfall");
   trace.spans.forEach((span) => {
-    const row = el("div", "trace-span");
+    const row = el("div", "wf-row");
     row.appendChild(el("div", "trace-kind", span.kind));
-    row.appendChild(el("div", "trace-title", span.title));
-    row.appendChild(el("div", "trace-dur", span.duration_ms != null ? span.duration_ms + " ms" : ""));
-    body.appendChild(row);
+    const track = el("div", "wf-track");
+    const bar = el("div", "wf-bar"
+      + (span.status === "error" ? " err" : "")
+      + (span.kind === "run" ? " run" : ""));
+    const ratio = slowest && typeof span.duration_ms === "number"
+      ? Math.max(0.02, span.duration_ms / slowest) : 0.02;
+    bar.style.width = Math.round(ratio * 100) + "%";
+    track.appendChild(bar);
+    row.appendChild(track);
+    row.appendChild(el("div", "wf-dur", span.duration_ms != null ? span.duration_ms + " ms" : ""));
+    waterfall.appendChild(row);
+
     const detail = span.detail || {};
     const text = JSON.stringify(detail);
     if (text && text !== "{}") {
       const note = el("div", "hint", text.slice(0, 400));
-      note.style.padding = "0 0 6px 102px";
-      body.appendChild(note);
+      note.style.padding = "0 0 6px 60px";
+      waterfall.appendChild(note);
     }
   });
+  body.appendChild(waterfall);
+
   drawer.appendChild(body);
   drawer.classList.remove("hidden");
 }
@@ -928,10 +1138,24 @@ $("new-agent").onclick = () => openWizard();
 $("empty-create").onclick = () => openWizard();
 $("add-model").onclick = () => addModelForm();
 $("add-mcp").onclick = () => addMcpForm();
+$("add-knowledge").onclick = () => addKnowledgeForm();
 $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
 $("reload-traces").onclick = () => loadTraces();
+$("open-metrics").onclick = () => openMetrics();
+["trace-kind", "trace-status", "trace-window"].forEach((id) => {
+  const node = $(id);
+  if (!node) return;
+  node.onchange = () => {
+    state.traceFilter = {
+      kind: $("trace-kind").value,
+      status: $("trace-status").value,
+      window: $("trace-window").value,
+    };
+    loadTraces();
+  };
+});
 
 $("global-search").addEventListener("input", (ev) => {
   state.filter = ev.target.value.trim();
@@ -974,13 +1198,21 @@ function effectiveBinding(definition) {
         const row = state.skills.find((s) => s.name === name);
         return row && row.enabled !== false;
       });
-  return { mcp: mcp, skills: skills };
+  const wantedKnowledge = (definition.knowledge && definition.knowledge.bases) || null;
+  const knowledge = wantedKnowledge === null
+    ? state.knowledge.filter((k) => k.enabled !== false).map((k) => k.name)
+    : wantedKnowledge.filter((name) => {
+        const row = state.knowledge.find((k) => k.name === name);
+        return row && row.enabled !== false;
+      });
+  return { mcp: mcp, skills: skills, knowledge: knowledge };
 }
 
 function openBindingEditor(agent) {
   const definition = agent.definition || {};
   const chosenMcp = new Set((definition.mcp && definition.mcp.installations) || []);
   const chosenSkills = new Set((definition.skills && definition.skills.enabled) || []);
+  const chosenKnowledge = new Set((definition.knowledge && definition.knowledge.bases) || []);
 
   const overlay = $("wizard");
   overlay.innerHTML = "";
@@ -1044,6 +1276,30 @@ function openBindingEditor(agent) {
       skillList.appendChild(pick);
     });
     body.appendChild(skillList);
+
+    body.appendChild(el("div", "field", "知识库"));
+    const kbList = el("div", "pick-list");
+    kbList.id = "edit-knowledge-picks";
+    state.knowledge.forEach((item) => {
+      const usable = item.enabled !== false;
+      const on = chosenKnowledge.has(item.name);
+      const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
+      pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
+      const text = el("div", "pick-text");
+      text.appendChild(el("div", "pick-name", item.display_name || item.name));
+      text.appendChild(el("div", "pick-desc",
+        usable ? (item.description || item.dataset_id) : "已在知识库中心停用"));
+      pick.appendChild(text);
+      if (usable) {
+        pick.onclick = () => {
+          if (chosenKnowledge.has(item.name)) chosenKnowledge.delete(item.name);
+          else chosenKnowledge.add(item.name);
+          renderPicks();
+        };
+      }
+      kbList.appendChild(pick);
+    });
+    body.appendChild(kbList);
   }
 
   renderPicks();
@@ -1061,6 +1317,8 @@ function openBindingEditor(agent) {
     else delete next.mcp;
     if (chosenSkills.size) next.skills = { enabled: Array.from(chosenSkills) };
     else delete next.skills;
+    if (chosenKnowledge.size) next.knowledge = { bases: Array.from(chosenKnowledge) };
+    else delete next.knowledge;
 
     try {
       await api("PUT", "/platform/v1/agents/" + agent.name, next);
