@@ -23,7 +23,11 @@ def _feishu_handler(request: httpx.Request) -> httpx.Response:
     """Answer the three calls the login makes."""
     path = request.url.path
     if path.endswith("/tenant_access_token/internal"):
-        return httpx.Response(200, json={"code": 0, "msg": "ok", "data": {"tenant_access_token": "t-app"}})
+        # The real endpoint answers at the top level, not inside "data".
+        return httpx.Response(
+            200,
+            json={"code": 0, "msg": "ok", "tenant_access_token": "t-app", "expire": 7200},
+        )
     if path.endswith("/authen/v1/access_token"):
         return httpx.Response(
             200,

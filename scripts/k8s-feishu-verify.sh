@@ -53,7 +53,7 @@ case "$MODE" in
     FEISHU_APP_ID="$FEISHU_APP_ID" \
     FEISHU_APP_SECRET="$FEISHU_APP_SECRET" \
     PLATFORM_ADMIN_SUBJECTS="${PLATFORM_ADMIN_SUBJECTS:-}" \
-      docker compose up -d --build control-plane >/dev/null
+      docker compose up -d ${COMPOSE_BUILD_FLAG:---no-build} control-plane >/dev/null
     # The container is running but the app may still be starting.
     for _ in $(seq 1 60); do
       if curl -sS -m 3 -o /dev/null "${PUBLIC_URL%/}/healthz"; then break; fi
@@ -92,8 +92,8 @@ fi
 CODE="$(curl -sS -m 25 -o /tmp/feishu-authorize.html -w "%{http_code}" "$LOCATION" || true)"
 echo "    http status: ${CODE}"
 
-if grep -qiE "redirect_uri unmatch|redirect_uri|回调地址|地址不合法|invalid_redirect" /tmp/feishu-authorize.html; then
-  echo "    Feishu refused the redirect URL."
+if grep -qiE "重定向 ?URL ?有误|redirect_uri unmatch|redirect_uri|回调地址|地址不合法|invalid_redirect|20029" /tmp/feishu-authorize.html; then
+  echo "    Feishu refused the redirect URL (error 20029)."
   echo "    Register this exact URL in the Feishu console"
   echo "    (开发者后台 -> 应用详情 -> 开发配置 -> 安全设置 -> 重定向 URL):"
   echo "      ${CALLBACK}"

@@ -21,6 +21,13 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 
+function canWriteCatalog() {
+  // The role comes from the identity provider. A member may use the agents
+  // of their tenant but does not change what the deployment offers.
+  const role = (state.identity && state.identity.role) || "owner";
+  return role === "owner" || role === "admin";
+}
+
 function headers(extra) {
   // The placeholder headers are only meaningful in the development mode.
   // With a real identity provider the session cookie decides who the caller
@@ -1172,6 +1179,11 @@ $("new-agent").onclick = () => openWizard();
 $("empty-create").onclick = () => openWizard();
 $("add-model").onclick = () => addModelForm();
 $("add-mcp").onclick = () => addMcpForm();
+["add-model", "add-mcp", "add-knowledge", "sync-models", "sync-mcp", "sync-skills"].forEach((id) => {
+  const node = $(id);
+  if (!node) return;
+  node.hidden = !canWriteCatalog();
+});
 $("add-knowledge").onclick = () => addKnowledgeForm();
 $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");

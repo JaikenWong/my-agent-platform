@@ -67,7 +67,8 @@ class Handler(BaseHTTPRequestHandler):
         if length:
             self.rfile.read(length)
         if parsed.path == "/open-apis/auth/v3/tenant_access_token/internal":
-            self._json({"code": 0, "msg": "ok", "data": {"tenant_access_token": "t-mock", "expire": 7200}})
+            # The real endpoint answers at the top level, not inside "data".
+            self._json({"code": 0, "msg": "ok", "tenant_access_token": "t-mock", "expire": 7200})
             return
         if parsed.path == "/open-apis/authen/v1/access_token":
             self._json(

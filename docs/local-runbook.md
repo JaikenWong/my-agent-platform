@@ -667,6 +667,39 @@ GET  /platform/v1/agents          -> 200（只带 Cookie，不带任何身份头
 GET  /platform/v1/agents(无会话)   -> 401
 ```
 
+### 11.7 真实飞书登录的实测结果
+
+用真实的自建应用凭据跑通后的记录：
+
+```text
+GET /platform/v1/auth/login    -> 307 到飞书（带 client_id / redirect_uri / state）
+飞书登录页                    -> 回调带真实 code 回到平台
+GET /platform/v1/auth/callback -> ok（换 user_access_token -> 读 user_info）
+GET /platform/v1/auth/me        -> {"authenticated":true,"provider":"feishu",
+                                    "tenant":"feishu-15e74974864ad75d",
+                                    "user":"on_7ec2b37096eb1f41dde5877ecab65d7c",
+                                    "display_name":"JaikenWong","role":"member"}
+随后控制台的每个业务调用           -> ok（只带会话 Cookie，不带任何身份头）
+```
+
+服务端三处对得上：users 表新增一行（external_subject 就是 union_id）、
+auth_sessions 新增一条会话、trace 里回调与后续调用都是 ok。
+
+三个要知道的细节：
+
+1. **邮箱是空的**。飞书只在应用申请了「获取用户邮箱信息」权限时才返回邮箱；
+   平台不拿邮箱当登录凭证（它是管理员导入的、用户没实时验证过），
+   所以主体用 union_id。要邮箱就去后台加权限。
+2. **租户是自动建的**，slug 形如 `feishu-<tenant_key>`。
+   想并到已有租户，就改 `platform_data.identity_links` 里那一行映射。
+3. **角色来自 `PLATFORM_ADMIN_SUBJECTS`**（填 union_id）。
+   不在名单里就是 member：能用本租户的 Agent，但不能改部署级目录。
+   角色在每次登录时刷新。
+
+> 坑：飞书的 `tenant_access_token` 接口把 token 放在**顶层**，
+> 而 `authen/v1/*` 的接口放在 `data` 里。
+> 解析时如果只认 `data`，登录会以「没拿到应用令牌」失败（401）。
+> 写 mock 的时候也要按真实形状写，否则单测会跟着错、根本测不出来。
 ## 12. 标准 OIDC（Keycloak）与接口权限
 
 ### 12.1 接一个标准 OIDC 提供方

@@ -113,8 +113,9 @@ services:
       # Who authenticates the user: dev (the placeholder headers) or feishu.
       PLATFORM_IDENTITY_PROVIDER: ${PLATFORM_IDENTITY_PROVIDER:-dev}
       PLATFORM_PUBLIC_URL: ${PLATFORM_PUBLIC_URL:-http://localhost:8080}
-      FEISHU_APP_ID: ${FEISHU_APP_ID:-}
-      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
+      # The control plane reads its settings with the PLATFORM_ prefix.
+      PLATFORM_FEISHU_APP_ID: ${FEISHU_APP_ID:-}
+      PLATFORM_FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:-}
       PLATFORM_OIDC_ISSUER: ${PLATFORM_OIDC_ISSUER:-}
       PLATFORM_OIDC_CLIENT_ID: ${PLATFORM_OIDC_CLIENT_ID:-}
       PLATFORM_OIDC_CLIENT_SECRET: ${PLATFORM_OIDC_CLIENT_SECRET:-}

@@ -143,7 +143,11 @@ class FeishuProvider:
                 self._api_base + APP_TOKEN_PATH,
                 json={"app_id": self._app_id, "app_secret": self._app_secret},
             )
-        payload = _payload(response, "the Feishu application credentials were rejected")
+        # The application token endpoint answers at the top level
+        # ({"code":0,"tenant_access_token":"t-..."}), not inside "data" like
+        # the authen endpoints do.
+        body = _body(response, "the Feishu application credentials were rejected")
+        payload = body.get("data") if isinstance(body.get("data"), dict) else body
         token = payload.get("tenant_access_token") or payload.get("app_access_token")
         if not token:
             raise IdentityError("Feishu did not return an application access token")
@@ -160,7 +164,7 @@ def _optional(value: Any) -> str | None:
     return text or None
 
 
-def _payload(response: httpx.Response, message: str) -> dict[str, Any]:
+def _body(response: httpx.Response, message: str) -> dict[str, Any]:
     """Read a Feishu response and turn its error code into an exception."""
     try:
         body = response.json()
@@ -175,5 +179,15 @@ def _payload(response: httpx.Response, message: str) -> dict[str, Any]:
         detail = str(body.get("msg") or "unknown error")
         raise IdentityError(message + ": " + detail)
 
+    return body
+
+
+def _payload(response: httpx.Response, message: str) -> dict[str, Any]:
+    """Read the "data" object of a Feishu response.
+
+    The authen endpoints answer with {"code":0,"data":{...}}, while the
+    application token endpoint answers at the top level.
+    """
+    body = _body(response, message)
     data = body.get("data")
     return data if isinstance(data, dict) else {}

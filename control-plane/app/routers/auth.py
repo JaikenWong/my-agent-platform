@@ -11,6 +11,7 @@ provider is an implementation detail of this router:
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -34,6 +35,8 @@ from app.auth.session import (
 )
 from app.models import IdentityLink, Tenant, User
 from app.services.tenants import resolve_tenant_id
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/platform/v1/auth", tags=["auth"])
 
@@ -193,6 +196,9 @@ async def callback(
             nonce=str(payload.get("nonce") or ""),
         )
     except IdentityError as exc:
+        # The reason lands in the log too: the browser only shows a short
+        # message, and a failing login is otherwise hard to diagnose.
+        logger.warning("the identity provider refused the login: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(exc),
