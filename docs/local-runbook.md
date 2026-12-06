@@ -404,19 +404,24 @@ make k8s-verify
 
 四个探针各带一种身份（`deploy/k8s/probes/probe-pods.yaml`）：
 
-| 探针身份 | 网关 `/api/agents` | 控制面 `/platform/v1/agents` | 控制面 `/platform/v1/quota` | 控制台 `/` |
-| --- | --- | --- | --- | --- |
-| `mesh-outsider` | 403 | 403 | 403 | 403 |
-| `platform-control-plane` | **401** | 403 | 403 | 403 |
-| `platform-console` | 403 | **200** | 403 | 403 |
-| `deerflow-gateway` | 403 | 403 | **200** | 403 |
+| 探针身份 | 网关 `/api/agents` | 控制面 `/platform/v1/agents` | 控制面 `/platform/v1/catalog/models` | 控制面 `/platform/v1/quota` | 控制台 `/` |
+| --- | --- | --- | --- | --- | --- |
+| `mesh-outsider` | 403 | 403 | 403 | 403 | 403 |
+| `platform-control-plane` | **401** | 403 | 403 | 403 | 403 |
+| `platform-console` | 403 | **401** | **401** | 403 | 403 |
+| `deerflow-gateway` | 403 | 403 | 403 | **200** | 403 |
 
-- 401 而不是 403：说明请求**穿过了网格策略**，是 DeerFlow 自己的鉴权拒绝的。
+- 401 而不是 403：说明请求**穿过了网格策略**，是应用自己的鉴权拒绝的。
 - 403 的响应体是 `RBAC: access denied`，来自 Envoy。
 - 控制台那一列全是 403：控制台只接受 ingress 网关的身份，
   外部流量必须走 `deploy/istio/05-gateway.yaml` 里的 Gateway。
-- `platform-console` 只能调控制台的五个入口（agents / catalog / runtime /
-  traces / usage），配额与审计回调只留给网关身份。
+- `platform-console` 那一行的 401 是 **应用**拒绝的：集群的控制面切成了飞书身份模式，
+  开发头不再算数（`{"detail":"not signed in"}`）。
+  换回 `PLATFORM_IDENTITY_PROVIDER=dev` 时这一格是 200。
+- `platform-console` 只能调控制台的几个入口（agents / catalog / runtime /
+  traces / usage / channels），配额与审计回调只留给网关身份。
+  注意这些路径是**前缀**（`/platform/v1/catalog*`）：Istio 的 `paths` 精确匹配，
+  写成 `/platform/v1/catalog` 会把 `/platform/v1/catalog/models` 挡在网格外。
 - 同样的调用，**带着合法内部令牌但换一个身份**，网关同样返回 403：
   说明拦截发生在网格层，而不是靠令牌本身。
   ```bash
