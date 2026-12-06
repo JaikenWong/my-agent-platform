@@ -38,3 +38,6 @@ venv/
 logs/
 *.log
 tmp/
+
+# DeerFlow extensions document: generated at startup, rewritten on every sync.
+deploy/local/extensions_config.json

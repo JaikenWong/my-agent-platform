@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -41,17 +42,68 @@ def _console_dir() -> Path | None:
     return None
 
 
+def _admin_client():
+    from app.deerflow.admin import DeerFlowAdminClient
+
+    return DeerFlowAdminClient(
+        settings.deerflow_base_url,
+        email=settings.deerflow_admin_email,
+        password=settings.deerflow_admin_password,
+        timeout=settings.deerflow_timeout_seconds,
+    )
+
+
+async def _seed_catalog_when_ready() -> None:
+    """Apply the platform catalog once the gateway answers.
+
+    A fresh deployment starts with an empty extensions document, so the
+    platform pushes its catalog as soon as the gateway is reachable. Later
+    catalog changes are pushed by the catalog endpoints themselves.
+    """
+    from app.db import SessionFactory
+    from app.services.catalog import sync_all
+
+    for _ in range(150):
+        await asyncio.sleep(2)
+        client = _admin_client()
+        try:
+            await client.list_managed_models()
+        except Exception:  # noqa: BLE001 - the gateway is not up yet
+            await client.aclose()
+            continue
+        try:
+            async with SessionFactory() as session:
+                await sync_all(session, None, client)
+            logger.info("pushed the catalog to the deployment")
+        except Exception:  # noqa: BLE001 - seeding is best effort
+            logger.warning("could not seed the catalog", exc_info=True)
+        finally:
+            await client.aclose()
+        return
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Create the platform schema on boot.
+    """Prepare the schema and the runtime state the gateway expects.
 
     Local development convenience; a production deployment should run
-    migrations instead.
+    migrations and provision the extensions document itself.
     """
     from app.db import init_schema
+    from app.services.extensions import ensure_extensions_file
 
     await init_schema()
-    yield
+
+    if settings.extensions_config_path:
+        ensure_extensions_file(settings.extensions_config_path)
+
+    seeder = asyncio.create_task(_seed_catalog_when_ready())
+    try:
+        yield
+    finally:
+        seeder.cancel()
+        with suppress(asyncio.CancelledError):
+            await seeder
 
 
 app = FastAPI(
@@ -74,10 +126,10 @@ app.include_router(audit_router.router)
 app.include_router(catalog_router.router)
 app.include_router(quota_router.router)
 app.include_router(traces_router.router)
+app.include_router(usage_router.router)
 
 # Trace propagation wraps every request and records it as a span.
 app.add_middleware(TraceMiddleware)
-app.include_router(usage_router.router)
 
 
 @app.get("/healthz")
@@ -123,7 +175,7 @@ async def readyz() -> dict[str, object]:
     return checks
 
 
-# The console is mounted last so the API routes above keep priority.
+# The console is mounted last so the API routes keep priority.
 _console = _console_dir()
 if _console is not None:
     app.mount("/", StaticFiles(directory=_console, html=True), name="console")

@@ -195,6 +195,7 @@ def check_bindings(
     definition: AgentDefinition,
     skill_states: dict[str, bool],
     mcp_states: dict[str, bool],
+    mcp_owned: set[str] | None = None,
 ) -> list[str]:
     """Return the bindings that cannot take effect, given the catalog state.
 
@@ -215,7 +216,11 @@ def check_bindings(
     for installation_id in (definition.mcp.installations if definition.mcp else None) or []:
         if installation_id not in mcp_states:
             problems.append(f"MCP server {installation_id!r} is not in the MCP center")
-        elif not mcp_states[installation_id]:
+            continue
+        if mcp_owned is not None and installation_id not in mcp_owned:
+            problems.append(f"MCP server {installation_id!r} belongs to another tenant")
+            continue
+        if not mcp_states[installation_id]:
             problems.append(
                 f"MCP server {installation_id!r} is disabled in the MCP center; enable it first"
             )
@@ -236,18 +241,22 @@ async def validate_bindings(
     unavailable, so the publish refuses it instead of shipping an agent that
     cannot use what the user picked.
     """
-    skill_rows = await session.scalars(
-        select(SkillCatalogEntry).where(
-            or_(SkillCatalogEntry.tenant_id == tenant_id, SkillCatalogEntry.tenant_id.is_(None))
-        )
-    )
+    # Skill enablement is a deployment level setting: one extensions document
+    # holds every skill. The agent whitelist is what narrows it per agent.
+    skill_rows = await session.scalars(select(SkillCatalogEntry))
     skill_states = {row.name: bool(row.enabled) for row in skill_rows}
 
-    mcp_rows = await session.scalars(
+    # MCP servers are owned by a tenant. The deployment hosts all of them and
+    # the agent whitelist narrows them, so an agent may only name servers its
+    # own tenant owns.
+    owned_rows = await session.scalars(
         select(McpServerEntry).where(
             or_(McpServerEntry.tenant_id == tenant_id, McpServerEntry.tenant_id.is_(None))
         )
     )
-    mcp_states = {row.installation_id: bool(row.enabled) for row in mcp_rows}
+    mcp_owned = {row.installation_id for row in owned_rows}
 
-    return check_bindings(definition, skill_states, mcp_states)
+    all_rows = await session.scalars(select(McpServerEntry))
+    mcp_states = {row.installation_id: bool(row.enabled) for row in all_rows}
+
+    return check_bindings(definition, skill_states, mcp_states, mcp_owned)

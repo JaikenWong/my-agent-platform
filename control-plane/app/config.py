@@ -43,6 +43,16 @@ class Settings(BaseSettings):
     # --- Identity mapping ---------------------------------------------------
     user_id_namespace: str = Field(default="platform", description="Prefix for derived DeerFlow user ids.")
 
+    # --- Runtime state -----------------------------------------------------
+    extensions_config_path: str = Field(
+        default="",
+        description=(
+            "Path of the DeerFlow extensions document. The control plane generates "
+            "it on startup when it is missing, because the gateway treats the "
+            "path as an assertion and refuses to boot without the file."
+        ),
+    )
+
     # --- Quota --------------------------------------------------------------
     # Daily token budget per tenant. Zero disables the limit.
     daily_token_quota: int = Field(default=10_000_000)

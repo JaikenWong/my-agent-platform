@@ -282,6 +282,11 @@ DeerFlow 已提供 `GET /api/agent-tool-groups`。
 Agent 侧的 `mcp.installations` 存的是 **installation id**。平台在渲染 MCP 条目时
 显式写 `capability.id` 把 installation id 钉成人可读的稳定字符串，
 避免落到 DeerFlow 默认的 uuid5 上——那样用户在界面上根本没法选。
+### 6.4.1 extensions 文档是运行时状态
+DeerFlow 把 `DEER_FLOW_EXTENSIONS_CONFIG_PATH` 当作**操作员断言**：设了它，文件缺失就是启动失败，而不是悄悄以「没有任何 MCP server 和 skill」启动。
+所以平台在启动时于共享卷里生成这个文件，网关随后找到它；目录内容由平台经管理端 API 推送、由网关写回。
+它不入库——它是运行结果，不是配置源。
+
 ### 6.5 能力绑定的语义
 
 Agent 定义里的 MCP 与 Skill 白名单不是最终生效集合。DeerFlow 是两层：

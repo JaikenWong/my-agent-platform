@@ -84,8 +84,9 @@ models:
 
 ## 4. 启动
 
-> `deploy/local/extensions_config.json` 是 DeerFlow 的**运行时状态**：平台是目录的唯一真源，
-> 每次同步都会重写它。它被提交只是为了给新环境一个起点，不是配置源。
+> DeerFlow 的 extensions 文档（`extensions_config.json`）是**运行时状态**，不入库。
+> 控制面在启动时于共享卷里生成它（DeerFlow 把 `DEER_FLOW_EXTENSIONS_CONFIG_PATH` 当作操作员断言，
+> 文件缺失会直接启动失败），之后每次目录同步由网关重写。
 
 ```bash
 make up

@@ -99,13 +99,9 @@ async def sync_models(
     admin: DeerFlowAdminClient,
 ) -> dict[str, Any]:
     """Upsert the tenant's models into DeerFlow's managed model catalog."""
-    rows = list(
-        await session.scalars(
-            select(ModelCatalogEntry).where(
-                or_(ModelCatalogEntry.tenant_id == tenant_id, ModelCatalogEntry.tenant_id.is_(None))
-            )
-        )
-    )
+    # The managed model catalog is deployment level: one encrypted catalog
+    # holds every model, and the agent whitelist narrows it per agent.
+    rows = list(await session.scalars(select(ModelCatalogEntry)))
     pushed: list[str] = []
     skipped: list[str] = []
     errors: list[str] = []
@@ -139,13 +135,9 @@ async def sync_mcp_servers(
     admin: DeerFlowAdminClient,
 ) -> dict[str, Any]:
     """Replace DeerFlow's MCP server map with the platform's."""
-    rows = list(
-        await session.scalars(
-            select(McpServerEntry).where(
-                or_(McpServerEntry.tenant_id == tenant_id, McpServerEntry.tenant_id.is_(None))
-            )
-        )
-    )
+    # Every tenant's servers live in the one deployment. The agent whitelist
+    # is what keeps a tenant from reaching another tenant's server.
+    rows = list(await session.scalars(select(McpServerEntry)))
     servers = {row.installation_id: render_mcp_server(row) for row in rows}
     await admin.put_mcp_config(servers)
     return {"pushed": sorted(servers), "removed": 0}
@@ -157,13 +149,7 @@ async def sync_skills(
     admin: DeerFlowAdminClient,
 ) -> dict[str, Any]:
     """Apply the tenant's skill enablement to DeerFlow."""
-    rows = list(
-        await session.scalars(
-            select(SkillCatalogEntry).where(
-                or_(SkillCatalogEntry.tenant_id == tenant_id, SkillCatalogEntry.tenant_id.is_(None))
-            )
-        )
-    )
+    rows = list(await session.scalars(select(SkillCatalogEntry)))
     pushed: list[str] = []
     errors: list[str] = []
     for row in rows:
@@ -177,10 +163,14 @@ async def sync_skills(
 
 async def sync_all(
     session: AsyncSession,
-    tenant_id: uuid.UUID,
+    tenant_id: uuid.UUID | None,
     admin: DeerFlowAdminClient,
 ) -> dict[str, Any]:
-    """Push every catalog to DeerFlow and report what happened."""
+    """Push every catalog to DeerFlow and report what happened.
+
+    The deployment hosts every tenant's entries; the agent whitelist is what
+    narrows them per agent, so the sync pushes the whole catalog.
+    """
     models = await sync_models(session, tenant_id, admin)
     mcp = await sync_mcp_servers(session, tenant_id, admin)
     skills = await sync_skills(session, tenant_id, admin)
