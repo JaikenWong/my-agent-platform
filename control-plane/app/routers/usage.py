@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import get_session
 from app.models import UsageRecord
-from app.security import PlatformPrincipal, get_principal
+from app.security import PlatformPrincipal, get_principal, require_permission
 from app.services.tenants import resolve_tenant_id
 
 router = APIRouter(prefix="/platform/v1", tags=["usage"])
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/platform/v1", tags=["usage"])
 
 @router.get("/usage")
 async def get_usage(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("usage:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
     """Report the calling tenant's token usage for the last day."""

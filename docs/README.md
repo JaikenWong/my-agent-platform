@@ -77,6 +77,6 @@ scripts/                构建 / 下发 / 验证脚本
 - 集群：OrbStack Kubernetes 1.36 + Istio 1.31.4，12 个 Pod 全 2/2 在跑
 - mTLS：STRICT 生效，网格外明文被重置
 - 鉴权矩阵：网关只认 control-plane 身份，控制面只认 console 与网关，其余 403 RBAC
-- 知识库：登记 -> 按名字绑定 -> 发布 -> 网关侧确实是 <BT`knowledge_scope<BT`
+- 知识库：登记 -> 按名字绑定 -> 发布 -> 网关侧确实是 `knowledge_scope`
 - 身份：飞书 SSO 整条链路（登录 -> 回调 -> 会话 -> 带 Cookie 调业务 API）实测通过
 - 单测：76 个

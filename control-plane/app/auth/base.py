@@ -37,8 +37,22 @@ class IdentityProvider(Protocol):
 
     name: str
 
-    async def authorize_url(self, *, state: str, redirect_uri: str) -> str:
+    async def authorize_url(
+        self,
+        *,
+        state: str,
+        redirect_uri: str,
+        nonce: str = "",
+        code_challenge: str = "",
+    ) -> str:
         """Return the URL the browser has to be sent to."""
 
-    async def exchange(self, *, code: str, redirect_uri: str) -> ExternalIdentity:
+    async def exchange(
+        self,
+        *,
+        code: str,
+        redirect_uri: str,
+        code_verifier: str = "",
+        nonce: str = "",
+    ) -> ExternalIdentity:
         """Exchange the authorization code for an identity."""

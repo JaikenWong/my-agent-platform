@@ -14,6 +14,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import build_provider
+from app.auth.roles import can
 from app.auth.session import SESSION_COOKIE, load_session
 from app.config import settings
 from app.db import get_session
@@ -93,15 +94,39 @@ async def _principal_from_headers(
         namespace=settings.user_id_namespace,
     )
 
+    # The development provider does not authenticate anybody, so the default
+    # role is the full one. The real providers take the role from the claims
+    # or from the configured owner list.
     principal = PlatformPrincipal(
         tenant_slug=tenant.strip(),
         user_id=user.strip(),
-        role=(role or "member").strip() or "member",
+        role=(role or "owner").strip() or "owner",
         deerflow_user_id=deerflow_user_id,
     )
 
     await record_user_mapping(session, principal)
     return principal
+
+
+def require_permission(permission: str):
+    """Return a dependency that checks the caller's role.
+
+    The role comes from the identity provider, so the check is the same
+    wherever the request comes from. A denial is a 403: the caller is known,
+    it is just not allowed to do this.
+    """
+
+    async def dependency(
+        principal: PlatformPrincipal = Depends(get_principal),
+    ) -> PlatformPrincipal:
+        if not can(principal.role, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"the role {principal.role!r} is not allowed to {permission}",
+            )
+        return principal
+
+    return dependency
 
 
 async def record_user_mapping(session: AsyncSession, principal: PlatformPrincipal) -> None:

@@ -22,13 +22,15 @@ from app.config import settings
 from app.db import get_session
 from app.auth import IdentityError, build_provider, create_session, delete_session
 from app.auth.base import ExternalIdentity
+from app.auth.roles import ROLE_MEMBER, ROLE_OWNER, role_from_claims
 from app.auth.session import (
     SESSION_COOKIE,
     STATE_COOKIE,
     STATE_TTL_SECONDS,
+    issue_state,
     load_session,
-    new_state,
-    state_matches,
+    pkce_challenge,
+    read_state,
 )
 from app.models import IdentityLink, Tenant, User
 from app.services.tenants import resolve_tenant_id
@@ -121,11 +123,15 @@ def _tenant_slug(identity: ExternalIdentity) -> str:
 
 
 def _role_for(identity: ExternalIdentity) -> str:
-    """The platform role of a user, from the configured owner list."""
+    """The platform role of a user.
+
+    The provider's claims win; the configured owner list is the fallback,
+    because Feishu does not carry roles.
+    """
     owners = {item.strip() for item in (settings.admin_subjects or "").split(",") if item.strip()}
     if identity.subject in owners or (identity.email and identity.email in owners):
-        return "owner"
-    return "member"
+        return ROLE_OWNER
+    return role_from_claims(identity.raw) or ROLE_MEMBER
 
 
 @router.get("/login")
@@ -138,12 +144,17 @@ async def login(request: Request) -> Response:
             detail="the development provider has no login flow",
         )
 
-    state = new_state()
-    url = await provider.authorize_url(state=state, redirect_uri=_redirect_uri())
+    state, signed, nonce, verifier = issue_state()
+    url = await provider.authorize_url(
+        state=state,
+        redirect_uri=_redirect_uri(),
+        nonce=nonce,
+        code_challenge=pkce_challenge(verifier),
+    )
     response = RedirectResponse(url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
     response.set_cookie(
         STATE_COOKIE,
-        state,
+        signed,
         max_age=STATE_TTL_SECONDS,
         httponly=True,
         samesite="lax",
@@ -161,8 +172,8 @@ async def callback(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Finish the login and open a session."""
-    expected = request.cookies.get(STATE_COOKIE)
-    if not state_matches(expected, state):
+    payload = read_state(request.cookies.get(STATE_COOKIE), state)
+    if payload is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="the login state does not match; please start again",
@@ -175,7 +186,12 @@ async def callback(
 
     provider = build_provider()
     try:
-        identity = await provider.exchange(code=code, redirect_uri=_redirect_uri())
+        identity = await provider.exchange(
+            code=code,
+            redirect_uri=_redirect_uri(),
+            code_verifier=str(payload.get("verifier") or ""),
+            nonce=str(payload.get("nonce") or ""),
+        )
     except IdentityError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -511,6 +511,10 @@ select name, user_id, left(soul, 60) from deerflow.agents;
    某个副本可能还在用旧策略，会看到忽 200 忽 403。
 10. **宿主机有 HTTP 代理**（`http_proxy`），直接 curl LoadBalancer 的 IP
     会被代理接管并返回 502；用 `--noproxy '*'` 或 port-forward。
+11. **在 1 vCPU 的虚拟机上同时做镜像构建和滚动更新，会把 OrbStack 拖死**：
+    Docker 守护进程无响应、`kubectl` 报 TLS handshake timeout。
+    恢复：`orb stop && orb start`（集群的 Pod 会自己回来，compose 的容器要
+    `docker compose up -d` 再拉一次）。根治办法是给虚拟机多分几个 vCPU。
 
 ## 10. 知识库中心与可观测性
 
@@ -663,7 +667,76 @@ GET  /platform/v1/agents          -> 200（只带 Cookie，不带任何身份头
 GET  /platform/v1/agents(无会话)   -> 401
 ```
 
-### 11.6 几个要点
+## 12. 标准 OIDC（Keycloak）与接口权限
+
+### 12.1 接一个标准 OIDC 提供方
+
+```bash
+PLATFORM_IDENTITY_PROVIDER=oidc
+PLATFORM_OIDC_ISSUER=https://keycloak.example.com/realms/<realm>
+PLATFORM_OIDC_CLIENT_ID=platform
+PLATFORM_OIDC_CLIENT_SECRET=...
+```
+
+在 Keycloak 侧：建 realm → 建 client（授权码流程 + PKCE）→
+重定向 URL 填 `<平台地址>/platform/v1/auth/callback` →
+给用户加角色（平台从 `realm_access.roles` 里读：`owner` / `admin` / `member`）。
+
+平台做的事：discovery → 授权 URL（带 nonce + PKCE S256）→
+换 token → **用 JWKS 验 id_token 签名** → 校验 issuer / audience / 过期 / nonce →
+必要时再取 userinfo → 映射租户与角色 → 建会话。
+
+issuer 是**钉死**的：提供方的 metadata 如果指向另一个 issuer，平台直接拒绝。
+
+### 12.2 不用真 Keycloak 也能验整条链路
+
+```bash
+# 一个标准 OIDC 的替身（discovery + JWKS + token + userinfo）
+control-plane/.venv/bin/python deploy/k8s/fixtures/oidc-mock.py --port 8099 \
+  --issuer http://host.docker.internal:8099/realms/acme
+
+PLATFORM_IDENTITY_PROVIDER=oidc \
+PLATFORM_OIDC_ISSUER=http://host.docker.internal:8099/realms/acme \
+PLATFORM_OIDC_CLIENT_ID=platform PLATFORM_OIDC_CLIENT_SECRET=mock-secret \
+  docker compose up -d --force-recreate control-plane
+
+# 模拟浏览器（curl 把 host.docker.internal 指回本机）
+curl --noproxy '*' --resolve host.docker.internal:8099:127.0.0.1 -L \
+  -c /tmp/jar.txt -b /tmp/jar.txt http://localhost:8080/platform/v1/auth/login
+curl --noproxy '*' -b /tmp/jar.txt http://localhost:8080/platform/v1/auth/me
+```
+
+实测：
+
+```text
+GET /platform/v1/auth/login   -> 307 到提供方（带 client_id / redirect_uri / state / nonce / code_challenge）
+提供方 -> 回调               -> 307 回控制台 + platform_session Cookie
+GET /platform/v1/auth/me      -> {"authenticated":true,"provider":"oidc","tenant":"oidc-acme",
+                                  "user":"alice-oidc","role":"admin"}
+GET /platform/v1/agents       -> 200（只带 Cookie，不带任何身份头）
+```
+
+### 12.3 接口权限
+
+权限矩阵在 `control-plane/app/auth/roles.py`，逐路由声明：
+
+| 角色 | Agent | 目录 | 知识库 | 调用链 | 审计 |
+| --- | --- | --- | --- | --- | --- |
+| `owner` | 全部 | 全部 | 全部 | 读 | 读 |
+| `admin` | 全部 | 全部 | 全部 | 读 | 读 |
+| `member` | 读/写/发布 | 只读 | 只读 | 读 | — |
+
+拒绝的样子：
+
+```text
+POST /platform/v1/catalog/models  (member)
+  -> 403 {"detail":"the role 'member' is not allowed to catalog:write"}
+```
+
+> 坑：新增路由**必须**显式写 `require_permission(...)`，
+> 否则默认放行。评审时检查这一条。
+
+### 12.4 几个要点（两种提供方都适用）
 
 - 飞书返回的邮箱是管理员导入的、用户没有实时验证过，**不要拿它当登录凭证**；
   平台用 `union_id` 做主体标识。

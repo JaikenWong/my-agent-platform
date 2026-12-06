@@ -14,7 +14,7 @@ from app.db import get_session
 from app.deerflow.client import DeerFlowClient, DeerFlowError
 from app.models import Agent, AgentVersion
 from app.schemas import AgentDefinition, AgentRecord, ChatRequest, ChatResponse
-from app.security import PlatformPrincipal, get_principal
+from app.security import PlatformPrincipal, get_principal, require_permission
 from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tenants import resolve_tenant_id
@@ -94,7 +94,7 @@ async def _record_usage(
 @router.post("/agents", response_model=AgentRecord, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     definition: AgentDefinition,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:write")),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     """Create a draft agent. Publishing is a separate, explicit step."""
@@ -113,7 +113,7 @@ async def create_agent(
 
 @router.get("/agents", response_model=list[AgentRecord])
 async def list_agents(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
     session: AsyncSession = Depends(get_session),
 ) -> list[AgentRecord]:
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
@@ -126,7 +126,7 @@ async def list_agents(
 @router.get("/agents/{name}", response_model=AgentRecord)
 async def get_agent(
     name: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     return _to_record(await _find_agent(session, principal, name))
@@ -136,7 +136,7 @@ async def get_agent(
 async def update_agent(
     name: str,
     definition: AgentDefinition,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:write")),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     """Update an agent definition and re-publish it to DeerFlow.
@@ -183,7 +183,7 @@ async def update_agent(
 async def publish_agent(
     name: str,
     request: Request,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:publish")),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     agent = await _find_agent(session, principal, name)
@@ -237,7 +237,7 @@ async def chat_with_agent(
     name: str,
     body: ChatRequest,
     request: Request,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
     session: AsyncSession = Depends(get_session),
 ) -> ChatResponse:
     """Run a real conversation with a published agent.
@@ -285,7 +285,7 @@ async def chat_with_agent(
 @router.delete("/agents/{name}", response_model=AgentRecord)
 async def archive_agent(
     name: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:write")),
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     agent = await _find_agent(session, principal, name)
@@ -302,7 +302,7 @@ async def archive_agent(
 
 @router.get("/runtime/tool-groups")
 async def list_tool_groups(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:read")),
 ) -> dict[str, Any]:
     """Proxy the DeerFlow tool-group catalog so the console has one source.
 
@@ -321,7 +321,7 @@ async def list_tool_groups(
 
 @router.get("/runtime/models")
 async def list_models(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:read")),
 ) -> dict[str, Any]:
     client = _client(principal)
     try:
@@ -336,7 +336,7 @@ async def list_models(
 @router.get("/agents/{name}/versions")
 async def list_versions(
     name: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     agent = await _find_agent(session, principal, name)

@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.security import PlatformPrincipal, get_principal
+from app.security import PlatformPrincipal, get_principal, require_permission
 from app.services.observability import (
     load_spans,
     overview,
@@ -29,7 +29,7 @@ PROMETHEUS_MEDIA_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
 @router.get("/metrics")
 async def metrics(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("traces:read")),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Expose the tenant's call chain metrics in the Prometheus format."""

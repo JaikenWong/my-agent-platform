@@ -15,10 +15,24 @@ class DevProvider:
 
     name = "dev"
 
-    async def authorize_url(self, *, state: str, redirect_uri: str) -> str:
+    async def authorize_url(
+        self,
+        *,
+        state: str,
+        redirect_uri: str,
+        nonce: str = "",
+        code_challenge: str = "",
+    ) -> str:
         """There is nothing to log into; send the browser back to the console."""
         return redirect_uri
 
-    async def exchange(self, *, code: str, redirect_uri: str) -> ExternalIdentity:
+    async def exchange(
+        self,
+        *,
+        code: str,
+        redirect_uri: str,
+        code_verifier: str = "",
+        nonce: str = "",
+    ) -> ExternalIdentity:
         """The development provider has no code to exchange."""
         raise IdentityError("the development provider does not run a login flow")

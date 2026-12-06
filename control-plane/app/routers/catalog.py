@@ -25,7 +25,7 @@ from app.schemas import (
     ModelCatalogRequest,
     SkillStateRequest,
 )
-from app.security import PlatformPrincipal, get_principal
+from app.security import PlatformPrincipal, get_principal, require_permission
 from app.services.catalog import sync_all, sync_mcp_servers, sync_models, sync_skills
 from app.services.knowledge import list_bases
 from app.services.tenants import resolve_tenant_id
@@ -48,7 +48,7 @@ async def _tenant_id(session: AsyncSession, principal: PlatformPrincipal):
 
 @router.get("/models")
 async def list_models(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """List the platform model catalog and DeerFlow's managed models."""
@@ -89,7 +89,7 @@ async def list_models(
 @router.post("/models")
 async def upsert_model(
     body: ModelCatalogRequest,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Create or update a platform model and push it to DeerFlow."""
@@ -123,7 +123,7 @@ async def upsert_model(
 @router.delete("/models/{name}")
 async def delete_model(
     name: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Remove a platform model and its DeerFlow counterpart."""
@@ -148,7 +148,7 @@ async def delete_model(
     return {"deleted": name}
 @router.get("/mcp")
 async def list_mcp(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """List the platform MCP catalog and DeerFlow's live server map."""
@@ -188,7 +188,7 @@ async def list_mcp(
 @router.post("/mcp")
 async def upsert_mcp(
     body: McpCatalogRequest,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Create or update an MCP server and push the whole map to DeerFlow."""
@@ -226,7 +226,7 @@ async def upsert_mcp(
 @router.delete("/mcp/{installation_id}")
 async def delete_mcp(
     installation_id: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Remove an MCP server from the platform and from DeerFlow."""
@@ -255,7 +255,7 @@ async def delete_mcp(
     return result
 @router.get("/skills")
 async def list_skills(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """List the skills the deployment knows about with their live state."""
@@ -299,7 +299,7 @@ async def list_skills(
 async def set_skill(
     name: str,
     body: SkillStateRequest,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Enable or disable a skill and apply it to the deployment."""
@@ -328,7 +328,7 @@ async def set_skill(
 
 @router.get("/knowledge-bases")
 async def list_knowledge_bases(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("knowledge:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """List the knowledge bases the tenant may bind to an agent.
@@ -371,7 +371,7 @@ async def list_knowledge_bases(
 @router.post("/knowledge-bases")
 async def upsert_knowledge_base(
     body: KnowledgeBaseRequest,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("knowledge:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Create or update a knowledge base of the tenant."""
@@ -410,7 +410,7 @@ async def upsert_knowledge_base(
 async def set_knowledge_base(
     name: str,
     body: KnowledgeBaseStateRequest,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("knowledge:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Enable or disable a knowledge base."""
@@ -433,7 +433,7 @@ async def set_knowledge_base(
 @router.delete("/knowledge-bases/{name}")
 async def delete_knowledge_base(
     name: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("knowledge:write")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Remove a knowledge base from the tenant catalog."""
@@ -455,7 +455,7 @@ async def delete_knowledge_base(
 
 @router.post("/sync", response_model=CatalogSyncResponse)
 async def sync_catalog(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> CatalogSyncResponse:
     """Push every platform catalog to the DeerFlow deployment."""

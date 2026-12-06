@@ -64,8 +64,18 @@ class FeishuProvider:
         self._app_token: str | None = None
         self._app_token_expires_at: float = 0.0
 
-    async def authorize_url(self, *, state: str, redirect_uri: str) -> str:
-        """Return the URL the browser has to be sent to."""
+    async def authorize_url(
+        self,
+        *,
+        state: str,
+        redirect_uri: str,
+        nonce: str = "",
+        code_challenge: str = "",
+    ) -> str:
+        """Return the URL the browser has to be sent to.
+
+        Feishu's flow does not use a nonce or PKCE.
+        """
         params = {
             "client_id": self._app_id,
             "redirect_uri": redirect_uri,
@@ -76,7 +86,14 @@ class FeishuProvider:
             params["scope"] = self._scope
         return self._authorize_endpoint + "?" + urlencode(params)
 
-    async def exchange(self, *, code: str, redirect_uri: str) -> ExternalIdentity:
+    async def exchange(
+        self,
+        *,
+        code: str,
+        redirect_uri: str,
+        code_verifier: str = "",
+        nonce: str = "",
+    ) -> ExternalIdentity:
         """Exchange the authorization code for the identity of the user."""
         app_token = await self._app_access_token()
         async with self._client_factory() as client:

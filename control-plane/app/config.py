@@ -68,6 +68,10 @@ class Settings(BaseSettings):
         default="",
         description="The callback URL registered in the Feishu console. Derived from public_url when empty.",
     )
+    oidc_issuer: str = Field(default="", description="The OpenID Connect issuer, e.g. a Keycloak realm URL.")
+    oidc_client_id: str = Field(default="", description="The OpenID Connect client id.")
+    oidc_client_secret: str = Field(default="", description="The OpenID Connect client secret.")
+    oidc_scope: str = Field(default="openid email profile")
     session_cookie_secure: bool = Field(
         default=False,
         description="Set it when the platform is served over HTTPS.",

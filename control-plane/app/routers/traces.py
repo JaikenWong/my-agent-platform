@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import TraceRecord
-from app.security import PlatformPrincipal, get_principal
+from app.security import PlatformPrincipal, get_principal, require_permission
 from app.services.observability import load_spans, overview, summarise_traces
 from app.services.tenants import resolve_tenant_id
 
@@ -32,7 +32,7 @@ def _parse_since(value: str | None) -> datetime | None:
 
 @router.get("")
 async def list_traces(
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("traces:read")),
     session: AsyncSession = Depends(get_session),
     limit: int = Query(default=100, ge=1, le=500),
     kind: str | None = Query(default=None),
@@ -80,7 +80,7 @@ async def list_traces(
 @router.get("/{trace_id}")
 async def get_trace(
     trace_id: str,
-    principal: PlatformPrincipal = Depends(get_principal),
+    principal: PlatformPrincipal = Depends(require_permission("traces:read")),
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Return every span of one trace."""

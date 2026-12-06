@@ -174,6 +174,25 @@ DeerFlow 原生也支持 provider-agnostic OIDC（RFC 8414 discovery + JWKS，
 所以让 DeerFlow 自己也用同一个提供方登录是**配置的事**，不是代码的事；
 但平台的认证必须在平台这一层做完，所以主路线是上面这条。
 
+### 3.3.1 角色与权限
+
+角色**只来自身份提供方**（Keycloak 的 `realm_access.roles`、普通的
+`roles` / `role` / `groups` claim，或配置的管理员名单），客户端不能自称。
+权限按 `resource:action` 命名，与 DeerFlow 自己的权限名对齐。
+
+| 角色 | 能做什么 |
+| --- | --- |
+| `owner` | 全部 |
+| `admin` | 全部（成员管理是 owner 专属，接口还没做） |
+| `member` | 本租户的 Agent（读/写/发布）+ 目录只读 + 自己的调用链；**不能**改部署级目录，也不能看租户审计 |
+
+每个路由显式声明所需权限（`Depends(require_permission("catalog:write"))`），
+权限表集中在 `app/auth/roles.py`。拒绝是 403，且带上角色与权限：
+`the role 'member' is not allowed to catalog:write`。
+
+内部回调端点（审计、配额）不参与角色判定：它们是网关进程回调的，
+按 DeerFlow 的 user id 反查租户。
+
 ### 3.4 隔离的四层叠加
 
 | 层 | 机制 | 失效时的表现 |
