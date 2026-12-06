@@ -1,5 +1,8 @@
 # my-agent-platform 架构设计
 
+> 图文版：[architecture.html](architecture.html) · 需求清单：[requirements.md](requirements.md) ·
+> 文档地图：[README.md](README.md)
+
 > 状态：v1 设计基线（2026-12）
 > 决策依据：DeerFlow 2.0 源码核验（commit `3d02b936`），详见 [deerflow-integration.md](deerflow-integration.md)
 
@@ -24,32 +27,52 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 | `platform-console` | 无构建步骤的单页应用（规划中迁 Next.js） | Agent 创建器、模型目录、发布、对话 | 是 |
 | `platform-control-plane` | FastAPI + Postgres | 租户/RBAC、Agent 注册表、目录、配置下发、配额计量、审计 | 是 |
 | `deerflow-gateway` | 原生 DeerFlow | Agent 定义 CRUD、执行运行时、沙箱、记忆、子 Agent | **否，直接复用** |
-| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 是 |
+| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 规划中（知识库的平台侧已在控制面实现） |
 | `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、审计埋点 | 是（以插件注入） |
 
 ### 2.2 关键数据流
 
-```
-用户创建 Agent
-   |
-   +-> control-plane: 校验 -> 写入 Postgres 的平台 schema
-   |                    -> 生成 DeerFlow AgentConfig 文档
-   |                    -> 调用 DeerFlow Gateway  POST /api/agents
-   |
-   +-> DeerFlow Gateway: 落 AgentConfig + SOUL.md
-                           （agent_storage.backend=db 时直接写共享 agents 表）
+四条主链路。每条都只经过上游 DeerFlow **已经有的** API 与扩展点。
 
-用户发起对话
-   |
-   +-> control-plane: 鉴权 -> 解析 tenant/user -> 签发平台 JWT
-   |
-   +-> DeerFlow Gateway: OIDC/JWT 验证 -> bind_authenticated_user(user_id)
-   |                       -> 按 (user_id, agent_name) 载入 AgentConfig
-   |                       -> 组装 middleware 链（含注入的租户中间件）
-   |                       -> 拉起沙箱 -> 执行
-   |
-   +-> 流式事件回传 control-plane -> console
+**① 创建并发布 Agent**
+
 ```
+控制台 -> control-plane
+   校验（目录归属 / 能力绑定 / 知识库绑定）-> 任一条不成立就拒绝（409）
+   投影：平台定义 -> DeerFlow AgentConfig + SOUL.md
+   下发：POST /api/agents -> 网关落库（agent_storage.backend=db 时写共享 Postgres）
+```
+
+**② 一次对话**
+
+```
+控制台 -> control-plane
+   鉴权：会话 Cookie（飞书 SSO / 开发头）-> principal（租户 + 用户）
+   调网关：内部令牌 + X-DeerFlow-Owner-User-Id + X-Trace-Id
+        -> 网关按 (user_id, agent_name) 载入定义
+        -> 组装 middleware 链（含注入的租户中间件）-> 拉起沙箱 -> 执行
+   回传：运行时事件并进同一条 trace -> 控制台可观测性页
+```
+
+**③ 能力绑定与目录下发**
+
+```
+平台目录（模型 / MCP / Skill）
+   -> 同步时下发**全量并集**（DeerFlow 侧看到的是部署的全集）
+   -> Agent 侧只写自己要用的那几项（白名单收窄）
+   -> 三条通道都走管理端 API，改完热生效，不用重启网关
+```
+
+**④ 知识库绑定**
+
+```
+知识库目录（租户名 <-> provider 的 dataset id）
+   -> Agent 写 knowledge.bases（按名字）
+   -> 平台解析成 dataset id，按 DeerFlow 的 KnowledgeScope 契约校验
+   -> 投影成 AgentConfig.knowledge_scope
+```
+
+> 完整的拓扑图与这四条链路的可视化见 [architecture.html](architecture.html)。
 
 ### 2.3 为什么是「包裹 Gateway」而不是「自建 Runtime」
 
@@ -527,7 +550,7 @@ namespace: agent-platform
 接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
 看单条链路。控制台左导航的「可观测性」页消费这两个接口。
 
-### 10.1.2 聚合与指标
+### 10.1.1 聚合与指标
 
 链路不止能列出来，还要能回答「这个租户现在怎么样」。因此在 span 之上做了两层聚合：
 
@@ -561,7 +584,7 @@ platform_usage_cost_total           累计成本
 多副本口径一致，重启后不丢。指标按租户统计，抓取时带上
 `X-Platform-Tenant` 与 `X-Platform-User`。
 
-### 10.1.1 链路是怎么串起来的
+### 10.1.2 链路是怎么串起来的
 
 两侧本来各有各的 trace id：控制面给每个请求发一个，DeerFlow 给每个 run 发一个。
 网关的 `TraceMiddleware` 会**采纳传入的 `X-Trace-Id`**，所以控制面把自己的

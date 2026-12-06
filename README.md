@@ -8,39 +8,33 @@ Agent 的实际运行仍然由**原生 DeerFlow Gateway** 承担，不修改 Dee
 
 ## 架构速览
 
-```
-浏览器 / IM / A2A
-        │
-   Istio Ingress (mTLS)
-        │
-   ┌────▼──────────────────────────┐
-   │ platform-console (Next.js)    │  Agent 创建器、模型目录、MCP/Skill 目录
-   └────┬──────────────────────────┘
-        │
-   ┌────▼──────────────────────────┐
-   │ platform-control-plane        │  租户/RBAC、Agent 注册表、目录、配额、审计
-   │ (FastAPI + Postgres)          │
-   └────┬───────────────┬──────────┘
-        │               │
- ┌──────▼────────┐  ┌───▼──────────────┐
- │ deerflow-     │  │ platform-adapters │
- │ gateway (N)   │  │ 知识库 / A2A /    │
- │ 原生 DeerFlow │  │ Channel 桥接      │
- └──────┬────────┘  └──────────────────┘
-        │ 每个任务独立沙箱
- ┌──────▼────────┐
- │ sandbox pods  │
- └───────────────┘
+完整图文版：**[docs/architecture.html](docs/architecture.html)**（浏览器直接打开）。
+
+```mermaid
+flowchart LR
+  B["浏览器 / 控制台"] -->|"会话 Cookie"| C["control-plane<br/>目录 · 身份 · 配额 · 审计"]
+  C -->|"内部令牌 + owner 头"| G["deerflow-gateway<br/>原生 DeerFlow，零改动"]
+  G -->|"每个任务一个 Pod"| S["沙箱"]
+  C -.->|"中间件注入"| G
+  C --- DB[("Postgres + Redis<br/>两边共用")]
+  G --- DB
 ```
 
-租户隔离由三处叠加保证：**OIDC 身份映射**（租户用户 → DeerFlow `user_id`）、
-**注入的租户中间件**（`extensions.middlewares`，Agent 创建时链路注入）、
-**Istio AuthorizationPolicy**（网络层）。
+平台只占左边一列：**控制面**。右边是上游 DeerFlow 的执行面，
+平台通过它**已经有的** HTTP API 与扩展点接入，没有改过一行 DeerFlow 代码。
+
+租户隔离由四层叠加保证：**身份**（会话 → 租户用户 → DeerFlow `user_id`）、
+**存储**（`agents` 表 `(user_id, name)` 唯一约束）、
+**运行时**（注入的租户中间件）、
+**网络**（Istio AuthorizationPolicy）。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/README.md](docs/README.md) | **文档地图**：按问题找文档、十分钟上手 |
+| [docs/architecture.html](docs/architecture.html) | **架构图文版**：拓扑、四条链路、隔离四层 |
+| [docs/requirements.md](docs/requirements.md) | 需求清单与逐条验收状态 |
 | [docs/architecture.md](docs/architecture.md) | 总体架构、租户模型、Agent 生命周期、部署与治理 |
 | [docs/deerflow-integration.md](docs/deerflow-integration.md) | DeerFlow 2.0 复用面与扩展点的事实清单（含源码位置） |
 | [docs/local-runbook.md](docs/local-runbook.md) | 已验证的本地闭环步骤与踩坑记录 |
@@ -83,10 +77,10 @@ make help         # 全部目标
 
 就绪探针 `/readyz` 会实际探测 DeerFlow 的 agent 管理 API 是否可用。
 
-控制台左导航分五个区：**工作室**（Agent 列表、详情与对话）、**MCP 中心**、
-**Skill 中心**、**模型**、**可观测性**。
+控制台左导航分六个区：**工作室**（Agent 列表、详情与对话）、**MCP 中心**、
+**Skill 中心**、**知识库**、**模型**、**可观测性**。
 
-创建 Agent 走分步向导：**选模型 → 写提示词 → 挂 MCP 与 Skill → 确认**，
+创建 Agent 走分步向导：**选模型 → 写提示词 → 挂 MCP、Skill 与知识库 → 确认**，
 最后一步直接写入平台目录并发布到 DeerFlow。绑定建完还能改——Agent 抽屉里的
 「编辑绑定」改完会重新发布。
 
@@ -95,7 +89,12 @@ make help         # 全部目标
 用不了所选能力的 Agent。
 
 可观测性页按 trace 聚合调用链：控制面 API 调用、DeerFlow 的 run 摘要，
-以及运行时事件（`run.start` / `llm.ai.response` / `llm.tool.result` / `run.end`）。
+以及运行时事件（`run.start` / `llm.ai.response` / `llm.tool.result` / `run.end`），
+并给出每条链的耗时、失败数与 token；指标另有 Prometheus 端点 `/platform/v1/metrics`。
+
+平台已在 Kubernetes + Istio 1.31.4 上实测：跨服务调用全 mTLS，
+非授权服务间调用返回 403。身份面支持飞书 SSO（登录 → 回调 → 会话 → 带 Cookie 调业务 API
+已端到端验证），开发模式仍可用占位头。
 
 ## 许可
 

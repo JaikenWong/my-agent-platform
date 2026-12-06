@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>my-agent-platform 架构总览</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#f7f5f0; --card:#ffffff; --line:#e9e3d6; --line-soft:#f1ede4;
+    --text:#14171e; --muted:#7c7a72; --body:#3a4256;
+    --primary:#2f6f5e; --accent:#c97b3f; --danger:#b06367;
+    --mono:'JetBrains Mono', ui-monospace, monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--body);
+    font-family:'Outfit', sans-serif; font-size:14.5px; line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:980px; margin:0 auto; padding:44px 24px 80px}
+  h1,h2,h3{font-family:'DM Serif Display', serif; color:var(--text); font-weight:400; letter-spacing:-0.005em}
+  h1{font-size:34px; line-height:1.25; margin:0 0 10px}
+  h2{font-size:24px; margin:0 0 6px}
+  h3{font-size:18px; margin:0 0 4px}
+  .sub{color:var(--muted); font-size:15px; margin:0 0 8px}
+  .lede{
+    font-size:15.5px; color:var(--body); border-left:3px solid var(--primary);
+    padding:10px 0 10px 16px; margin:0 0 4px; max-width:760px;
+  }
+  section{margin-top:52px}
+  .sec-head{display:flex; align-items:center; gap:10px; margin-bottom:6px}
+  .sec-head svg{width:19px; height:19px; color:var(--primary); flex:none}
+  .sec-note{color:var(--muted); margin:0 0 18px; max-width:720px}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px 22px;
+        box-shadow:0 2px 8px rgba(0,0,0,.04)}
+  .grid{display:grid; gap:14px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .fig{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 16px 12px;
+       box-shadow:0 2px 8px rgba(0,0,0,.04); overflow-x:auto}
+  .fig svg{display:block; width:100%; height:auto; min-width:680px}
+  .cap{color:var(--muted); font-size:12.5px; margin:10px 2px 0}
+  table{width:100%; border-collapse:collapse; font-size:13.5px}
+  th,td{text-align:left; padding:9px 12px; border-bottom:1px solid var(--line-soft); vertical-align:top}
+  th{color:var(--muted); font-weight:500; font-size:12px; letter-spacing:.04em; text-transform:uppercase}
+  tr:last-child td{border-bottom:none}
+  td code,p code,li code{font-family:var(--mono); font-size:12.5px; background:var(--line-soft);
+    padding:1px 5px; border-radius:4px; color:var(--text)}
+  .tag{display:inline-block; font-size:11.5px; padding:2px 8px; border-radius:20px; border:1px solid var(--line);
+       color:var(--muted); background:#fbfaf7; white-space:nowrap}
+  .tag.ok{color:var(--primary); border-color:rgba(47,111,94,.28); background:rgba(47,111,94,.08)}
+  .tag.plan{color:var(--accent); border-color:rgba(201,123,63,.28); background:rgba(201,123,63,.08)}
+  .timeline{list-style:none; padding:0; margin:14px 0 0; position:relative}
+  .timeline::before{content:""; position:absolute; left:8px; top:8px; bottom:8px; width:2px; background:var(--primary); opacity:.3}
+  .timeline li{position:relative; padding:0 0 20px 30px}
+  .timeline li::before{content:""; position:absolute; left:2px; top:5px; width:13px; height:13px; border-radius:50%;
+    background:var(--bg); border:2px solid var(--primary)}
+  .timeline strong{display:block; color:var(--text); font-weight:600}
+  .timeline p{margin:2px 0 0; font-size:13.5px}
+  .kv{display:grid; grid-template-columns:132px 1fr; row-gap:9px; column-gap:16px; margin:0}
+  .kv dt{color:var(--muted); border-bottom:1px dashed var(--line); padding-bottom:7px}
+  .kv dd{margin:0; border-bottom:1px dashed var(--line); padding-bottom:7px; color:var(--text)}
+  .kv dt:last-of-type,.kv dd:last-of-type{border-bottom:none}
+  .flow{display:flex; align-items:stretch; gap:10px; flex-wrap:wrap}
+  .step{flex:1 1 150px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px}
+  .step .n{font-family:var(--mono); font-size:11px; color:var(--primary); letter-spacing:.08em}
+  .step .t{color:var(--text); font-weight:600; font-size:13.5px; margin-top:2px}
+  .step .d{color:var(--muted); font-size:12.5px; margin-top:3px; line-height:1.5}
+  .arrow{align-self:center; color:var(--line); flex:none}
+  .arrow svg{width:18px; height:18px}
+  footer{margin-top:56px; padding-top:20px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px}
+  a{color:var(--primary)}
+  .pillrow{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px}
+  @media (max-width:820px){
+    .g2,.g4{grid-template-columns:1fr}
+    h1{font-size:28px}
+    .wrap{padding:28px 18px 60px}
+    section{margin-top:40px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>my-agent-platform 架构总览</h1>
+    <p class="sub">多租户 Agent 平台 · 包裹原生 DeerFlow 2.0 · 零 fork</p>
+    <p class="lede">
+      平台是一层<strong>控制面</strong>：它管租户、目录、身份、配额与审计，
+      并把结果<strong>投影</strong>到原生 DeerFlow 的 API 与扩展点上。
+      执行面一行代码都没改——会话、沙箱、记忆、子 Agent 仍然是 DeerFlow 自己的运行时。
+    </p>
+    <div class="pillrow">
+      <span class="tag ok">K8s + Istio 1.31.4 已实测</span>
+      <span class="tag ok">mTLS STRICT 已实测</span>
+      <span class="tag ok">知识库中心已落地</span>
+      <span class="tag ok">Prometheus 指标已落地</span>
+      <span class="tag ok">飞书 SSO 已落地</span>
+      <span class="tag plan">Keycloak 适配器待补</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h18v18H3z"/><path d="M9 9h6v6H9z"/></svg>
+      <h2>一张图看懂</h2>
+    </div>
+    <p class="sec-note">控制面与执行面之间只有两条通道：DeerFlow 已有的 HTTP API，和进程内注入的 middleware。数据面（Postgres / Redis）两边共用。</p>
+    <div class="fig">
+      <svg viewBox="0 0 920 300" role="img" aria-label="平台拓扑">
+        <defs>
+          <marker id="ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+            <path d="M0 0 L9 4.5 L0 9 z" fill="#b9b2a2"/>
+          </marker>
+          <style>
+            .b{fill:#ffffff; stroke:#e2dccc; rx:10}
+            .bt{fill:#14171e; font-family:'Outfit'; font-size:14px; font-weight:600}
+            .bs{fill:#7c7a72; font-family:'Outfit'; font-size:11.5px}
+            .al{fill:#7c7a72; font-family:'Outfit'; font-size:11px}
+            .zl{fill:#7c7a72; font-family:'Outfit'; font-size:11px; letter-spacing:.09em; text-transform:uppercase}
+            .mesh{fill:none; stroke:#2f6f5e; stroke-width:1.2; stroke-dasharray:5 4; opacity:.5}
+            .ln{stroke:#b9b2a2; stroke-width:1.4; fill:none; marker-end:url(#ar)}
+            .li{fill:none; stroke:#2f6f5e; stroke-width:1.2; opacity:.55; marker-end:url(#ar)}
+          </style>
+        </defs>
+
+        <text x="10" y="22" class="zl">边缘</text>
+        <text x="255" y="22" class="zl">平台控制面（自研）</text>
+        <text x="500" y="22" class="zl">执行面（原生 DeerFlow，零改动）</text>
+
+        <rect class="b" x="10" y="40" width="185" height="58"/>
+        <text x="26" y="66" class="bt">浏览器 / 控制台</text>
+        <text x="26" y="84" class="bs">单页应用 · 六视图</text>
+
+        <rect class="b" x="255" y="40" width="185" height="58"/>
+        <text x="271" y="66" class="bt">control-plane</text>
+        <text x="271" y="84" class="bs">目录 · 身份 · 配额 · 审计</text>
+
+        <rect class="mesh" x="488" y="30" width="424" height="80" rx="14"/>
+        <rect class="b" x="500" y="40" width="185" height="58"/>
+        <text x="516" y="66" class="bt">deerflow-gateway</text>
+        <text x="516" y="84" class="bs">Agent CRUD · 运行时 · 沙箱</text>
+
+        <rect class="b" x="745" y="40" width="167" height="58"/>
+        <text x="761" y="66" class="bt">沙箱 Pod</text>
+        <text x="761" y="84" class="bs">每个任务一个</text>
+
+        <text x="790" y="32" class="al">Istio 网格 · mTLS STRICT</text>
+
+        <path class="ln" d="M195 69 L250 69"/>
+        <text x="199" y="60" class="al">会话 Cookie</text>
+        <path class="ln" d="M440 69 L495 69"/>
+        <text x="443" y="60" class="al">内部令牌</text>
+        <path class="ln" d="M685 69 L740 69"/>
+        <text x="690" y="60" class="al">创建 Pod</text>
+
+        <path class="li" d="M592 98 L592 150"/>
+        <rect class="b" x="500" y="155" width="185" height="56"/>
+        <text x="516" y="180" class="bt">platform-middlewares</text>
+        <text x="516" y="198" class="bs">注入进网关进程内</text>
+
+        <rect class="b" x="10" y="155" width="235" height="56"/>
+        <text x="26" y="180" class="bt">Postgres</text>
+        <text x="26" y="198" class="bs">platform_data + deerflow 两个 schema</text>
+
+        <rect class="b" x="265" y="155" width="185" height="56"/>
+        <text x="281" y="180" class="bt">Redis</text>
+        <text x="281" y="198" class="bs">运行所有权 · 流式桥</text>
+
+        <path class="li" d="M127 155 L127 125"/>
+        <path class="li" d="M357 155 L357 125"/>
+        <text x="10" y="238" class="al">共享数据面：网关直接读写同一套 Postgres / Redis，多副本天然一致</text>
+      </svg>
+      <p class="cap">图 1 · 平台只占左边一列；右边两列是上游 DeerFlow 的运行时，平台通过它已有的 API 与扩展点接入。</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v6H4z"/><path d="M4 14h10v6H4z"/><path d="M18 14h2v6h-2z"/></svg>
+      <h2>四条关键链路</h2>
+    </div>
+    <p class="sec-note">每条链路都是一次真实请求走过的路径，没有一条依赖改动 DeerFlow 源码。</p>
+
+    <div class="grid g2">
+      <div class="card">
+        <h3>① 创建并发布一个 Agent</h3>
+        <ol class="timeline">
+          <li><strong>控制面校验</strong><p>目录归属、能力绑定、知识库绑定一起校验，任何一条不成立就拒绝发布（409）。</p></li>
+          <li><strong>投影成 AgentConfig</strong><p>平台定义 → DeerFlow 的 AgentConfig 文档 + SOUL.md。</p></li>
+          <li><strong>下发</strong><p><code>POST /api/agents</code>，网关落库；<code>agent_storage.backend=db</code> 时直接写共享 Postgres。</p></li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <h3>② 一次对话</h3>
+        <ol class="timeline">
+          <li><strong>会话鉴权</strong><p>平台在边缘认证用户（飞书 SSO / 开发头），解析出 (租户, 用户)。</p></li>
+          <li><strong>代用户调用</strong><p>内部令牌 + <code>X-DeerFlow-Owner-User-Id</code>，网关按 user_id 分桶载入定义。</p></li>
+          <li><strong>执行与回传</strong><p>模型调用、工具调用、沙箱全部在网关内；运行时事件回传后并进同一条 trace。</p></li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <h3>③ 能力绑定与下发</h3>
+        <ol class="timeline">
+          <li><strong>目录是全量</strong><p>模型 / MCP / Skill 三个目录每次同步都是全量并集。</p></li>
+          <li><strong>白名单收窄</strong><p>Agent 侧只写自己要用的那几项，DeerFlow 看到的可见集合就是交集。</p></li>
+          <li><strong>热生效</strong><p>三条通道都走管理端 API，改完不用重启网关；被停用的项在发布时就会被拒。</p></li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <h3>④ 知识库绑定</h3>
+        <ol class="timeline">
+          <li><strong>目录登记</strong><p>平台登记「租户名 ↔ provider 的 dataset id」，检索本身仍在 provider 侧。</p></li>
+          <li><strong>按名字绑定</strong><p>Agent 写 <code>knowledge.bases</code>，平台解析成 dataset id。</p></li>
+          <li><strong>投影</strong><p>生成 DeerFlow 的 <code>knowledge_scope</code>，平台侧先按上游契约校验再发。</p></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg>
+      <h2>隔离靠四层叠加</h2>
+    </div>
+    <p class="sec-note">任何一层单独都不够：去掉中间件，跨租户读仍被存储层挡住；但若某条路径绕过 user_id 解析，网络层与中间件是兜底。</p>
+    <div class="card">
+      <table>
+        <thead><tr><th style="width:120px">层</th><th style="width:250px">机制</th><th>失效时的表现</th></tr></thead>
+        <tbody>
+          <tr><td><strong>身份</strong></td><td>会话 Cookie → 平台 principal → DeerFlow <code>user_id</code></td><td>未认证请求解析不出用户上下文，直接 401</td></tr>
+          <tr><td><strong>存储</strong></td><td><code>agents</code> 表 <code>(user_id, name)</code> 唯一约束</td><td>跨租户读别人的 Agent 变成 404</td></tr>
+          <tr><td><strong>运行时</strong></td><td>注入的租户守卫 / 配额 / 审计中间件</td><td>越权调用被拒绝并计入审计</td></tr>
+          <tr><td><strong>网络</strong></td><td>Istio AuthorizationPolicy（按 ServiceAccount 主体）</td><td>非授权服务间调用被拒（403 RBAC）</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 9h6v6H9z"/></svg>
+      <h2>平台用到的 DeerFlow 扩展点</h2>
+    </div>
+    <p class="sec-note">全部是上游已经有的能力，平台没有 fork 任何一行 DeerFlow 代码。</p>
+    <div class="card">
+      <table>
+        <thead><tr><th style="width:190px">平台能力</th><th style="width:230px">接入方式</th><th>DeerFlow 侧落点</th></tr></thead>
+        <tbody>
+          <tr><td>Agent 定义</td><td>管理端 API</td><td><code>/api/agents</code> 的 CRUD + <code>AgentConfig</code> 文档</td></tr>
+          <tr><td>模型目录</td><td>管理端 API</td><td><code>PUT /api/managed-models</code>（读-改-写）</td></tr>
+          <tr><td>MCP 目录</td><td>管理端 API</td><td><code>PUT /api/mcp/config</code>，整体替换 server map</td></tr>
+          <tr><td>Skill 目录</td><td>管理端 API</td><td><code>PUT /api/skills/{name}</code>，只管启停</td></tr>
+          <tr><td>租户中间件</td><td>配置声明</td><td><code>extensions.middlewares</code>，进程内注入</td></tr>
+          <tr><td>知识库作用域</td><td>AgentConfig 字段</td><td><code>knowledge_scope</code>（平台按上游契约校验）</td></tr>
+          <tr><td>沙箱</td><td>配置 + provisioner</td><td><code>AioSandboxProvider</code> + <code>docker/provisioner</code></td></tr>
+          <tr><td>调用链</td><td>HTTP 头</td><td>网关采纳传入的 <code>X-Trace-Id</code>，两侧合成一条链</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16v12H4z"/><path d="M4 10h16"/></svg>
+      <h2>部署拓扑（K8s + Istio）</h2>
+    </div>
+    <p class="sec-note">已在 OrbStack 集群（Kubernetes 1.36 + Istio 1.31.4）apply 并实测。</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>命名空间 agent-platform</h3>
+        <dl class="kv">
+          <dt>control-plane</dt><dd>2 副本 · 生成 extensions 文档到共享卷</dd>
+          <dt>deerflow-gateway</dt><dd>2 副本 · initContainer 等共享卷上的文档</dd>
+          <dt>platform-console</dt><dd>nginx，静态资源 + 反代平台 API</dd>
+          <dt>sandbox-provisioner</dt><dd>RBAC 授权它为每个任务建沙箱 Pod</dd>
+          <dt>postgres / redis</dt><dd>数据面；平台与网关共用</dd>
+          <dt>共享卷</dt><dd>extensions 文档 + DeerFlow home</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h3>网格里的三张牌</h3>
+        <dl class="kv">
+          <dt>PeerAuthentication</dt><dd>STRICT：工作负载证书由 Istio CA 签发</dd>
+          <dt>AuthorizationPolicy</dt><dd>网关只接受 control-plane；控制面只接受 console 与网关</dd>
+          <dt>Gateway + VirtualService</dt><dd>控制台是唯一对外暴露的工作负载</dd>
+        </dl>
+        <p class="cap" style="margin-top:14px">
+          实测：明文从网格外进来被重置；换身份带合法令牌照样 403 RBAC —— 拦截发生在网格层。
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+      <h2>可观测性</h2>
+    </div>
+    <p class="sec-note">一次对话的所有环节落在同一条 trace 上；指标全部从落库的 span 算出来，多副本口径一致。</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>一条 trace 上的三类 span</h3>
+        <table>
+          <thead><tr><th style="width:80px">类型</th><th>内容</th></tr></thead>
+          <tbody>
+            <tr><td><code>api</code></td><td>控制面的每个请求：方法、路径、状态码、耗时</td></tr>
+            <tr><td><code>run</code></td><td>DeerFlow 的 run 摘要：状态、LLM 次数、token 分解、耗时</td></tr>
+            <tr><td><code>event</code></td><td>运行时事件：<code>llm.ai.response</code> / <code>run.end</code> / 工具结果…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3>指标端点</h3>
+        <p style="margin:2px 0 10px"><code>GET /platform/v1/metrics</code>（Prometheus 文本格式，按租户）</p>
+        <table>
+          <tbody>
+            <tr><td><code>platform_traces_total</code></td><td>调用链总数</td></tr>
+            <tr><td><code>platform_spans_total{kind}</code></td><td>span 数，按类型</td></tr>
+            <tr><td><code>platform_runs_total{status}</code></td><td>运行数，按状态</td></tr>
+            <tr><td><code>platform_run_duration_seconds</code></td><td>耗时的 p50 / p95 / sum / count</td></tr>
+            <tr><td><code>platform_tokens_total{direction}</code></td><td>token 汇总</td></tr>
+            <tr><td><code>platform_usage_cost_total</code></td><td>累计成本</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
+      <h2>想上手？看哪一篇</h2>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th style="width:230px">文档</th><th>什么时候看</th></tr></thead>
+        <tbody>
+          <tr><td><code>docs/README.md</code></td><td>总入口：按问题找文档、按阶段看进度</td></tr>
+          <tr><td><code>docs/requirements.md</code></td><td>需求：能力清单、验收状态、非目标</td></tr>
+          <tr><td><code>docs/architecture.md</code></td><td>设计：每个模块为什么这么做</td></tr>
+          <tr><td><code>docs/deerflow-integration.md</code></td><td>与上游的事实核对：接口、扩展点、运行时限制</td></tr>
+          <tr><td><code>docs/local-runbook.md</code></td><td>动手：怎么跑起来、怎么验证、踩过哪些坑</td></tr>
+          <tr><td><code>docs/adr/</code></td><td>为什么这么选（不可逆的决策）</td></tr>
+          <tr><td><code>schema/agent-definition.v1.json</code></td><td>Agent 定义的公开契约</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    my-agent-platform · 架构总览 · 与 <code>docs/architecture.md</code> 同步维护
+  </footer>
+</div>
+</body>
+</html>

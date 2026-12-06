@@ -112,8 +112,17 @@ Agent 包格式：`{"format": "deerflow.custom-agent", "version": 1, "agent": {.
 - `pat.py`：个人访问令牌。
 - `providers.py` / `local_provider.py`：本地用户库（`users` 表在共享持久化库中）。
 
-**平台做法**：control-plane 充当 OIDC Provider，DeerFlow 自行校验 -> `bind_authenticated_user`。
-零 fork 可行。
+**平台做法（已定，见 ADR-0004）**：**认证发生在平台边缘**，DeerFlow 不参与。
+平台解析出（租户，用户）后，用共享内部令牌 + `X-DeerFlow-Owner-User-Id`
+代用户调用网关的 `/api/*`，DeerFlow 侧零改动。
+
+让 DeerFlow 自己也接同一个 IdP 是**配置**的事（上面的 `oidc.py` 是 provider-agnostic 的，
+标准 OIDC 都能接），但平台的认证必须在平台这一层做完：控制台在平台后面，
+网关的 agent API 也只接受平台的调用。
+
+> 注意形状差异：飞书**不是标准 OIDC**（没有 discovery、没有 JWKS 签名的 id_token），
+> 它的用户身份接口是 `authen/v1/user_info`。所以平台侧做的是 provider 适配器，
+> 不是通用 OIDC 客户端。
 
 ## 3.1 授权面（平台必须知道的前提）
 
@@ -316,6 +325,34 @@ Skill 实现：`skills/`（`parser`、`catalog`、`installer`、`projection`、
 - 契约：`contracts/knowledge_sources.v1.json`。
 - 社区集成：`community/ragflow/`、`community/lightrag/`。
   检索侧另有 Qdrant / Milvus / VikingDB / MOI / Dify 等（社区目录中可见 ragflow、lightrag）。
+
+### 11.1 KnowledgeScope 的确切契约（平台侧校验的依据）
+
+`backend/packages/harness/deerflow/knowledge_scope.py`，version 1：
+
+```python
+class KnowledgeScope(_StrictModel):        # extra = forbid
+    version: Literal[1]
+    mode: Literal["all", "selected", "disabled"]
+    dataset_ids: list[str] | None = None      # 最多 100
+    document_filters: list[KnowledgeDocumentFilter] | None = None
+    display: KnowledgeScopeDisplay | None = None   # 最多 20 数据集 / 50 文档
+```
+
+约束（平台侧逐条复刻，见 `app/auth/../services/knowledge.py`）：
+
+- `mode` 为 `all` / `disabled` 时，**不得**带 dataset_ids / document_filters / display。
+- `mode` 为 `selected` 时，dataset_ids 至少一个，且去重。
+- document_filter 的 dataset_id 必须属于已选数据集；每个数据集最多一个 filter；
+  全部文档 id 合计不超过 1000。
+- display 里的数据集必须属于已选数据集；展示文档必须落在对应的 document filter 里。
+- canonical 输出：`selected` 时是
+  `{version, mode, dataset_ids, document_filters?, display?}`；
+  `all` / `disabled` 时只有 `{version, mode}`。
+- scope 整体不超过 64 KiB（JSON 字节数）。
+
+> 平台的 scope 是**校验后**再下发的：非法 scope 在控制面就被拒（409），
+> 而不是让网关回一个看不懂的 422。
 
 ## 12. 平台自研清单（反清单）
 
