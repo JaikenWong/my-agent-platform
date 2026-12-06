@@ -583,3 +583,82 @@ curl http://localhost:8080/platform/v1/metrics \
 
 > 坑：`loadCatalogs()` 早期用 `Promise.all`，一个目录接口抖动就把四个目录全清空。
 > 现在每个目录各自 catch，一个失败只影响自己。
+
+## 11. 飞书单点登录
+
+### 11.1 飞书侧要做的四件事
+
+1. 开发者后台 → **企业自建应用**，拿到 app_id（`cli_xxx`）与 app_secret。
+2. 开发配置 → **安全设置** → 重定向 URL，填
+   `<平台对外地址>/platform/v1/auth/callback`，必须与平台算出来的完全一致
+   （协议、端口、结尾斜杠都算）。
+3. 权限管理 → 申请权限并**发布版本**（不发布，权限不生效）。
+   只做登录与身份识别时，`authen` 的用户信息接口本身不需要额外权限；
+   想按部门映射租户才需要通讯录权限。
+4. 记住用户的 `union_id`（或 `open_id`），它进 `PLATFORM_ADMIN_SUBJECTS` 就是平台管理员。
+
+### 11.2 平台侧的配置
+
+```bash
+# 本地栈（compose）
+PLATFORM_IDENTITY_PROVIDER=feishu
+PLATFORM_PUBLIC_URL=http://localhost:8080
+FEISHU_APP_ID=cli_xxx
+FEISHU_APP_SECRET=xxx
+PLATFORM_ADMIN_SUBJECTS=on_xxxxxxxx
+
+# 集群（K8s）
+kubectl set env deployment/platform-control-plane -n agent-platform \
+  PLATFORM_IDENTITY_PROVIDER=feishu \
+  PLATFORM_PUBLIC_URL=https://platform.example.com \
+  PLATFORM_ADMIN_SUBJECTS=on_xxxxxxxx
+kubectl rollout restart deployment/platform-control-plane -n agent-platform
+```
+
+app_id / app_secret 走环境变量进 Secret（`scripts/k8s-secrets.sh` 会带上），不进数据库。
+
+### 11.3 接口
+
+```bash
+curl -i http://localhost:8080/platform/v1/auth/login       # 307 到飞书
+curl -s http://localhost:8080/platform/v1/auth/me            # 现在的身份
+curl -X POST http://localhost:8080/platform/v1/auth/logout  # 撤销会话
+```
+
+### 11.4 不用真凭据也能验整条链路
+
+`deploy/k8s/fixtures/feishu-mock.yaml` 是一个飞书接口的替身，
+回答登录时要用的三个调用，因此整条链路可以离线验证：
+
+```bash
+kubectl apply -f deploy/k8s/fixtures/feishu-mock.yaml
+kubectl set env deployment/platform-control-plane -n agent-platform \
+  PLATFORM_IDENTITY_PROVIDER=feishu \
+  PLATFORM_FEISHU_APP_ID=cli_mock \
+  PLATFORM_FEISHU_APP_SECRET=mock-secret \
+  PLATFORM_FEISHU_AUTHORIZE_ENDPOINT=http://feishu-mock:8080/authorize \
+  PLATFORM_FEISHU_API_BASE=http://feishu-mock:8080 \
+  PLATFORM_PUBLIC_URL=http://127.0.0.1:18081
+```
+
+实测结果（集群里）：
+
+```text
+GET  /platform/v1/auth/login      -> 307 到飞书，带上 client_id/redirect_uri/state
+GET  /platform/v1/auth/callback   -> 307 回控制台 + platform_session Cookie
+GET  /platform/v1/auth/me         -> {"authenticated":true,"provider":"feishu",
+                                     "tenant":"feishu-tk_mock","user":"on_mock",
+                                     "role":"owner"}
+GET  /platform/v1/agents          -> 200（只带 Cookie，不带任何身份头）
+GET  /platform/v1/agents(无会话)   -> 401
+```
+
+### 11.5 几个要点
+
+- 飞书返回的邮箱是管理员导入的、用户没有实时验证过，**不要拿它当登录凭证**；
+  平台用 `union_id` 做主体标识。
+- 回调的 `state` 用双重提交校验（平台自己写进 HttpOnly Cookie 再比对），
+  否则登录接口可以被 CSRF。
+- 会话存在数据库里而不是自签 JWT：登出能立刻撤销，多副本也不用额外存储。
+- 切回占位头模式：`PLATFORM_IDENTITY_PROVIDER=dev`，
+  控制台会自动继续发 `X-Platform-*` 头。

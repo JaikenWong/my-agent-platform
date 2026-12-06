@@ -53,6 +53,7 @@
           <div class="ru-sub" id="user-tenant">acme</div>
         </div>
       </div>
+      <a class="rail-link" id="logout-link" href="#" hidden>退出登录 →</a>
       <a class="rail-link" href="/docs" target="_blank" rel="noreferrer">API 文档 →</a>
     </div>
   </aside>
@@ -167,6 +168,22 @@
 
     </div>
   </main>
+</div>
+
+<div id="login-screen" class="overlay hidden">
+  <div class="wizard">
+    <div class="wizard-head">
+      <h2 class="wizard-title">需要登录</h2>
+      <p class="wizard-sub">这个部署使用身份提供方登录。登录之后，平台才知道你属于哪个租户。</p>
+    </div>
+    <div class="wizard-body">
+      <div class="hint" id="login-hint"></div>
+    </div>
+    <div class="wizard-foot">
+      <span class="spacer"></span>
+      <button class="btn primary" id="login-button">登录</button>
+    </div>
+  </div>
 </div>
 
 <div id="wizard" class="overlay hidden"></div>

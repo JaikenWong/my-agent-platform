@@ -43,6 +43,36 @@ class Settings(BaseSettings):
     # --- Identity mapping ---------------------------------------------------
     user_id_namespace: str = Field(default="platform", description="Prefix for derived DeerFlow user ids.")
 
+    # --- Identity provider -------------------------------------------------
+    identity_provider: str = Field(
+        default="dev",
+        description="Who authenticates the user at the platform edge: dev | feishu.",
+    )
+    public_url: str = Field(
+        default="",
+        description="The URL the browser uses to reach the platform. Used to build the callback URL.",
+    )
+    session_ttl_seconds: int = Field(default=8 * 3600, ge=300, le=7 * 24 * 3600)
+    admin_subjects: str = Field(
+        default="",
+        description="Comma separated external subjects that become platform owners.",
+    )
+    feishu_app_id: str = Field(default="", description="The Feishu application id (cli_xxx).")
+    feishu_app_secret: str = Field(default="", description="The Feishu application secret.")
+    feishu_authorize_endpoint: str = Field(
+        default="https://open.feishu.cn/open-apis/authen/v1/authorize"
+    )
+    feishu_api_base: str = Field(default="https://open.feishu.cn")
+    feishu_scope: str = Field(default="", description="Space separated Feishu scopes to request.")
+    feishu_redirect_uri: str = Field(
+        default="",
+        description="The callback URL registered in the Feishu console. Derived from public_url when empty.",
+    )
+    session_cookie_secure: bool = Field(
+        default=False,
+        description="Set it when the platform is served over HTTPS.",
+    )
+
     # --- Runtime state -----------------------------------------------------
     extensions_config_path: str = Field(
         default="",

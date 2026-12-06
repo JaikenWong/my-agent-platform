@@ -10,12 +10,15 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import build_provider
+from app.auth.session import SESSION_COOKIE, load_session
 from app.config import settings
 from app.db import get_session
 from app.identity import build_deerflow_user_id
+from app.models import Tenant, User
 
 
 @dataclass(frozen=True)
@@ -27,36 +30,73 @@ class PlatformPrincipal:
 
 
 async def get_principal(
-    x_platform_tenant: str = Header(..., alias="X-Platform-Tenant"),
-    x_platform_user: str = Header(..., alias="X-Platform-User"),
-    x_platform_role: str = Header("member", alias="X-Platform-Role"),
+    request: Request,
+    x_platform_tenant: str | None = Header(None, alias="X-Platform-Tenant"),
+    x_platform_user: str | None = Header(None, alias="X-Platform-User"),
+    x_platform_role: str | None = Header(None, alias="X-Platform-Role"),
     session: AsyncSession = Depends(get_session),
 ) -> PlatformPrincipal:
     """Resolve the caller's platform identity.
 
-    The headers are placeholders for the real OIDC-derived identity. They are
-    trusted only because the console-facing edge strips and re-injects them;
-    the gateway must never be reachable with these headers set by a client.
+    With an identity provider configured the session cookie decides who the
+    caller is; the session was opened by the login round trip and cannot be
+    forged. The placeholder headers are only honoured in the development
+    mode, where nobody authenticates at all.
 
     The mapping to the DeerFlow user id is recorded on first use so that
     runtime callbacks carrying only the DeerFlow id (the quota middleware,
     for example) can be resolved back to a tenant.
     """
-    if not x_platform_tenant.strip():
+    provider = build_provider()
+    if provider.name == "dev":
+        return await _principal_from_headers(
+            session,
+            tenant=x_platform_tenant,
+            user=x_platform_user,
+            role=x_platform_role,
+        )
+
+    token = request.cookies.get(SESSION_COOKIE)
+    row = await load_session(session, token)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not signed in")
+
+    user = await session.get(User, row.user_id)
+    tenant = await session.get(Tenant, row.tenant_id)
+    if user is None or tenant is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not signed in")
+
+    return PlatformPrincipal(
+        tenant_slug=tenant.slug,
+        user_id=user.external_subject,
+        role=user.role,
+        deerflow_user_id=user.deerflow_user_id,
+    )
+
+
+async def _principal_from_headers(
+    session: AsyncSession,
+    *,
+    tenant: str | None,
+    user: str | None,
+    role: str | None,
+) -> PlatformPrincipal:
+    """Resolve the identity from the development headers."""
+    if not tenant or not tenant.strip():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing tenant")
-    if not x_platform_user.strip():
+    if not user or not user.strip():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="missing user")
 
     deerflow_user_id = build_deerflow_user_id(
-        x_platform_tenant.strip(),
-        x_platform_user.strip(),
+        tenant.strip(),
+        user.strip(),
         namespace=settings.user_id_namespace,
     )
 
     principal = PlatformPrincipal(
-        tenant_slug=x_platform_tenant.strip(),
-        user_id=x_platform_user.strip(),
-        role=x_platform_role.strip() or "member",
+        tenant_slug=tenant.strip(),
+        user_id=user.strip(),
+        role=(role or "member").strip() or "member",
         deerflow_user_id=deerflow_user_id,
     )
 

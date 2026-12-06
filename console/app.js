@@ -9,6 +9,7 @@ const state = {
   knowledge: [],
   traces: [],
   traceOverview: null,
+  identity: null,
   traceFilter: { kind: "", status: "", window: "" },
   toolGroups: [],
   current: null,
@@ -21,11 +22,44 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 function headers(extra) {
-  const h = {
-    "X-Platform-Tenant": "acme",
-    "X-Platform-User": "alice",
-  };
+  // The placeholder headers are only meaningful in the development mode.
+  // With a real identity provider the session cookie decides who the caller
+  // is, and sending a self declared identity would only be misleading.
+  const h = {};
+  if (!state.identity || state.identity.provider === "dev") {
+    h["X-Platform-Tenant"] = "acme";
+    h["X-Platform-User"] = "alice";
+  }
   return Object.assign(h, extra || {});
+}
+
+async function loadIdentity() {
+  try {
+    state.identity = await api("GET", "/platform/v1/auth/me");
+  } catch (e) {
+    state.identity = { authenticated: false, provider: "dev" };
+  }
+  renderIdentity();
+  return state.identity;
+}
+
+function renderIdentity() {
+  const identity = state.identity || {};
+  const screen = $("login-screen");
+  if (screen) {
+    const needsLogin = identity.provider !== "dev" && !identity.authenticated;
+    screen.classList.toggle("hidden", !needsLogin);
+    if (needsLogin) {
+      $("login-hint").textContent =
+        "身份提供方：" + identity.provider + "。点击登录后会被带到它的登录页。";
+    }
+  }
+  const logout = $("logout-link");
+  if (logout) logout.hidden = identity.provider === "dev" || !identity.authenticated;
+  if (identity.authenticated) {
+    $("user-name").textContent = identity.display_name || identity.user || "-";
+    $("user-tenant").textContent = identity.tenant || "-";
+  }
 }
 
 async function api(method, path, body) {
@@ -1143,6 +1177,16 @@ $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
 $("reload-traces").onclick = () => loadTraces();
+$("login-button") && ($("login-button").onclick = () => {
+  window.location.href = "/platform/v1/auth/login";
+});
+$("logout-link") && ($("logout-link").onclick = async (event) => {
+  event.preventDefault();
+  try {
+    await api("POST", "/platform/v1/auth/logout");
+  } catch (e) { /* the session may already be gone */ }
+  window.location.href = "/";
+});
 $("open-metrics").onclick = () => openMetrics();
 ["trace-kind", "trace-status", "trace-window"].forEach((id) => {
   const node = $(id);
@@ -1171,6 +1215,7 @@ $("rail-workspace") && ($("rail-workspace").onclick = () => {
 });
 
 (async function boot() {
+  await loadIdentity();
   await loadCatalogs();
   await loadAgents();
   switchView("agents");

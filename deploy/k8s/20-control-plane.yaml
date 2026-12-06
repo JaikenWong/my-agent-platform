@@ -96,6 +96,25 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: deepseek-api-key
+            # Who authenticates the user: dev (the placeholder headers) or
+            # feishu. Flip it to feishu and fill in the application
+            # credentials below once the redirect URL is registered.
+            - name: PLATFORM_IDENTITY_PROVIDER
+              value: "dev"
+            - name: PLATFORM_PUBLIC_URL
+              value: ""
+            - name: PLATFORM_ADMIN_SUBJECTS
+              value: ""
+            - name: PLATFORM_FEISHU_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: feishu-app-id
+            - name: PLATFORM_FEISHU_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: feishu-app-secret
             - name: PLATFORM_ENVIRONMENT
               value: production
           volumeMounts:

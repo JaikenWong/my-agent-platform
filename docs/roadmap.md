@@ -19,9 +19,12 @@
 ## P1 — 多租户与安全基线（大部分完成）
 
 - [x] 租户 / 成员表与 slug -> UUID 解析
-- [ ] RBAC API：基于 `users.role` 的接口鉴权（表有了，鉴权未接）
+- [ ] RBAC API：基于 `users.role` 的接口鉴权（role 现在来自身份提供方，接口还没按它判权）
 - [x] 身份映射：`make_safe_user_id(f"{tenant}:{user}")` + 缓存
-- [ ] OIDC：control-plane 作为 Provider，DeerFlow 侧零改动对接（当前是 `X-Platform-*` 占位头）
+- [x] 身份面：**可插拔 provider**（`dev` / `feishu`），飞书 SSO 已端到端验证；
+  会话存数据库（可撤销、多副本共享）、回调 state 双重提交、租户映射表；
+  DeerFlow 侧零改动，占位头降级为开发模式
+- [ ] Keycloak 适配器（标准 OIDC）与多提供方并存
 - [x] `agent_storage.backend=db` 切换，验证多副本一致
 - [x] 租户中间件（注入 `extensions.middlewares`）：越权守卫、配额熔断、审计埋点
 - [x] 安全基线：`allow_host_bash=false`、MCP 注册权限收口、目录归属校验

@@ -1,0 +1,127 @@
+# Test scaffolding: a stand in for the Feishu identity provider.
+#
+# It lets the whole login round trip be verified without real Feishu
+# credentials. Point the control plane at it with
+#   PLATFORM_IDENTITY_PROVIDER=feishu
+#   PLATFORM_FEISHU_AUTHORIZE_ENDPOINT=http://feishu-mock:8080/authorize
+#   PLATFORM_FEISHU_API_BASE=http://feishu-mock:8080
+# It is not part of deploy/k8s-up.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feishu-mock
+  namespace: agent-platform
+data:
+  feishu-mock.py: |
+    """A stand in for the Feishu identity provider."""
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs, urlparse
+
+    USER = {
+        "name": "张三",
+        "en_name": "Zhang San",
+        "open_id": "ou_mock",
+        "union_id": "on_mock",
+        "email": "zhangsan@example.com",
+        "tenant_key": "tk_mock",
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def _json(self, payload, status=200):
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            if parsed.path == "/authorize":
+                params = parse_qs(parsed.query)
+                redirect = params.get("redirect_uri", [""])[0]
+                state = params.get("state", [""])[0]
+                body = ("<html><body><h1>Feishu (mock)</h1><a href=\"" + redirect
+                        + "?code=mock-code&state=" + state + "\">sign in</a></body></html>").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path == "/open-apis/authen/v1/user_info":
+                self._json({"code": 0, "msg": "ok", "data": USER})
+                return
+            self._json({"code": 404, "msg": "not found"}, status=404)
+
+        def do_POST(self):
+            parsed = urlparse(self.path)
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            if parsed.path == "/open-apis/auth/v3/tenant_access_token/internal":
+                self._json({"code": 0, "msg": "ok", "data": {"tenant_access_token": "t-mock"}})
+                return
+            if parsed.path == "/open-apis/authen/v1/access_token":
+                self._json({"code": 0, "msg": "ok", "data": {"access_token": "u-mock", "refresh_token": "r-mock"}})
+                return
+            self._json({"code": 404, "msg": "not found"}, status=404)
+
+    HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feishu-mock
+  namespace: agent-platform
+  labels:
+    app: feishu-mock
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: feishu-mock
+  template:
+    metadata:
+      labels:
+        app: feishu-mock
+    spec:
+      containers:
+        - name: mock
+          image: python:3.12-slim-bookworm
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/mock/feishu-mock.py"]
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: mock
+              mountPath: /mock
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+      volumes:
+        - name: mock
+          configMap:
+            name: feishu-mock
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: feishu-mock
+  namespace: agent-platform
+spec:
+  selector:
+    app: feishu-mock
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

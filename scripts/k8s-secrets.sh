@@ -42,6 +42,8 @@ kubectl create secret generic platform-secrets -n "$NAMESPACE" \
   --from-literal=deerflow-service-password="${PLATFORM_DEERFLOW_SERVICE_PASSWORD}" \
   --from-literal=deerflow-admin-email="${PLATFORM_DEERFLOW_ADMIN_EMAIL:-platform-admin@my-agent-platform.local}" \
   --from-literal=deerflow-admin-password="${PLATFORM_DEERFLOW_ADMIN_PASSWORD}" \
+  --from-literal=feishu-app-id="${FEISHU_APP_ID:-}" \
+  --from-literal=feishu-app-secret="${FEISHU_APP_SECRET:-}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 echo "the platform secret is in place in ${NAMESPACE}"

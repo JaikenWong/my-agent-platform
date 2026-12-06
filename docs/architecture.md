@@ -100,15 +100,56 @@ deerflow_user_id = make_safe_user_id(f"{tenant_id}:{user_id}")
 
 ### 3.3 认证链路
 
-DeerFlow 原生支持 provider-agnostic OIDC（RFC 8414 discovery + JWKS，
-且对 issuer 做固定校验）与本地 JWT（`AUTH_JWT_SECRET`）。
+平台在**自己的边界**上认证用户，然后用内部令牌代用户调用 DeerFlow。
+DeerFlow 全程不知道有 OIDC 这回事——**零 fork**。
 
-因此：
+身份提供方是可插拔的（`app/auth/`），平台只依赖一个接口：
 
-- 平台 control-plane 充当 **OIDC Provider**（或把用户的 IdP 元数据透传给 DeerFlow），
-  DeerFlow 自行校验并 `bind_authenticated_user()`，**无需任何 patch**。
-- 平台也可直接用共享 `AUTH_JWT_SECRET` 签发内部 JWT，走 DeerFlow 的本地 JWT 校验。
-  多副本部署必须显式设置该环境变量，不能依赖自动生成的 `.jwt_secret`。
+```
+IdentityProvider.authorize_url(state, redirect_uri) -> str
+IdentityProvider.exchange(code, redirect_uri)      -> ExternalIdentity
+```
+
+| provider | 用途 |
+| --- | --- |
+| `dev` | 本地开发：仍然认 `X-Platform-Tenant` / `X-Platform-User` 两个占位头 |
+| `feishu` | 飞书企业自建应用：OAuth 授权码 + `user_info` |
+
+飞书**不是标准 OIDC**：没有 discovery、没有 JWKS 签名的 id_token，
+认证走的是 `app_access_token` → `user_access_token` → `user_info` 三步，
+所以它是一个专用适配器，而不是通用 OIDC 客户端。
+
+会话存在平台数据库里（`platform_data.auth_sessions`），不是自签 JWT：
+
+- 登出可以立刻撤销（自签 JWT 做不到，除非再维护一份黑名单）
+- 多副本通过数据库共享，不需要额外的会话存储
+- 只存 token 的哈希，数据库泄露不会直接交出可用会话
+- Cookie 是 HttpOnly + SameSite=Lax
+
+登录流程：
+
+```
+浏览器 ──▶ GET /platform/v1/auth/login
+             平台把 state 写进 HttpOnly Cookie，307 到提供方
+提供方 ──▶ 浏览器 ──▶ GET /platform/v1/auth/callback?code=&state=
+             平台比对 Cookie 里的 state（双重提交，防 CSRF）
+             换 token → 读用户信息 → 映射租户与用户 → 建会话 → 307 回控制台
+```
+
+**租户映射**：提供方给的是"外部租户"（飞书是企业 `tenant_key`），
+平台用 `platform_data.identity_links` 把它映射到平台租户；
+第一次登录时按 `<provider>-<external_tenant>` 建租户，之后管理员可以把
+这个映射改到已有租户上。用户的稳定标识取 `union_id`——
+飞书返回的邮箱是管理员导入的、用户本人没有实时验证过，
+所以平台**不拿邮箱当登录凭证**。
+
+角色（`users.role`）来自平台配置里的管理员名单（`PLATFORM_ADMIN_SUBJECTS`），
+不是客户端自称的请求头。
+
+DeerFlow 原生也支持 provider-agnostic OIDC（RFC 8414 discovery + JWKS，
+且对 issuer 做固定校验）与本地 JWT（`AUTH_JWT_SECRET`），
+所以让 DeerFlow 自己也用同一个提供方登录是**配置的事**，不是代码的事；
+但平台的认证必须在平台这一层做完，所以主路线是上面这条。
 
 ### 3.4 隔离的四层叠加
 
