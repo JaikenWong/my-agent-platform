@@ -83,12 +83,19 @@
 - [x] **执行面三段分离的第一片**：`platform_data.runs` 队列 + `SKIP LOCKED` 领取 + 租约 +
       `POST /agents/{name}/runs`（202）+ `GET /runs/{id}`；渠道对话改走 worker 回包。
       实测：停机时排队的 run 起来后跑完；在飞中的 run 租约过期 → interrupted（不自动重放）
-- [ ] 执行面三段分离的第二片：事件序号与 watermark，客户端按水位续拉（[adr/0008](adr/0008-执行面三段分离.md)）
+- [x] 执行面三段分离的第二片：`platform_data.run_events` 按 run 从 1 连续编号，
+      `GET /platform/v1/agents/{name}/runs/{id}/events?after=<seq>` 按水位续拉并返回
+      `next` / `more`；终态事件直接带 reply / error，只跟流也能拿到答案
+      （[adr/0008](adr/0008-执行面三段分离.md)）
 - [x] 镜像带不可变版本 tag（`v<日期>-<git 短 sha>`）
 - [x] digest 固定机制就绪（`scripts/k8s-pin-digests.py --check/--write`），等镜像进仓库后启用
 - [ ] 预算预留 -> 结算，`charged` 与 `reserved` 分列（[adr/0009](adr/0009-预算预留结算.md)）
-- [ ] 目录同步的消费证据链（下发成功 != 已生效）
-- [ ] 独立的日志采集与检索链路（追踪已有，日志还是容器 stdout）
+- [x] 目录同步的消费证据链：`GET /platform/v1/catalog/verify` 读回三个目录逐条比对
+      （missing / enabled_mismatch / model_mismatch / unexpected），
+      `POST /catalog/sync?verify=true` 在同一次调用里给出结论；某个目录读不到时
+      报告该目录而不是整体 502
+- [x] 独立的日志采集与检索链路：一行一个 JSON 对象 + Loki + 采集器（Compose 与 K8s
+      两套拓扑），`GET /platform/v1/logs` 按租户过滤（[architecture.md §10.1.3](architecture.md)）
 
 ## 风险检查点
 

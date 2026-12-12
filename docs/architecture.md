@@ -408,6 +408,22 @@ DeerFlow 已提供 `GET /api/agent-tool-groups`。
 - **MCP**：平台拥有整张 server map。同步即替换——DeerFlow 的接口以整张表为单位。
 - **Skill**：平台拥有它知道的那些 skill 的启用状态；skill 内容仍在部署的 skill 目录里。
 
+**下发成功 ≠ 已生效**。`sync` 返回 `pushed` 只证明管理端调用没有抛错：保存可能输了竞态、
+有人手改过 extensions 文档、网关可能重启回旧文件。所以平台能**读回**来比对：
+
+```
+GET /platform/v1/catalog/verify
+-> {verified: false,
+    catalogs: {models: {...}, mcp: {...}, skills: {...}},
+    drift: [{catalog, name, problem, expected, actual}, ...],
+    errors: ["skills: gateway down"]}
+```
+
+四种漂移分别对应不同的处置：`missing`（平台有、运行时没有）、`enabled_mismatch`、
+`model_mismatch`、`unexpected`（运行时多出平台不认识的 MCP server —— 下一次全量下发会把它删掉，
+必须说出来）。某个目录读不到时报告该目录的 `error`，其余目录照常给结论，
+不用一个 502 掩盖另外两个正常的目录。`POST /catalog/sync?verify=true` 把下发与读回放在同一次调用里。
+
 **密钥不进库**。目录行只存环境变量名（`secret_ref`），下发时由控制面读环境变量
 注入。模型密钥因此只出现在两个地方：控制面的环境变量、DeerFlow 的托管模型密文。
 

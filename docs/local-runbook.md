@@ -1080,7 +1080,44 @@ python3 scripts/fixtures/feishu-event-probe.py \
 | `PLATFORM_RUN_POLL_INTERVAL_SECONDS` | 1.0 | 队列空时的轮询间隔 |
 | `PLATFORM_RUN_LEASE_SECONDS` | 300 | 租约时长（过期即 interrupted） |
 
-### 15.6 一个真实的坑：模型的回答可能只是一次工具调用
+### 15.6 只跟流也能拿到答案（ADR-0008 第二片）
+
+run 的每一步都落进 `platform_data.run_events`，按 run 从 1 连续编号。客户端记住上次读到的
+`next`，断线后从这里续拉，既不重放也不丢步：
+
+```bash
+H='-H X-Platform-Tenant: acme -H X-Platform-User: alice'
+
+# 第一次：从 0 开始
+curl -s "http://localhost:8080/platform/v1/agents/channel-agent/runs/$RUN/events?after=0" $H
+# {"run_id":"...","next":3,"more":true,"events":[
+#   {"seq":1,"kind":"run.queued","payload":{"agent":"channel-agent","chars":11}},
+#   {"seq":2,"kind":"run.started","payload":{"lease_owner":"worker-1"}},
+#   {"seq":3,"kind":"run.succeeded","payload":{"reply":"我是…","thread_id":"…"}}]}
+
+# 断线重连：接着上次的水位
+curl -s "http://localhost:8080/platform/v1/agents/channel-agent/runs/$RUN/events?after=3" $H
+# {"run_id":"...","next":3,"more":false,"events":[]}
+```
+
+要点：
+
+- **答案在终态事件里**（`run.succeeded` 的 `reply`、`run.failed` 的 `error`），所以只订阅流
+  的客户端不必再取一次 run。
+- 状态与事件**在同一个事务里提交**，流不会描述一个行上没有的状态。
+- 只有持租约的 worker 会写一个正在跑的 run，编号的读-写没有竞争者。
+- `more=false` 且 `events=[]` 表示「到这里为止，暂时没有新的」，不是「流已经关闭」；
+  终态可以从 `kind` 判断。
+
+顺手验一下目录到底生效没有：
+
+```bash
+curl -s "http://localhost:8080/platform/v1/catalog/verify" $H | python3 -m json.tool | head -20
+# 或在下发的同时读回：
+curl -s -X POST "http://localhost:8080/platform/v1/catalog/sync?verify=true" $H
+```
+
+### 15.7 一个真实的坑：模型的回答可能只是一次工具调用
 
 集群实测时出现过「run 成功、但答案是空的」。查下来是**模型没有直接回答，
 而是发起了一次工具调用**（比如澄清工具）：
