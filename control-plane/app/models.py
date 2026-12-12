@@ -291,6 +291,45 @@ class TraceRecord(Base):
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
 
+class PlatformRun(Base):
+    """One agent run that outlives the request that asked for it.
+
+    The row is the hand-off between the request and the worker: the
+    request writes it and returns, a worker claims it with a lease, runs
+    it, and writes the outcome back. A run that was never started is
+    picked up after a restart; a run whose lease expires becomes
+    ``interrupted`` and is **not** replayed automatically, because its
+    side effects may already have happened.
+    """
+
+    __tablename__ = "runs"
+    __table_args__ = (
+        Index("ix_runs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_runs_status_created", "status", "created_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.tenants.id"))
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.agents.id"))
+    agent_name: Mapped[str] = mapped_column(String(63))
+    # The DeerFlow identity the run acts for. It is the identity of the
+    # agent's owner, so the gateway finds the published agent definition.
+    deerflow_user_id: Mapped[str] = mapped_column(String(128))
+    thread_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    message: Mapped[str] = mapped_column(Text)
+    reply: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    trace_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    # Where the answer has to go back to, when the run came from a channel.
+    channel_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    lease_owner: Mapped[str | None] = mapped_column(String(128))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class ChannelBinding(Base):
     """One conversation on a channel, bound to one agent of one tenant.
 

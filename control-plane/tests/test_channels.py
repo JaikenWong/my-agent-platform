@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from app.channels.base import ChannelAuthError, InboundMessage
 from app.channels.feishu import FeishuBotAdapter, compute_signature, decrypt_event
 from app.channels.registry import channel_status
+from app.models import PlatformRun
 from app.services.channels import claim_event, handle_inbound, resolve_binding
 
 TOKEN = "verification-token"
@@ -374,7 +375,7 @@ async def test_an_unbound_chat_is_answered_with_the_hint() -> None:
     assert "渠道" in adapter.replies[0]
 
 
-async def test_a_bound_chat_runs_the_agent_and_answers() -> None:
+async def test_a_bound_chat_queues_a_run_instead_of_running_it_inline() -> None:
     binding = _binding(external_user_id="")
     agent = SimpleNamespace(
         id="a-1",
@@ -384,26 +385,30 @@ async def test_a_bound_chat_runs_the_agent_and_answers() -> None:
         deerflow_owner_user_id="platform:acme:owner-abc",
     )
     adapter = _FakeAdapter()
-    client = _FakeClient()
     session = _FakeSession(
         rows=[binding],
         objects={("Agent", "a-1"): agent},
     )
 
-    result = await handle_inbound(
-        session,
-        adapter,
-        _message(),
-        trace_id="trace-1",
-        client_factory=lambda identity: client,
-    )
+    result = await handle_inbound(session, adapter, _message(), trace_id="trace-1")
 
-    assert result["status"] == "answered"
-    assert result["reply"] == "答案"
-    assert adapter.replies == ["答案"]
-    # The conversation keeps its thread for the next message.
-    assert binding.thread_id == "th-1"
-    assert client.closed is True
+    # The conversation is queued, not run here: that is what makes it
+    # survive a restart of the control plane.
+    assert result["status"] == "queued"
+    assert result["run_id"]
+    assert result["agent"] == "agent-x"
+
+    # The answer is not sent yet -- the worker sends it.
+    assert adapter.replies == []
+
+    queued = [row for row in session.added if isinstance(row, PlatformRun)]
+    assert len(queued) == 1
+    assert queued[0].message == "你好"
+    assert queued[0].status == "queued"
+    assert queued[0].trace_id == "trace-1"
+    assert queued[0].channel_context["chat_id"] == "oc_1"
+    assert queued[0].channel_context["binding_id"] == str(binding.id)
+    assert queued[0].deerflow_user_id == "platform:acme:owner-abc"
 
 
 async def test_a_missing_agent_is_answered_instead_of_crashing() -> None:

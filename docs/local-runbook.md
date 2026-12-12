@@ -1018,3 +1018,84 @@ make k8s-verify                  # mTLS + 跨服务鉴权矩阵 + 渠道闭环
 ```
 
 两者都过了，这次发布才算数。缺一步就当没发布。
+
+## 15. 异步运行面（ADR-0008 的实测）
+
+### 15.1 三段分离现在长什么样
+
+```
+POST /platform/v1/agents/{name}/runs   -> 202 {run_id, status: queued}
+GET  /platform/v1/agents/{name}/runs/{id} -> {status, reply, thread_id, trace_id, ...}
+```
+
+请求只负责**写下 run** 就返回；控制面里的 worker 从数据库里领取（`FOR UPDATE SKIP LOCKED`）
+并跑完。渠道对话也走这条路：run 里带着 channel 上下文，worker 跑完直接把答案回包。
+
+同步接口 `POST /platform/v1/agents/{name}/chat` **保持可用**（短问题的快路径）。
+
+### 15.2 状态机
+
+```
+queued --claim--> running --+--> succeeded
+                           +--> failed
+                           +--> interrupted   （租约过期；不自动重放）
+```
+
+### 15.3 实测：排队中的 run 扛得住平台停机
+
+```bash
+./scripts/fixtures/run-survival-probe.sh
+```
+
+脚本做三件事：停掉控制面 → 直接往库里写一个 `queued` 的 run（模拟"请求已经落库、
+进程却没了"）→ 再写一个租约已过期的 `running` → 启动控制面等 worker 处理。
+
+实测结果（2026-12）：
+
+| run | 结局 | 说明 |
+| --- | --- | --- |
+| 停机时排队的 | **succeeded** | 平台起来后 worker 把它捡起来跑完，答案正常回写 |
+| 租约过期的 | **interrupted** | `the worker lease expired; the run is not replayed automatically` |
+
+第二条是**故意的**：在飞中的任务可能已经产生了副作用（工具调用、扣款），
+自动重放就是把副作用做两遍。所以它停在 `interrupted`，由人或客户端决定要不要重来。
+
+### 15.4 渠道回包现在由 worker 发出
+
+```bash
+./scripts/fixtures/feishu-mock.sh start
+python3 scripts/fixtures/feishu-event-probe.py \
+  http://localhost:8080/platform/v1/channels/feishu/events evt-local-async-2 oc_channel_test
+./scripts/fixtures/feishu-mock.sh replies
+```
+
+实测：事件 → `200 {"ok":true}` → run 入队 → worker 跑完 → 假飞书收到
+"我是渠道验证助手，用一句话帮你确认渠道状态和信息是否畅通。"
+
+### 15.5 参数
+
+| 配置 | 默认 | 含义 |
+| --- | --- | --- |
+| `PLATFORM_RUN_WORKERS` | 2 | 同时跑几个 run |
+| `PLATFORM_RUN_POLL_INTERVAL_SECONDS` | 1.0 | 队列空时的轮询间隔 |
+| `PLATFORM_RUN_LEASE_SECONDS` | 300 | 租约时长（过期即 interrupted） |
+
+### 15.6 一个真实的坑：模型的回答可能只是一次工具调用
+
+集群实测时出现过「run 成功、但答案是空的」。查下来是**模型没有直接回答，
+而是发起了一次工具调用**（比如澄清工具）：
+
+```text
+messages[3] type=ai    len=0  tool_calls=1     <- 助手消息只有工具调用，没有正文
+messages[4] type=tool len=162                 <- 工具的输出（模型要问用户的问题）
+```
+
+原来的 `extract_reply` 只认 `ai` 消息里的正文，于是这条 `len=0` 的消息被跳过，
+最后什么都没剩下——用户看到的是**空答案**。
+
+现在的规则：**最后一条有正文的助手消息优先；没有的话退回最后一条工具输出**
+（对澄清工具来说，那就是模型要问用户的问题）。见
+`control-plane/app/services/conversation.py` 的 `extract_reply`，
+回归测试在 `tests/test_conversation.py`。
+
+> 这条坑对**同步** `/chat` 接口同样成立：模型只要走一次工具，答案就会空。

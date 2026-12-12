@@ -3,13 +3,16 @@
 
 import hashlib
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
 
 TOKEN = "local-test-token"
 KEY = "local-test-encrypt-key"
-URL = "http://127.0.0.1:8082/platform/v1/channels/feishu/events"
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080/platform/v1/channels/feishu/events"
+EVENT_ID = sys.argv[2] if len(sys.argv) > 2 else "evt-after-rollout"
+CHAT_ID = sys.argv[3] if len(sys.argv) > 3 else "oc_channel_test"
 
 
 def post(payload, nonce="v1"):
@@ -31,12 +34,12 @@ def post(payload, nonce="v1"):
 
 event = {
     "schema": "2.0",
-    "header": {"event_id": "evt-after-rollout", "event_type": "im.message.receive_v1", "token": TOKEN},
+    "header": {"event_id": EVENT_ID, "event_type": "im.message.receive_v1", "token": TOKEN},
     "event": {
         "sender": {"sender_id": {"union_id": "on_cluster_user"}, "sender_type": "user"},
         "message": {
             "message_id": "om_after",
-            "chat_id": "oc_cluster_test",
+            "chat_id": CHAT_ID,
             "chat_type": "group",
             "message_type": "text",
             "content": json.dumps({"text": "用一句话介绍你自己"}),

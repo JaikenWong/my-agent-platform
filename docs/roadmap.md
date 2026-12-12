@@ -80,10 +80,12 @@
 借鉴不变量与语义，不借鉴技术栈。
 
 - [x] run 的时限与 CRUD 的时限分开（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`，默认 600s）
+- [x] **执行面三段分离的第一片**：`platform_data.runs` 队列 + `SKIP LOCKED` 领取 + 租约 +
+      `POST /agents/{name}/runs`（202）+ `GET /runs/{id}`；渠道对话改走 worker 回包。
+      实测：停机时排队的 run 起来后跑完；在飞中的 run 租约过期 → interrupted（不自动重放）
+- [ ] 执行面三段分离的第二片：事件序号与 watermark，客户端按水位续拉（[adr/0008](adr/0008-执行面三段分离.md)）
 - [x] 镜像带不可变版本 tag（`v<日期>-<git 短 sha>`）
 - [x] digest 固定机制就绪（`scripts/k8s-pin-digests.py --check/--write`），等镜像进仓库后启用
-- [ ] 执行面三段分离：请求加密落库 -> 独立 worker 领取（SKIP LOCKED + 租约）->
-      事件带序号与 watermark -> 前端按水位续拉（[adr/0008](adr/0008-执行面三段分离.md)）
 - [ ] 预算预留 -> 结算，`charged` 与 `reserved` 分列（[adr/0009](adr/0009-预算预留结算.md)）
 - [ ] 目录同步的消费证据链（下发成功 != 已生效）
 - [ ] 独立的日志采集与检索链路（追踪已有，日志还是容器 stdout）

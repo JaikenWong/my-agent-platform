@@ -111,6 +111,15 @@ class Settings(BaseSettings):
         description="How long a channel run may take before the answer is abandoned.",
     )
 
+    # --- Runs ---------------------------------------------------------------
+    # How many agent runs may execute at the same time. The request writes a
+    # run and returns; a worker claims it from the database.
+    run_workers: int = Field(default=2, ge=1, le=16)
+    run_poll_interval_seconds: float = Field(default=1.0, ge=0.1)
+    # A lease without a renewal. When it expires the run becomes
+    # "interrupted" and is **not** replayed automatically.
+    run_lease_seconds: int = Field(default=300, ge=30)
+
     # --- Runtime state -----------------------------------------------------
     extensions_config_path: str = Field(
         default="",

@@ -235,6 +235,41 @@ class CatalogSyncResponse(BaseModel):
     skills: dict[str, Any] = Field(default_factory=dict)
 
 
+class RunRequest(BaseModel):
+    """A conversation to queue."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=200_000)
+    thread_id: str | None = Field(default=None, max_length=64)
+
+
+class RunResponse(BaseModel):
+    """The handle of a queued run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    status: str
+    agent: str
+
+
+class RunState(BaseModel):
+    """The state of a run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    status: str
+    agent: str
+    thread_id: str | None = None
+    reply: str | None = None
+    error: str | None = None
+    trace_id: str | None = None
+    created_at: str
+    updated_at: str
+
+
 class ChannelBindingCreate(BaseModel):
     """Bind a chat on a channel to an agent of the tenant."""
 

@@ -1,15 +1,19 @@
-"""Channel routing: from an inbound message to a platform conversation.
+"""Channel routing: from an inbound message to a platform run.
 
 The channel adapter has already proved that the message came from the
 provider. This service decides what happens next:
 
 * which tenant and which agent the conversation belongs to,
 * which DeerFlow identity the run acts for,
-* what the answer is and how it goes back.
+* the run that answers the message.
 
 The rule that keeps the tenants apart: a chat belongs to exactly one
 tenant, and the binding says so. Nothing in the inbound message decides
 that -- the platform does.
+
+The conversation itself is **not** run here. The run is queued and a
+worker picks it up, so the answer survives a restart of the control
+plane (see ADR-0008).
 """
 
 from __future__ import annotations
@@ -24,11 +28,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels.base import ChannelAdapter, InboundMessage
-from app.deerflow.client import DeerFlowClient
 from app.models import Agent, AuditLog, ChannelBinding, ChannelChat, ChannelEvent, User
-from app.services.conversation import ConversationError, run_conversation
-from app.services.tracing import collect_run_trace
-from app.services.usage import record_run_usage
+from app.services import runs as run_service
 
 logger = logging.getLogger(__name__)
 
@@ -128,12 +129,13 @@ async def handle_inbound(
     message: InboundMessage,
     *,
     trace_id: str | None = None,
-    client_factory=None,
 ) -> dict[str, Any]:
-    """Answer one inbound message.
+    """Route one inbound message to a run.
 
     The adapter put the message in the platform; this is where the tenant
-    rules apply. The answer goes back through the same adapter.
+    rules apply. The conversation itself is **not** run here: the run is
+    queued, and a worker picks it up. That is what makes the answer
+    survive a restart of the control plane.
     """
     binding = await resolve_binding(
         session,
@@ -168,72 +170,37 @@ async def handle_inbound(
         },
     )
 
-    client = (client_factory or _default_client)(identity)
-    client.trace_id = trace_id
-    try:
-        outcome = await run_conversation(
-            client,
-            agent_name=agent.deerflow_agent_name,
-            message=message.text,
-            thread_id=binding.thread_id,
-        )
-    except ConversationError as exc:
-        logger.warning("channel %s: the run failed: %s", message.channel, exc)
-        await session.commit()
-        delivered = await _safe_reply(adapter, message, RUN_FAILED_REPLY.format(error=exc))
-        return {"status": "failed", "error": str(exc), "replied": delivered}
-
-    try:
-        binding.thread_id = outcome["thread_id"]
-        binding.last_seen_at = datetime.now(UTC)
-        await session.commit()
-
-        await record_run_usage(
-            session,
-            client=client,
-            tenant_id=binding.tenant_id,
-            agent_id=agent.id,
-            thread_id=outcome["thread_id"],
-        )
-        if trace_id:
-            await collect_run_trace(
-                session,
-                client,
-                trace_id=trace_id,
-                tenant_id=binding.tenant_id,
-                agent_id=agent.id,
-                agent_name=agent.name,
-                thread_id=outcome["thread_id"],
-            )
-            await session.commit()
-    finally:
-        await client.aclose()
-
-    reply = outcome.get("reply") or "（这次运行没有产出内容）"
-    delivered = await _safe_reply(adapter, message, reply)
-    await _audit(
+    context = {
+        "channel": message.channel,
+        "event_id": message.event_id,
+        "message_id": message.message_id,
+        "chat_id": message.chat_id,
+        "chat_type": message.chat_type,
+        "user_id": message.user_id,
+        "text": message.text,
+        "binding_id": str(binding.id),
+    }
+    run = await run_service.submit(
         session,
         tenant_id=binding.tenant_id,
-        action="channel.replied",
-        resource_type="channel_binding",
-        resource_id=str(binding.id),
-        detail={
-            "channel": message.channel,
-            "chat_id": message.chat_id,
-            "agent": agent.name,
-            "thread_id": outcome["thread_id"],
-            "delivered": delivered,
-        },
+        agent=agent,
+        deerflow_user_id=identity,
+        message=message.text,
+        thread_id=binding.thread_id,
+        trace_id=trace_id,
+        channel_context=context,
     )
+    binding.last_seen_at = datetime.now(UTC)
     await session.commit()
 
-    return {
-        "status": "answered",
-        "thread_id": outcome["thread_id"],
-        "agent": agent.name,
-        "reply": reply,
-        "replied": delivered,
-    }
+    logger.info(
+        "channel %s: chat %s queued a run (%s) for agent %s",
+        message.channel,
+        message.chat_id,
+        run.id,
+        agent.name,
+    )
+    return {"status": "queued", "run_id": str(run.id), "agent": agent.name}
 
 
 async def _run_identity(
@@ -262,22 +229,25 @@ async def _run_identity(
     )
 
 
-def _default_client(identity: str) -> DeerFlowClient:
-    """Build a DeerFlow client for one identity."""
-    import os
+async def update_binding_thread(
+    session: AsyncSession,
+    binding_id: str,
+    thread_id: str,
+) -> None:
+    """Remember the thread of a conversation.
 
-    from app.config import settings
-
-    token = os.environ.get("DEER_FLOW_INTERNAL_AUTH_TOKEN", "")
-    return DeerFlowClient.for_owner(
-        settings.deerflow_base_url,
-        internal_token=token,
-        owner_user_id=identity,
-        timeout=settings.deerflow_timeout_seconds,
-        run_timeout=settings.deerflow_run_timeout_seconds,
-        service_email=settings.deerflow_service_email,
-        service_password=settings.deerflow_service_password,
-    )
+    The worker calls this after a run: the next message of the same chat
+    continues in the same DeerFlow thread.
+    """
+    try:
+        parsed = uuid.UUID(binding_id)
+    except ValueError:
+        return
+    binding = await session.get(ChannelBinding, parsed)
+    if binding is None:
+        return
+    binding.thread_id = thread_id
+    await session.commit()
 
 
 async def _safe_reply(adapter: ChannelAdapter, message: InboundMessage, text: str) -> bool:

@@ -48,21 +48,33 @@ def extract_text(content: Any) -> str:
 
 
 def extract_reply(state: dict[str, Any]) -> str | None:
-    """Return the last assistant message from a final checkpoint state."""
+    """Return the last assistant message from a final checkpoint state.
+
+    An assistant message that only carries a tool call has no text of its
+    own: the answer the user should see is then the tool's output (for a
+    clarification tool that is the question the model asks). So the text of
+    the last assistant message wins, and the last tool output is the
+    fallback.
+    """
     messages = state.get("messages")
     if not isinstance(messages, list):
         return None
 
+    fallback: str | None = None
     for message in reversed(messages):
         if not isinstance(message, dict):
             continue
         role = message.get("role") or message.get("type")
-        if role not in ("ai", "assistant"):
+        if role in ("ai", "assistant"):
+            text = extract_text(message.get("content"))
+            if text.strip():
+                return text
             continue
-        text = extract_text(message.get("content"))
-        if text.strip():
-            return text
-    return None
+        if role == "tool" and fallback is None:
+            text = extract_text(message.get("content"))
+            if text.strip():
+                fallback = text
+    return fallback
 
 
 async def run_conversation(

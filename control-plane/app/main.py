@@ -19,10 +19,12 @@ from app.routers import auth as auth_router
 from app.routers import audit as audit_router
 from app.routers import catalog as catalog_router
 from app.routers import channels as channels_router
+from app.routers import runs as runs_router
 from app.routers import metrics as metrics_router
 from app.routers import quota as quota_router
 from app.routers import traces as traces_router
 from app.routers import usage as usage_router
+from app.workers.runner import worker_loop
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +94,7 @@ async def lifespan(_: FastAPI):
     Local development convenience; a production deployment should run
     migrations and provision the extensions document itself.
     """
-    from app.db import init_schema
+    from app.db import SessionFactory, init_schema
     from app.services.extensions import ensure_extensions_file
 
     await init_schema()
@@ -101,12 +103,21 @@ async def lifespan(_: FastAPI):
         ensure_extensions_file(settings.extensions_config_path)
 
     seeder = asyncio.create_task(_seed_catalog_when_ready())
+    workers = [
+        asyncio.create_task(worker_loop(SessionFactory))
+        for _ in range(settings.run_workers)
+    ]
     try:
         yield
     finally:
         seeder.cancel()
+        for worker in workers:
+            worker.cancel()
         with suppress(asyncio.CancelledError):
             await seeder
+        for worker in workers:
+            with suppress(asyncio.CancelledError):
+                await worker
 
 
 app = FastAPI(
@@ -129,6 +140,7 @@ app.include_router(auth_router.router)
 app.include_router(audit_router.router)
 app.include_router(catalog_router.router)
 app.include_router(channels_router.router)
+app.include_router(runs_router.router)
 app.include_router(metrics_router.router)
 app.include_router(quota_router.router)
 app.include_router(traces_router.router)

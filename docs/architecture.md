@@ -83,20 +83,22 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
    回包：回到原会话；没绑定就回提示并把会话记进「已发现的会话」
 ```
 
-**⑥ 一次长任务的执行面（当前形态与目标形态）**
+**⑥ 一次长任务的执行面（已落地第一片）**
 
 ```
-当前：控制台/渠道 -> control-plane -> POST /api/threads/{id}/runs/wait（阻塞到结束）
-      一次 HTTP 请求 = 一次执行；浏览器关掉、进程重启，任务就没了
-
-目标：接收（加密落库）-> 独立 worker 领取（SKIP LOCKED + 租约）-> 事件带序号与 watermark
-      -> 客户端按水位续拉；断线只结束订阅，不取消执行
+请求：控制台/渠道 -> control-plane -> 写一行 run（queued）-> 立刻返回 run 句柄
+执行：worker 从库里领取（FOR UPDATE SKIP LOCKED + 租约）-> 调网关起 run -> 落状态/用量/调用链
+回包：渠道场景由 worker 把答案送回原会话；控制台用 GET /runs/{id} 取结果
 ```
 
-当前形态的时限已经分开：CRUD 调用 30s，**run 单独 600s**
-（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`），否则真实任务（工具 + 沙箱）
-会让平台先放弃、而网关继续烧 token，答案与用量都不落库。
-三段分离本身见 [adr/0008](adr/0008-执行面三段分离.md)。
+run 的状态机：`queued -> running -> succeeded | failed | interrupted`。
+**在飞中的 run 租约过期后变成 `interrupted`，不会自动重放**——
+副作用可能已经发生，重跑就是做两遍。
+
+时限也分开了：CRUD 调用 30s，**run 单独 600s**（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`），
+否则真实任务（工具 + 沙箱）会让平台先放弃、而网关继续烧 token，答案与用量都不落库。
+
+还没做的是**订阅侧**：事件带序号与 watermark、客户端按水位续拉（[adr/0008](adr/0008-执行面三段分离.md)）。
 
 > 完整的拓扑图与这几条链路的可视化见 [architecture.html](architecture.html)。
 

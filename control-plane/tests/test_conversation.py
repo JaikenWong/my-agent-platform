@@ -47,3 +47,27 @@ def test_blank_assistant_message_is_skipped() -> None:
         ]
     }
     assert extract_reply(state) == "real answer"
+
+
+def test_a_tool_call_answers_with_the_tool_output() -> None:
+    # The model asked a tool instead of writing an answer: the assistant
+    # message carries the tool call and no text of its own, so the tool's
+    # output is what the user has to see.
+    state = {
+        "messages": [
+            {"type": "human", "content": "帮我查一下"},
+            {"type": "ai", "content": "", "tool_calls": [{"name": "clarify"}]},
+            {"type": "tool", "content": "你要查哪一部分？"},
+        ]
+    }
+    assert extract_reply(state) == "你要查哪一部分？"
+
+
+def test_an_assistant_text_wins_over_a_later_tool_output() -> None:
+    state = {
+        "messages": [
+            {"type": "ai", "content": "答案"},
+            {"type": "tool", "content": "工具输出"},
+        ]
+    }
+    assert extract_reply(state) == "答案"
