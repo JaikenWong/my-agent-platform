@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>console shot</title>
+<style>html,body{margin:0;padding:0;background:#F1F5F9}iframe{width:1440px;height:920px;border:0;display:block}</style>
+</head>
+<body>
+<iframe id="app" src="/"></iframe>
+<script>
+  // A throwaway page: it shows the console, switches to one view and can
+  // open a drawer, so a headless screenshot can capture a specific screen.
+  // It is mounted into the console directory only while a screenshot is
+  // being taken -- it never ships with the product.
+  const params = new URLSearchParams(location.search);
+  const view = params.get("view") || "agents";
+  const open = params.get("open");
+  const wait = Number(params.get("wait") || 3500);
+  setTimeout(() => {
+    const doc = document.getElementById("app").contentDocument;
+    const button = doc.querySelector('[data-view="' + view + '"]');
+    if (button) button.click();
+    if (open) {
+      setTimeout(() => {
+        const cards = doc.querySelectorAll(".acard, .card");
+        for (const card of cards) {
+          if (card.textContent.includes(open)) {
+            card.click();
+            return;
+          }
+        }
+      }, 1200);
+    }
+  }, wait);
+</script>
+</body>
+</html>

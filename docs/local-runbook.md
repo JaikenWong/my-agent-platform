@@ -1099,3 +1099,27 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 回归测试在 `tests/test_conversation.py`。
 
 > 这条坑对**同步** `/chat` 接口同样成立：模型只要走一次工具，答案就会空。
+
+## 16. 控制台截图（文档用）
+
+控制台的说明文档（[console.md](console.md)）里放着真实界面截图。改完控制台界面后
+重跑一次就能让文档保持最新：
+
+```bash
+./scripts/console-shots.sh
+```
+
+脚本做的事：起一个一次性控制面容器（开发身份模式，免登录），把**控制台目录的临时副本**
+挂进去——截图用的临时页面只进副本，不进产品——然后用无头 Chrome 逐个视图截图，
+最后清理容器。
+
+| 视图 | 文件 |
+| --- | --- |
+| 工作室 | `docs/screenshots/console-agents.png` |
+| Agent 抽屉 | `docs/screenshots/console-agent-drawer.png` |
+| 渠道 | `docs/screenshots/console-channels.png` |
+| 可观测性 | `docs/screenshots/console-traces.png` |
+| 知识库 | `docs/screenshots/console-knowledge.png` |
+| 模型 | `docs/screenshots/console-models.png` |
+
+截图里的数据是本地开发栈的真实数据；换环境重跑会得到内容不同、版式一致的图。

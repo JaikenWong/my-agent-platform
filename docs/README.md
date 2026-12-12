@@ -12,6 +12,7 @@
 | **为什么这么设计** | [architecture.md](architecture.md) |
 | **平台和 DeerFlow 的接口细节、运行时限制** | [deerflow-integration.md](deerflow-integration.md) |
 | **怎么跑起来、怎么验证、踩过哪些坑** | [local-runbook.md](local-runbook.md) |
+| **控制台长什么样、每个视图干什么** | [console.md](console.md)（带真实界面截图） |
 | **和星图平台对照后，本平台还差什么** | [design-review-vs-xingtu.md](design-review-vs-xingtu.md) |
 | **做到哪一步了、接下来做什么** | [roadmap.md](roadmap.md) |
 | **某个决策为什么这么定** | [adr/](adr/) |
@@ -87,4 +88,6 @@ scripts/                构建 / 下发 / 验证脚本
 - 执行面：run 的时限与 CRUD 分开（30s / 600s），长任务不再"平台先放弃、网关继续烧"
 - 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）
 - 对照评审：与星图平台的 12 条不变量逐条对照，6 条已符合、3 条有差距、3 条不适用
-- 单测：108 个
+- 执行面：run 走队列（`FOR UPDATE SKIP LOCKED` + 租约），排队中的 run 扛得住平台停机
+- 控制台：六个视图的真实截图见 [console.md](console.md)，`./scripts/console-shots.sh` 可重跑
+- 单测：117 个

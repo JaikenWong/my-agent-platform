@@ -30,6 +30,9 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 | `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 规划中（知识库的平台侧与 **Channel 适配层**已在控制面实现） |
 | `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、审计埋点 | 是（以插件注入） |
 
+控制台的六个视图（工作室 / 渠道 / 可观测性 / 知识库 / 模型 / MCP / Skill）、
+每个视图调哪些接口、界面长什么样，见 [console.md](console.md)（带真实截图）。
+
 ### 2.2 关键数据流
 
 四条主链路。每条都只经过上游 DeerFlow **已经有的** API 与扩展点。

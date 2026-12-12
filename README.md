@@ -35,6 +35,7 @@ flowchart LR
 | --- | --- |
 | [docs/README.md](docs/README.md) | **文档地图**：按问题找文档、十分钟上手 |
 | [docs/architecture.html](docs/architecture.html) | **架构图文版**：拓扑、五条链路、隔离四层 |
+| [docs/console.md](docs/console.md) | **控制台说明**：六个视图 + 真实界面截图 |
 | [docs/requirements.md](docs/requirements.md) | 需求清单与逐条验收状态 |
 | [docs/architecture.md](docs/architecture.md) | 总体架构、租户模型、Agent 生命周期、部署与治理 |
 | [docs/deerflow-integration.md](docs/deerflow-integration.md) | DeerFlow 2.0 复用面与扩展点的事实清单（含源码位置） |
