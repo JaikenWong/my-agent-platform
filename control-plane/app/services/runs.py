@@ -30,7 +30,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logs import event
-from app.models import Agent, PlatformRun
+from app.models import Agent, PlatformRun, PlatformRunEvent
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,14 @@ FAILED = "failed"
 INTERRUPTED = "interrupted"
 
 TERMINAL = frozenset({SUCCEEDED, FAILED, INTERRUPTED})
+
+# The step names are the ones the log lane writes too, so a single query
+# shape finds a step in either lane.
+EVENT_QUEUED = "run.queued"
+EVENT_STARTED = "run.started"
+EVENT_SUCCEEDED = "run.succeeded"
+EVENT_FAILED = "run.failed"
+EVENT_INTERRUPTED = "run.interrupted"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +80,78 @@ def to_record(run: PlatformRun) -> RunState:
     )
 
 
+async def append_event(
+    session: AsyncSession,
+    run: PlatformRun,
+    kind: str,
+    **payload: Any,
+) -> PlatformRunEvent:
+    """Append one step to the run's own stream.
+
+    Commits the session, so a state change made just before the call lands
+    in the same transaction as its event: the stream can never describe a
+    state the row does not have.
+
+    The number is per run and dense from 1. The worker that holds the lease
+    is the only writer of a running run, so reading the last number and
+    writing the next one has no competitor.
+    """
+    latest = await session.scalar(
+        select(func.max(PlatformRunEvent.seq)).where(PlatformRunEvent.run_id == run.id)
+    )
+    row = PlatformRunEvent(
+        run_id=run.id,
+        seq=int(latest or 0) + 1,
+        kind=kind,
+        payload=payload,
+    )
+    session.add(row)
+    await session.commit()
+    return row
+
+
+async def list_events(
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    after: int = 0,
+    limit: int = 200,
+) -> list[PlatformRunEvent]:
+    """The steps after a watermark, oldest first."""
+    rows = await session.scalars(
+        select(PlatformRunEvent)
+        .where(PlatformRunEvent.run_id == run_id, PlatformRunEvent.seq > after)
+        .order_by(PlatformRunEvent.seq)
+        .limit(max(1, min(limit, 2000)))
+    )
+    return list(rows)
+
+
+async def event_window(
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    after: int = 0,
+    limit: int = 200,
+) -> tuple[list[PlatformRunEvent], int, bool]:
+    """One page of the stream: the rows, the watermark and ``more``.
+
+    One extra row is read to answer "is there another page" without a
+    second count query, and the watermark is the last sequence actually
+    returned: a client that keeps it never skips a step, even when the page
+    was cut in the middle of a run.
+    """
+    # The page size is bounded here, before the extra row is added: asking for
+    # limit + 1 past the ceiling would make the clamp eat the probe row and
+    # report "no more" on a page that was simply cut.
+    limit = max(1, min(limit, 1000))
+    rows = await list_events(session, run_id, after=after, limit=limit + 1)
+    more = len(rows) > limit
+    window = rows[:limit]
+    watermark = window[-1].seq if window else max(after, 0)
+    return window, watermark, more
+
+
 async def submit(
     session: AsyncSession,
     *,
@@ -98,6 +178,14 @@ async def submit(
     session.add(run)
     await session.commit()
     await session.refresh(run)
+    await append_event(
+        session,
+        run,
+        EVENT_QUEUED,
+        agent=agent.name,
+        thread_id=thread_id,
+        chars=len(message),
+    )
     event(
         logger,
         "run.queued",
@@ -164,7 +252,15 @@ async def mark_succeeded(
     run.lease_owner = None
     run.lease_expires_at = None
     run.updated_at = datetime.now(UTC)
-    await session.commit()
+    # The event carries the answer: a client that only follows the stream
+    # does not need a second fetch to read it.
+    await append_event(
+        session,
+        run,
+        EVENT_SUCCEEDED,
+        thread_id=run.thread_id,
+        reply=reply,
+    )
 
 
 async def mark_failed(session: AsyncSession, run: PlatformRun, *, error: str) -> None:
@@ -173,7 +269,7 @@ async def mark_failed(session: AsyncSession, run: PlatformRun, *, error: str) ->
     run.lease_owner = None
     run.lease_expires_at = None
     run.updated_at = datetime.now(UTC)
-    await session.commit()
+    await append_event(session, run, EVENT_FAILED, error=error)
 
 
 async def mark_interrupted(session: AsyncSession, run: PlatformRun, *, reason: str) -> None:
@@ -184,7 +280,7 @@ async def mark_interrupted(session: AsyncSession, run: PlatformRun, *, reason: s
     run.lease_owner = None
     run.lease_expires_at = None
     run.updated_at = datetime.now(UTC)
-    await session.commit()
+    await append_event(session, run, EVENT_INTERRUPTED, reason=reason)
 
 
 async def reap_expired(session: AsyncSession) -> int:

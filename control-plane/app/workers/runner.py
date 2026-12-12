@@ -78,6 +78,9 @@ async def execute_run(
             run_id=str(run.id),
         ):
             event(logger, "run.started", run=str(run.id), agent=run.agent_name, lease_owner=run.lease_owner)
+            await run_service.append_event(
+                session, run, run_service.EVENT_STARTED, lease_owner=run.lease_owner
+            )
             try:
                 outcome = await run_conversation(
                     client,

@@ -233,6 +233,9 @@ class CatalogSyncResponse(BaseModel):
     models: dict[str, Any] = Field(default_factory=dict)
     mcp: dict[str, Any] = Field(default_factory=dict)
     skills: dict[str, Any] = Field(default_factory=dict)
+    # Present when the caller asked the sync to prove its own result:
+    # "pushed" says the call did not raise, this says the deployment agrees.
+    verification: dict[str, Any] | None = None
 
 
 class RunRequest(BaseModel):
@@ -268,6 +271,32 @@ class RunState(BaseModel):
     trace_id: str | None = None
     created_at: str
     updated_at: str
+
+
+class RunEventRecord(BaseModel):
+    """One step of a run's stream."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int
+    kind: str
+    created_at: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunEventsResponse(BaseModel):
+    """A window of a run's stream plus the watermark for the next one.
+
+    ``next`` is the sequence number to pass back as ``after``: a client that
+    saw every event up to it resumes there and neither replays nor skips.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    events: list[RunEventRecord]
+    next: int
+    more: bool
 
 
 class LogQuery(BaseModel):

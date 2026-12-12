@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models import PlatformRun
+from app.models import PlatformRun, PlatformRunEvent
 from app.services import runs as run_service
 from app.workers import runner
 
@@ -21,15 +21,23 @@ from app.workers import runner
 class _FakeSession:
     """Just enough session for the worker and the queue."""
 
-    def __init__(self, rows=None):
+    def __init__(self, rows=None, events=None):
         self.rows = rows or []
+        self.events: list[PlatformRunEvent] = list(events or [])
         self.added: list[object] = []
         self.commits = 0
 
     async def scalars(self, statement):  # noqa: ARG002
+        if "run_events" in str(statement):
+            return [row for row in self.events if getattr(row, "seq", 0) > 0]
         return list(self.rows)
 
-    async def scalar(self, statement):  # noqa: ARG002
+    async def scalar(self, statement):
+        # append_event asks for the highest sequence of the run; the other
+        # callers ask for a single row.
+        if "max(" in str(statement).lower():
+            seen = [row.seq for row in self.events]
+            return max(seen) if seen else None
         return self.rows[0] if self.rows else None
 
     async def get(self, model, key):  # noqa: ARG002
@@ -37,6 +45,8 @@ class _FakeSession:
 
     def add(self, row):
         self.added.append(row)
+        if isinstance(row, PlatformRunEvent):
+            self.events.append(row)
 
     async def commit(self):
         self.commits += 1

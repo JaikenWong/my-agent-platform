@@ -5,9 +5,11 @@ short path for a quick question. These routes are the other half of
 ADR-0008 -- the request returns as soon as the run is written, and the
 answer is picked up later.
 
-    POST /platform/v1/agents/{name}/runs        -> 202 + run_id
-    GET  /platform/v1/agents/{name}/runs/{id}   -> the state of that run
-    GET  /platform/v1/agents/{name}/runs        -> the recent runs
+    POST /platform/v1/agents/{name}/runs          -> 202 + run_id
+    GET  /platform/v1/agents/{name}/runs/{id}     -> the state of that run
+    GET  /platform/v1/agents/{name}/runs          -> the recent runs
+    GET  /platform/v1/agents/{name}/runs/{id}/events?after=<seq>
+                                                  -> the steps after a watermark
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.models import Agent
-from app.schemas import RunRequest, RunResponse, RunState
+from app.schemas import RunEventRecord, RunEventsResponse, RunRequest, RunResponse, RunState
 from app.security import PlatformPrincipal, require_permission
 from app.services import runs as run_service
 from app.services.tenants import resolve_tenant_id
@@ -89,6 +91,47 @@ async def get_run(
     if run is None or run.agent_name != name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
     return RunState(**asdict(run_service.to_record(run)))
+
+
+@router.get("/agents/{name}/runs/{run_id}/events", response_model=RunEventsResponse)
+async def list_run_events(
+    name: str,
+    run_id: uuid.UUID,
+    after: int = 0,
+    limit: int = 200,
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
+    session: AsyncSession = Depends(get_session),
+) -> RunEventsResponse:
+    """The steps of one run, after a watermark.
+
+    The client keeps the ``next`` it last received and passes it back as
+    ``after``: a dropped connection resumes at the first step it has not
+    seen. The window is bounded, and ``more`` says whether another page
+    exists, so a long run is read in order instead of in one payload.
+    """
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    run = await run_service.get_run(session, run_id, tenant_id=tenant_id)
+    if run is None or run.agent_name != name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+
+    window, watermark, more = await run_service.event_window(
+        session, run_id, after=after, limit=limit
+    )
+
+    return RunEventsResponse(
+        run_id=str(run_id),
+        events=[
+            RunEventRecord(
+                seq=row.seq,
+                kind=row.kind,
+                created_at=row.created_at.isoformat() if row.created_at else "",
+                payload=row.payload or {},
+            )
+            for row in window
+        ],
+        next=watermark,
+        more=more,
+    )
 
 
 @router.get("/agents/{name}/runs", response_model=list[RunState])

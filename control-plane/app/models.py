@@ -330,6 +330,39 @@ class PlatformRun(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class PlatformRunEvent(Base):
+    """One step of a run's own stream, numbered per run.
+
+    The run row says where the run is now; this table says how it got there.
+    Numbers start at 1 and stay dense, so a client keeps the last ``seq`` it
+    saw and asks for everything after it: a disconnected client resumes
+    without replaying or losing a step (ADR-0008, second slice).
+
+    Only the worker that holds the lease writes to a running run, so the
+    read-then-write of ``seq`` has a single writer per run.
+    """
+
+    __tablename__ = "run_events"
+    __table_args__ = (
+        UniqueConstraint("run_id", "seq", name="uq_run_events_run_seq"),
+        Index("ix_run_events_run_seq", "run_id", "seq"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(f"{SCHEMA}.runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    # The same names the log lane writes (run.queued, run.started, ...), so a
+    # single query shape finds the step in both lanes.
+    kind: Mapped[str] = mapped_column(String(32))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ChannelBinding(Base):
     """One conversation on a channel, bound to one agent of one tenant.
 

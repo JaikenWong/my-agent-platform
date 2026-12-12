@@ -233,12 +233,17 @@ class _FakeSession:
         self.rows = rows or []
         self.objects = objects or {}
         self.added: list[object] = []
+        self.events: list[object] = []
         self.commits = 0
 
     async def scalars(self, statement):  # noqa: ARG002
         return list(self.rows)
 
-    async def scalar(self, statement):  # noqa: ARG002
+    async def scalar(self, statement):
+        # The queued run appends its first stream step, which asks for the
+        # highest sequence of that run; everything else asks for one row.
+        if "max(" in str(statement).lower():
+            return max((row.seq for row in self.events), default=None)
         return self.rows[0] if self.rows else None
 
     async def get(self, model, key):
@@ -246,6 +251,8 @@ class _FakeSession:
 
     def add(self, row):
         self.added.append(row)
+        if getattr(row, "__tablename__", "") == "run_events":
+            self.events.append(row)
 
     async def commit(self):
         self.commits += 1

@@ -26,7 +26,7 @@ from app.schemas import (
     SkillStateRequest,
 )
 from app.security import PlatformPrincipal, get_principal, require_permission
-from app.services.catalog import sync_all, sync_mcp_servers, sync_models, sync_skills
+from app.services.catalog import sync_all, sync_mcp_servers, sync_models, sync_skills, verify_all
 from app.services.knowledge import list_bases
 from app.services.tenants import resolve_tenant_id
 
@@ -453,18 +453,47 @@ async def delete_knowledge_base(
     return {"name": name, "deleted": True}
 
 
+@router.get("/verify")
+async def verify_catalog(
+    principal: PlatformPrincipal = Depends(require_permission("catalog:read")),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Read the live deployment back and report where it disagrees.
+
+    A sync answering "pushed" only proves the call did not raise. This asks
+    the deployment what it actually holds, so "delivered" and "in effect"
+    stop being the same claim. The response is a report, not an error: a
+    catalog that cannot be read is listed with its reason while the others
+    are still checked.
+    """
+    tenant_id = await _tenant_id(session, principal)
+    admin = _admin()
+    try:
+        return await verify_all(session, tenant_id, admin)
+    finally:
+        await admin.aclose()
+
+
 @router.post("/sync", response_model=CatalogSyncResponse)
 async def sync_catalog(
+    verify: bool = False,
     principal: PlatformPrincipal = Depends(require_permission("catalog:write")),
     session: AsyncSession = Depends(get_session),
 ) -> CatalogSyncResponse:
-    """Push every platform catalog to the DeerFlow deployment."""
+    """Push every platform catalog to the DeerFlow deployment.
+
+    ``verify=true`` reads the deployment back in the same call: the operator
+    sees whether the push took effect instead of finding out later.
+    """
     tenant_id = await _tenant_id(session, principal)
     admin = _admin()
     try:
         result = await sync_all(session, tenant_id, admin)
+        response = CatalogSyncResponse(**result)
+        if verify:
+            response.verification = await verify_all(session, tenant_id, admin)
+        return response
     except DeerFlowAdminError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     finally:
         await admin.aclose()
-    return CatalogSyncResponse(**result)
