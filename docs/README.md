@@ -12,6 +12,7 @@
 | **为什么这么设计** | [architecture.md](architecture.md) |
 | **平台和 DeerFlow 的接口细节、运行时限制** | [deerflow-integration.md](deerflow-integration.md) |
 | **怎么跑起来、怎么验证、踩过哪些坑** | [local-runbook.md](local-runbook.md) |
+| **和星图平台对照后，本平台还差什么** | [design-review-vs-xingtu.md](design-review-vs-xingtu.md) |
 | **做到哪一步了、接下来做什么** | [roadmap.md](roadmap.md) |
 | **某个决策为什么这么定** | [adr/](adr/) |
 | **Agent 定义的字段契约** | [schema/agent-definition.v1.json](../schema/agent-definition.v1.json) |
@@ -83,4 +84,7 @@ scripts/                构建 / 下发 / 验证脚本
 - 渠道：飞书事件 -> 平台验签 -> 绑定路由 -> DeerFlow 真实运行 -> 回包，全程实测；
   无签名/错签名 401、重复事件不重复回包、未绑定给提示
 - 灰度：canary 切流 100-0 / 90-10 / 0-100 / 回滚四档实测
-- 单测：105 个
+- 执行面：run 的时限与 CRUD 分开（30s / 600s），长任务不再"平台先放弃、网关继续烧"
+- 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）
+- 对照评审：与星图平台的 12 条不变量逐条对照，6 条已符合、3 条有差距、3 条不适用
+- 单测：108 个

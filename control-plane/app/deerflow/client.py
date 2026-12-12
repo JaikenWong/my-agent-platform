@@ -48,6 +48,7 @@ class DeerFlowClient:
         internal_token: str,
         owner_user_id: str,
         timeout: float = 30.0,
+        run_timeout: float | None = None,
         service_email: str | None = None,
         service_password: str | None = None,
         trace_id: str | None = None,
@@ -57,6 +58,11 @@ class DeerFlowClient:
         self._internal_token = internal_token
         self._owner_user_id = owner_user_id
         self._timeout = timeout
+        # A run waits for the agent to finish, which is minutes for a real
+        # task (tools plus a sandbox). It gets its own budget: the CRUD
+        # timeout would otherwise expire while the gateway is still working,
+        # and the platform would lose the answer, the usage and the trace.
+        self._run_timeout = run_timeout if run_timeout is not None else timeout
         self._service_email = service_email
         self._service_password = service_password
         # The gateway binds the inbound X-Trace-Id for the whole request, so
@@ -74,16 +80,20 @@ class DeerFlowClient:
         internal_token: str,
         owner_user_id: str,
         timeout: float = 30.0,
+        run_timeout: float | None = None,
         service_email: str | None = None,
         service_password: str | None = None,
+        client: httpx.AsyncClient | None = None,
     ) -> DeerFlowClient:
         return cls(
             base_url,
             internal_token=internal_token,
             owner_user_id=owner_user_id,
             timeout=timeout,
+            run_timeout=run_timeout,
             service_email=service_email,
             service_password=service_password,
+            client=client,
         )
 
     @property
@@ -152,7 +162,7 @@ class DeerFlowClient:
         self._csrf_token = token
         return token
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def _request(self, method: str, path: str, *, timeout: float | None = None, **kwargs: Any) -> Any:
         client = self._ensure_client()
         url = path if path.startswith("/") else f"/{path}"
         headers = self._headers()
@@ -161,6 +171,9 @@ class DeerFlowClient:
             token = await self._ensure_csrf()
             if token:
                 headers[CSRF_HEADER_NAME] = token
+
+        if timeout is not None:
+            kwargs["timeout"] = timeout
 
         try:
             response = await client.request(method, url, headers=headers, **kwargs)
@@ -249,9 +262,15 @@ class DeerFlowClient:
     async def run_wait(self, thread_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Start a run on a thread and block until it completes.
 
-        Returns the serialized channel values of the final checkpoint.
+        Returns the serialized channel values of the final checkpoint. The
+        wait gets its own timeout: a real agent task runs for minutes.
         """
-        result = await self._request("POST", f"/api/threads/{thread_id}/runs/wait", json=payload)
+        result = await self._request(
+            "POST",
+            f"/api/threads/{thread_id}/runs/wait",
+            timeout=self._run_timeout,
+            json=payload,
+        )
         return result if isinstance(result, dict) else {}
 
     async def list_thread_runs(self, thread_id: str) -> list[dict[str, Any]]:

@@ -57,7 +57,8 @@
 - [x] Istio 1.31.4 控制面：PeerAuthentication STRICT、AuthorizationPolicy、VirtualService、DestinationRule
 - [x] 实测 mTLS：工作负载证书由 Istio CA 签发（SPIFFE 身份），入站只接受 TLS，客户端锁定服务端身份
 - [x] 实测鉴权：网关只接受 control-plane 身份；控制面只接受 console 与网关身份；其余一律 403 RBAC
-- [ ] 剩余：基于 `deploy/helm/deer-flow` 的 overlay（当前是自写清单）、多节点 RWX 存储、灰度切流实测
+- [x] 灰度切流实测：canary 权重 100-0 / 90-10 / 0-100 / 回滚四档，按 sidecar 访问日志计数
+- [ ] 剩余：基于 `deploy/helm/deer-flow` 的 overlay（当前是自写清单）、多节点 RWX 存储
 
 验收已通过：清单 apply 到 OrbStack 集群，跨服务调用全 mTLS，非授权服务间调用被拒。
 实测记录见 [local-runbook.md](local-runbook.md) 第 9 节。
@@ -67,8 +68,25 @@
 - [x] 知识库：**平台侧已完成** —— 租户知识库目录、按名字绑定、`knowledge_scope` 投影、
   归属与启停校验、控制台知识库中心。检索侧仍由 DeerFlow 的 provider 负责
   （平台不重复实现 RAG 链路）
-- [ ] Channel：租户连接管理 + 事件归一化 + 幂等
+- [x] Channel：**平台侧已完成** —— 可插拔适配层（飞书）、验真（签名 / Verification Token /
+  解密）、绑定路由、事件去重、平台对话与回包、控制台「渠道」页。
+  设计取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)
 - [ ] A2A：`platform-adapters/a2a`，A2A Task <-> thread/run 映射
+
+## P5 — 执行面与发布的一致性
+
+这一阶段的来源是与星图平台的**对照评审**
+（[design-review-vs-xingtu.md](design-review-vs-xingtu.md)）：
+借鉴不变量与语义，不借鉴技术栈。
+
+- [x] run 的时限与 CRUD 的时限分开（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`，默认 600s）
+- [x] 镜像带不可变版本 tag（`v<日期>-<git 短 sha>`）
+- [x] digest 固定机制就绪（`scripts/k8s-pin-digests.py --check/--write`），等镜像进仓库后启用
+- [ ] 执行面三段分离：请求加密落库 -> 独立 worker 领取（SKIP LOCKED + 租约）->
+      事件带序号与 watermark -> 前端按水位续拉（[adr/0008](adr/0008-执行面三段分离.md)）
+- [ ] 预算预留 -> 结算，`charged` 与 `reserved` 分列（[adr/0009](adr/0009-预算预留结算.md)）
+- [ ] 目录同步的消费证据链（下发成功 != 已生效）
+- [ ] 独立的日志采集与检索链路（追踪已有，日志还是容器 stdout）
 
 ## 风险检查点
 

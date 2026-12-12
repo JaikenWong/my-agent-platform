@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     # --- DeerFlow -----------------------------------------------------------
     deerflow_base_url: str = Field(default="http://localhost:2026")
     deerflow_timeout_seconds: float = 30.0
+    # A run waits for the agent to finish. A real task (tools plus a sandbox)
+    # runs for minutes, so the run gets its own budget: with the CRUD
+    # timeout the platform would give up while the gateway is still working,
+    # and the answer, the usage and the trace would all be lost.
+    deerflow_run_timeout_seconds: float = 600.0
     # DeerFlow's /api/agents surface is gated by agents_api.enabled.
     deerflow_agents_api_enabled: bool = Field(
         default=True,

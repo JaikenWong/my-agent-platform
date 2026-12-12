@@ -526,6 +526,23 @@ select name, user_id, left(soul, 60) from deerflow.agents;
     （返回体是 `RBAC: access denied`，不是应用的 JSON 错误，容易被当成应用故障）。
     现在写的是 `/platform/v1/catalog*`，并把子路径加进了
     `scripts/k8s-verify.sh` 的矩阵，防止再犯。
+13. **机器休眠后，老 Pod 与 Postgres 的连接会僵死。**
+    现象：笔记本休眠几小时后恢复，集群里的老 Pod 连不上数据库——
+    网关就绪探针持续 503，日志里是
+    `ConnectionResetError: Connection reset by peer`（发生在 SSL 升级阶段），
+    控制面同样 `connection_lost()`。
+    判据：**新建的 Pod 连库正常**（`select count(*) from platform_data.tenants` 有值），
+    老的不行 ⇒ 是老 Pod 的连接陈旧，**不是数据库坏了**。
+    处理：重建 Pod（`kubectl delete pod -l app=platform-control-plane`、
+    `kubectl delete pod -l app=deerflow-gateway`）即恢复。
+    > 这条容易误判成"数据库挂了"，先看 Postgres 自己的日志：
+    > 它里面如果出现几天的空档，说明机器确实休眠过。
+    > 判据"新 Pod 连库正常、老的不行"可以用这个探针复现：
+    > ```bash
+    > kubectl apply -f scripts/fixtures/db-probe.yaml
+    > kubectl logs db-probe -n agent-platform
+    > kubectl delete pod db-probe -n agent-platform
+    > ```
 
 ## 10. 知识库中心与可观测性
 
@@ -946,3 +963,58 @@ Istio 侧放行的是 `/platform/v1/channels*`（控制台身份 → 控制面�
   但 Token 与 Encrypt Key 是事件订阅独有的。
 - **渠道对话照样计入租户配额**：配额由网关里的平台中间件在模型调用前判定，
   渠道运行走的是同一条路径。
+
+## 14. 发布与回滚
+
+### 14.1 发布物要有不可变身份
+
+清单里写 `:latest` 时，`kubectl rollout undo` 回到的 ReplicaSet 用的是同一个引用，
+**节点上跑的是哪一版从引用里判断不出来**——回滚名义上存在，实际拿不回旧版本。
+
+```bash
+# 构建：每个镜像带一个不可变版本 tag（v<日期>-<git 短 sha>）
+make k8s-build
+# 输出形如：==> the image version is v20261212-9d5d917
+```
+
+版本 tag 里的 git sha 就是这次发布的身份，回滚时把它填回去即可。
+
+### 14.2 digest 固定：机制有了，但本地构建阶段还不能启用
+
+```bash
+# 只读检查（CI 用）：还有可变 tag 就退出码 1
+python3 scripts/k8s-pin-digests.py --check
+
+# 就地改写成 image@sha256:...
+python3 scripts/k8s-pin-digests.py --write
+```
+
+**实测结论（2026-12）**：这些镜像只在本地构建、**从未推到仓库**，
+kubelet 拿到 digest 引用会去找仓库拉，本地镜像无法按 digest 命中：
+
+| 引用 | 结果 |
+| --- | --- |
+| `image: my-agent-platform-console:latest` | ✅ Pod 起来并执行成功（`nginx version: nginx/1.31.10`） |
+| `image: my-agent-platform-console:latest@sha256:51d2b3…` | ❌ `ImagePullBackOff` |
+
+所以**镜像进仓库之前用版本 tag 兜底**，进仓库之后再启用 digest 固定。
+
+### 14.3 回滚分四张面
+
+| 面 | 本平台 | 回滚动作 |
+| --- | --- | --- |
+| ① 数据库 schema | **没有这一面**（平台无 schema 迁移） | 无需回滚 |
+| ② 配置 | K8s Secret / ConfigMap | `scripts/k8s-secrets.sh` 覆盖回旧值 |
+| ③ 运行时数据 | 共享 PVC、DeerFlow 的 agent storage、Sandbox 归属 | 谨慎：Agent 定义在库里，回滚镜像不回滚定义 |
+| ④ 仓库外入口 | 公网 ALB / 证书 / DNS | 平台管不了，要另外的台账 |
+
+### 14.4 发布以成功回执为准
+
+镜像构建成功 ≠ 发布成功。本平台的回执是两件事：
+
+```bash
+make k8s-build && make k8s-up    # 清单 apply + 等所有 Pod Ready
+make k8s-verify                  # mTLS + 跨服务鉴权矩阵 + 渠道闭环
+```
+
+两者都过了，这次发布才算数。缺一步就当没发布。

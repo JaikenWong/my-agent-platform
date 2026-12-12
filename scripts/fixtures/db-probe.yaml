@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db-probe
+  namespace: agent-platform
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: postgres:16-alpine
+      imagePullPolicy: IfNotPresent
+      command: ["psql", "postgresql://platform:platform@postgres:5432/platform", "-c", "select count(*) from platform_data.tenants"]

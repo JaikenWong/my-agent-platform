@@ -83,6 +83,21 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
    回包：回到原会话；没绑定就回提示并把会话记进「已发现的会话」
 ```
 
+**⑥ 一次长任务的执行面（当前形态与目标形态）**
+
+```
+当前：控制台/渠道 -> control-plane -> POST /api/threads/{id}/runs/wait（阻塞到结束）
+      一次 HTTP 请求 = 一次执行；浏览器关掉、进程重启，任务就没了
+
+目标：接收（加密落库）-> 独立 worker 领取（SKIP LOCKED + 租约）-> 事件带序号与 watermark
+      -> 客户端按水位续拉；断线只结束订阅，不取消执行
+```
+
+当前形态的时限已经分开：CRUD 调用 30s，**run 单独 600s**
+（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`），否则真实任务（工具 + 沙箱）
+会让平台先放弃、而网关继续烧 token，答案与用量都不落库。
+三段分离本身见 [adr/0008](adr/0008-执行面三段分离.md)。
+
 > 完整的拓扑图与这几条链路的可视化见 [architecture.html](architecture.html)。
 
 ### 2.3 为什么是「包裹 Gateway」而不是「自建 Runtime」
@@ -313,6 +328,24 @@ DeerFlow 通过 LangChain 类路径接厂商，`use` 字段格式为 `module.pat
 - **平台侧硬约束**：token 预算由 `token_budget` 配置（`max_tokens`、`warn_threshold`、
   `hard_stop_threshold`）在 harness 层熔断；平台另在租户中间件里做**集群级**计量与拒流。
 - 两者分工：DeerFlow 管「单次运行别烧穿」，平台管「租户别把集群烧穿」。
+
+### 5.4 配额的两段式与它的软限制
+
+平台的配额现在是**两截**的，中间没有"占住额度"这一步：
+
+| 时机 | 做什么 | 谁做 |
+| --- | --- | --- |
+| 调用前 | 判定租户还有没有余量 | 网关里的平台中间件（`platform_middlewares/quota.py`） |
+| 调用后 | 回读 `get_thread_token_usage`，落一条按 thread 累计的快照 | 控制面 |
+
+所以今天它是**软限制**：判定通过之后，一次长任务仍可能把配额跑穿；
+中间件默认 **fail-open**（控制面不可达时放行，避免控制面故障拖垮所有租户），
+故障期间也就没有保护。
+
+目标形态是**预留 → 结算**：`Reserve` 在事务里锁账本、算出可用额度、
+**数据库提交成功后**才把 cap 下发给 SDK；`Settle` 用实际用量替换 cap 并返还差额，
+派发后结果未知的按满额扣除；`charged`（已确认消耗）与 `reserved`（已占未结算）分列统计。
+详见 [adr/0009](adr/0009-预算预留结算.md)。
 
 ## 6. MCP / Skill / 工具接入
 
@@ -577,6 +610,26 @@ namespace: agent-platform
 
 实测步骤、结果与踩坑见 [local-runbook.md](local-runbook.md) 第 9 节。
 
+### 9.5 发布物与回滚
+
+镜像必须有**不可变的身份**，否则回滚名义上存在、实际拿不回旧版本：
+清单里写 `:latest` 时，`kubectl rollout undo` 回到的 ReplicaSet 用的是同一个引用，
+节点上跑的是哪一版从引用里判断不出来。
+
+- **发布身份**：`scripts/k8s-build.sh` 给每个镜像额外打一个不可变版本 tag
+  （`v<日期>-<git 短 sha>`），回滚有具体目标。
+- **digest 固定**：`scripts/k8s-pin-digests.py --check`（CI 卡关）/ `--write`（就地改写）。
+  **现在还不能启用**——实测过：本地构建、没推到仓库的镜像，
+  用 `image@sha256:…` 引用会 `ImagePullBackOff`，用 tag 才起得来。
+  镜像进仓库之后 digest 固定才成立。
+- **回滚分四张面**：schema（本平台**没有**这一面：无 schema 迁移）、
+  配置（Secret / ConfigMap）、运行时数据（共享 PVC、DeerFlow 的 agent storage、
+  Sandbox 归属）、仓库外入口（公网 ALB / 证书 / DNS，平台管不了）。
+- **发布以成功回执为准**：镜像构建成功不等于发布成功。
+  平台的回执是「所有 Pod Ready + `make k8s-verify` 的 mTLS 与鉴权矩阵通过」。
+
+详见 [adr/0010](adr/0010-不可变镜像与回滚分面.md)。
+
 ## 10. 可观测性、配额与计费
 
 ### 10.1 调用链路
@@ -705,3 +758,6 @@ DeerFlow 官方安全声明的核心是「默认按本机可信环境设计」�
 | Gateway 多副本的运行开销（含沙箱） | 中 | 按需扩缩；长任务与短任务分队列 |
 | 上游 API 变更（DeerFlow 迭代快） | 中 | control-plane 侧封一个 DeerFlow client 适配层，变更只落在这一层；契约测试锁住关键接口 |
 | 平台自研部分膨胀 | 中 | 严守「不自建编排引擎」边界；新增能力优先找 DeerFlow 现有扩展点 |
+| 执行与 HTTP 生命周期绑定 | 高 | 长任务会丢结果、丢用量；浏览器关掉就没了。目标形态见 [adr/0008](adr/0008-执行面三段分离.md) |
+| 配额是软限制（判定与记账之间没有预留） | 中 | 一次长任务可能跑穿配额；控制面故障期间 fail-open 无保护。目标形态见 [adr/0009](adr/0009-预算预留结算.md) |
+| 镜像用可变 tag，回滚拿不回旧版本 | 中 | 版本 tag 已经就位；digest 固定等镜像进仓库。见 [adr/0010](adr/0010-不可变镜像与回滚分面.md) |

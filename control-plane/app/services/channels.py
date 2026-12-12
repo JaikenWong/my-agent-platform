@@ -274,6 +274,7 @@ def _default_client(identity: str) -> DeerFlowClient:
         internal_token=token,
         owner_user_id=identity,
         timeout=settings.deerflow_timeout_seconds,
+        run_timeout=settings.deerflow_run_timeout_seconds,
         service_email=settings.deerflow_service_email,
         service_password=settings.deerflow_service_password,
     )
