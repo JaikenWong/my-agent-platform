@@ -20,6 +20,7 @@ Two rules come from ADR-0008:
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,7 +29,10 @@ from typing import Any
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.logs import event
 from app.models import Agent, PlatformRun
+
+logger = logging.getLogger(__name__)
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -94,6 +98,15 @@ async def submit(
     session.add(run)
     await session.commit()
     await session.refresh(run)
+    event(
+        logger,
+        "run.queued",
+        run=str(run.id),
+        agent=agent.name,
+        tenant_id=str(tenant_id),
+        thread_id=thread_id,
+        chars=len(message),
+    )
     return run
 
 
@@ -198,6 +211,14 @@ async def reap_expired(session: AsyncSession) -> int:
                 "the worker lease expired; the run is not replayed automatically "
                 "because its side effects may already have happened"
             ),
+        )
+        event(
+            logger,
+            "run.interrupted",
+            level=logging.WARNING,
+            run=str(run.id),
+            agent=run.agent_name,
+            lease_owner=run.lease_owner,
         )
     return len(rows)
 

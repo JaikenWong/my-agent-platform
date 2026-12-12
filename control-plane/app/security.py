@@ -19,6 +19,7 @@ from app.auth.session import SESSION_COOKIE, load_session
 from app.config import settings
 from app.db import get_session
 from app.identity import build_deerflow_user_id
+from app.logs import set_context
 from app.models import Tenant, User
 
 
@@ -66,6 +67,9 @@ async def get_principal(
     tenant = await session.get(Tenant, row.tenant_id)
     if user is None or tenant is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not signed in")
+
+    # The log lines of this request belong to this tenant.
+    set_context(tenant=tenant.slug, trace_id=request.headers.get("X-Trace-Id"))
 
     return PlatformPrincipal(
         tenant_slug=tenant.slug,

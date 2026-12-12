@@ -1,0 +1,163 @@
+# The collector of the log lane: it tails the container output of the
+# platform and pushes the lines to Loki.
+#
+# The application only writes JSON to stdout. This collector is what makes
+# the lane independent: if the control plane dies, its last lines are still
+# in the log store.
+#
+# It runs as a DaemonSet because it reads the node's log files.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: log-collector
+  namespace: agent-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: log-collector
+# The service discovery of the collector watches the pods of the cluster,
+# so the permission has to be cluster wide. It is read only: the collector
+# never writes anything.
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: log-collector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: log-collector
+subjects:
+  - kind: ServiceAccount
+    name: log-collector
+    namespace: agent-platform
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-collector
+  namespace: agent-platform
+data:
+  promtail.yaml: |
+    server:
+      http_listen_port: 9080
+      grpc_listen_port: 0
+      log_level: warn
+    positions:
+      filename: /tmp/positions.yaml
+    clients:
+      - url: http://loki.agent-platform.svc.cluster.local:3100/loki/api/v1/push
+    scrape_configs:
+      - job_name: platform
+        # The node's log files are read directly. The Kubernetes service
+        # discovery would have to rebuild the same path, and the labels it
+        # needs for that are not there any more.
+        static_configs:
+          - targets: [localhost]
+            labels:
+              job: platform
+              __path__: /var/log/containers/*_agent-platform_control-plane-*.log
+          - targets: [localhost]
+            labels:
+              job: platform
+              __path__: /var/log/containers/*_agent-platform_gateway-*.log
+        pipeline_stages:
+          # The node's container runtime wraps every line in its own
+          # envelope ({"log": "...", "stream": "...", "time": "..."}), so the
+          # first stage has to unwrap it. Without this the JSON stage below
+          # parses the envelope, finds no "service" field and the platform's
+          # structure never reaches the labels. Measured on OrbStack: the
+          # stored line was the envelope, not the application's object.
+          - docker: {}
+          # The platform writes one JSON object per line. The fields below
+          # become the stream labels, so a query can filter on them.
+          - json:
+              expressions:
+                service: service
+                level: level
+                logger: logger
+                trace_id: trace_id
+                tenant: tenant
+                event: event
+          - labels:
+              service:
+              level:
+              logger:
+              trace_id:
+              tenant:
+              event:
+          - timestamp:
+              source: ts
+              format: RFC3339Nano
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-collector
+  namespace: agent-platform
+  labels:
+    app: log-collector
+spec:
+  selector:
+    matchLabels:
+      app: log-collector
+  template:
+    metadata:
+      labels:
+        app: log-collector
+      annotations:
+        # The collector talks to Loki over the cluster network; a sidecar
+        # would only take CPU from the node.
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: log-collector
+      containers:
+        - name: promtail
+          image: grafana/promtail:3.5.1
+          imagePullPolicy: IfNotPresent
+          args: ["-config.file=/etc/promtail/promtail.yaml"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/promtail
+            - name: pods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: containers
+              mountPath: /var/log/containers
+              readOnly: true
+            # The files under /var/log are links into the container runtime's
+            # own directory, so that one has to be mounted as well.
+            - name: runtime
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 192Mi
+      volumes:
+        - name: config
+          configMap:
+            name: log-collector
+        - name: pods
+          hostPath:
+            path: /var/log/pods
+            type: DirectoryOrCreate
+        - name: containers
+          hostPath:
+            path: /var/log/containers
+            type: DirectoryOrCreate
+        - name: runtime
+          hostPath:
+            path: /var/lib/docker/containers
+            type: DirectoryOrCreate

@@ -24,9 +24,11 @@ from app.channels.base import ChannelAdapter, ChannelNotConfigured, InboundMessa
 from app.channels.registry import build_channel
 from app.config import settings
 from app.deerflow.client import DeerFlowClient
+from app.logs import event, log_context
 from app.models import PlatformRun
 from app.services import runs as run_service
 from app.services.channels import update_binding_thread
+from app.services.tenants import resolve_tenant_slug
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tracing import collect_run_trace
 from app.services.usage import record_run_usage
@@ -67,47 +69,63 @@ async def execute_run(
     client = factory(run.deerflow_user_id)
     client.trace_id = run.trace_id
 
+    tenant = await resolve_tenant_slug(session, run.tenant_id)
     try:
-        try:
-            outcome = await run_conversation(
-                client,
-                agent_name=run.agent_name,
-                message=run.message,
-                thread_id=run.thread_id,
-            )
-        except ConversationError as exc:
-            logger.warning("run %s failed: %s", run.id, exc)
-            await run_service.mark_failed(session, run, error=str(exc))
-            return
+        with log_context(
+            trace_id=run.trace_id,
+            tenant=tenant,
+            agent=run.agent_name,
+            run_id=str(run.id),
+        ):
+            event(logger, "run.started", run=str(run.id), agent=run.agent_name, lease_owner=run.lease_owner)
+            try:
+                outcome = await run_conversation(
+                    client,
+                    agent_name=run.agent_name,
+                    message=run.message,
+                    thread_id=run.thread_id,
+                )
+            except ConversationError as exc:
+                logger.warning("run %s failed: %s", run.id, exc)
+                event(logger, "run.failed", run=str(run.id), error=str(exc), level=logging.WARNING)
+                await run_service.mark_failed(session, run, error=str(exc))
+                return
 
-        thread_id = outcome.get("thread_id")
-        await record_run_usage(
-            session,
-            client=client,
-            tenant_id=run.tenant_id,
-            agent_id=run.agent_id,
-            thread_id=thread_id,
-        )
-        if run.trace_id:
-            await collect_run_trace(
+            thread_id = outcome.get("thread_id")
+            await record_run_usage(
                 session,
-                client,
-                trace_id=run.trace_id,
+                client=client,
                 tenant_id=run.tenant_id,
                 agent_id=run.agent_id,
-                agent_name=run.agent_name,
                 thread_id=thread_id,
             )
-            await session.commit()
+            if run.trace_id:
+                await collect_run_trace(
+                    session,
+                    client,
+                    trace_id=run.trace_id,
+                    tenant_id=run.tenant_id,
+                    agent_id=run.agent_id,
+                    agent_name=run.agent_name,
+                    thread_id=thread_id,
+                )
+                await session.commit()
 
-        reply = outcome.get("reply")
-        await run_service.mark_succeeded(session, run, reply=reply, thread_id=thread_id)
+            reply = outcome.get("reply")
+            await run_service.mark_succeeded(session, run, reply=reply, thread_id=thread_id)
+            event(
+                logger,
+                "run.succeeded",
+                run=str(run.id),
+                thread_id=thread_id,
+                reply_chars=len(reply or ""),
+            )
 
-        # The next message of the same chat continues in the same thread.
-        context = run.channel_context or {}
-        binding_id = context.get("binding_id")
-        if binding_id and thread_id:
-            await update_binding_thread(session, str(binding_id), thread_id)
+            # The next message of the same chat continues in the same thread.
+            context = run.channel_context or {}
+            binding_id = context.get("binding_id")
+            if binding_id and thread_id:
+                await update_binding_thread(session, str(binding_id), thread_id)
     finally:
         await client.aclose()
 

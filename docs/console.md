@@ -48,13 +48,22 @@
 `POST /platform/v1/channels/bindings`、`PATCH|DELETE /platform/v1/channels/bindings/{id}`、
 `GET /platform/v1/channels/chats`。
 
-## 3. 可观测性：调用链与指标
+## 3. 可观测性：调用链、日志与指标
 
 ![可观测性](screenshots/console-traces.png)
+
+### 3.1 调用链
 
 - **筛选**：按类型（api / run / event）、状态、时间窗。
 - **汇总**：调用链数、运行数、失败 span、token 总量、p95 耗时、span 数。
 - **链路列表**：一条 trace 一张卡，点「查看链路」展开瀑布流（run 与每个运行时事件）。
+
+### 3.2 日志
+
+- **独立通道**：日志存 Loki，调用链存 Postgres，**两通道完全独立**，一方挂了不影响另一方。
+- **筛选**：按服务（control-plane / gateway）、级别、关键词、trace_id、时间窗。
+- **关联**：点 Trace 卡片的「查看日志」自动带上 trace_id 跳转日志视图；日志里看到报错的 trace_id 可反向跳回 Trace 详情。
+- **租户隔离**：查询自动带上当前租户标签，跨租户不可见。
 
 指标全部从落库的 span 与用量算出来，不依赖进程内计数器——多副本口径一致，重启不丢。
 `GET /platform/v1/metrics` 给的是 Prometheus 文本格式。
@@ -108,6 +117,7 @@
 | `console-agents.png` | 工作室 |
 | `console-agent-drawer.png` | Agent 抽屉（生效的绑定 + 对话） |
 | `console-channels.png` | 渠道 |
-| `console-traces.png` | 可观测性 |
+| `console-traces.png` | 可观测性（调用链） |
+| `console-logs.png` | 可观测性（日志） |
 | `console-knowledge.png` | 知识库 |
 | `console-models.png` | 模型 |

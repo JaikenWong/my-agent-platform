@@ -28,8 +28,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels.base import ChannelAdapter, InboundMessage
+from app.logs import event, log_context
 from app.models import Agent, AuditLog, ChannelBinding, ChannelChat, ChannelEvent, User
 from app.services import runs as run_service
+from app.services.tenants import resolve_tenant_slug
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +150,13 @@ async def handle_inbound(
         chat = await remember_chat(session, message)
         delivered = await _safe_reply(adapter, message, UNBOUND_REPLY)
         logger.info("channel %s: chat %s is not bound", message.channel, chat.chat_id)
+        event(
+            logger,
+            "channel.unbound",
+            channel=message.channel,
+            chat_id=message.chat_id,
+            user_id=message.user_id,
+        )
         return {"status": "unbound", "chat_id": message.chat_id, "replied": delivered}
 
     agent = await session.get(Agent, binding.agent_id)
@@ -156,19 +165,21 @@ async def handle_inbound(
         return {"status": "agent_unavailable", "replied": delivered}
 
     identity = await _run_identity(session, binding=binding, agent=agent)
-    await _audit(
-        session,
-        tenant_id=binding.tenant_id,
-        action="channel.message",
-        resource_type="channel_binding",
-        resource_id=str(binding.id),
-        detail={
-            "channel": message.channel,
-            "chat_id": message.chat_id,
-            "agent": agent.name,
-            "text": message.text[:200],
-        },
-    )
+    tenant = await resolve_tenant_slug(session, binding.tenant_id)
+    with log_context(tenant=tenant):
+        await _audit(
+            session,
+            tenant_id=binding.tenant_id,
+            action="channel.message",
+            resource_type="channel_binding",
+            resource_id=str(binding.id),
+            detail={
+                "channel": message.channel,
+                "chat_id": message.chat_id,
+                "agent": agent.name,
+                "text": message.text[:200],
+            },
+        )
 
     context = {
         "channel": message.channel,
@@ -199,6 +210,15 @@ async def handle_inbound(
         message.chat_id,
         run.id,
         agent.name,
+    )
+    event(
+        logger,
+        "channel.queued",
+        channel=message.channel,
+        chat_id=message.chat_id,
+        user_id=message.user_id,
+        run=str(run.id),
+        agent=agent.name,
     )
     return {"status": "queued", "run_id": str(run.id), "agent": agent.name}
 

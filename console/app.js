@@ -8,6 +8,7 @@ const state = {
   skills: [],
   knowledge: [],
   channels: [],
+  logs: [],
   channelBindings: [],
   channelChats: [],
   traces: [],
@@ -125,6 +126,7 @@ const VIEW_META = {
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
+  logs: ["日志", "独立于调用链的日志通道"],
 };
 
 function switchView(view) {
@@ -145,6 +147,7 @@ function switchView(view) {
   if (view === "knowledge") renderKnowledge();
   if (view === "channels") loadChannels();
   if (view === "traces") loadTraces();
+  if (view === "logs") loadLogs();
 }
 
 /* ------------------------------ agents ------------------------------ */
@@ -1553,3 +1556,75 @@ function addChannelBindingForm(chat) {
 if ($("add-binding")) {
   $("add-binding").onclick = () => addChannelBindingForm(null);
 }
+
+/* ------------------------------ logs ------------------------------ */
+
+async function loadLogs() {
+  const params = new URLSearchParams();
+  const level = $("log-level").value.trim();
+  const keyword = $("log-keyword").value.trim();
+  if (level) params.set("level", level);
+  if (keyword) params.set("keyword", keyword);
+  params.set("since_minutes", $("log-window").value);
+  params.set("limit", "100");
+  try {
+    state.logs = await api("GET", "/platform/v1/logs?" + params.toString());
+  } catch (e) {
+    state.logs = [];
+    toast("日志库不可达: " + e.message, true);
+  }
+  renderLogs();
+}
+
+function renderLogs() {
+  const strip = $("log-stats");
+  const counts = { error: 0, warn: 0, info: 0 };
+  state.logs.forEach((line) => {
+    const level = String(line.level || "").toLowerCase();
+    if (counts[level] !== undefined) counts[level] += 1;
+  });
+  const fragment = document.createDocumentFragment();
+  [
+    [String(state.logs.length), "日志行"],
+    [String(counts.error), "错误"],
+    [String(counts.warn), "警告"],
+  ].forEach(([value, label]) => {
+    const box = el("div", "stat");
+    box.appendChild(el("div", "stat-value", value));
+    box.appendChild(el("div", "stat-label", label));
+    fragment.appendChild(box);
+  });
+  strip.replaceChildren(fragment);
+
+  const list = $("log-list");
+  list.innerHTML = "";
+  if (!state.logs.length) {
+    list.appendChild(el("div", "hint", "没有匹配的日志行。日志库不可达时这里会提示，而调用链那一侧不受影响。"));
+    return;
+  }
+  state.logs.forEach((line) => {
+    const card = el("div", "panel");
+    const top = el("div", "panel-top");
+    top.appendChild(el("div", "panel-icon", initials(line.event || line.logger || "log")));
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", line.event || line.logger || "log"));
+    names.appendChild(el("div", "panel-sub",
+      [line.level, line.logger, line.ts].filter(Boolean).join(" · ")));
+    top.appendChild(names);
+    card.appendChild(top);
+    card.appendChild(el("div", "panel-detail", line.message || ""));
+    if (line.trace_id) {
+      const foot = el("div", "panel-foot");
+      foot.appendChild(el("span", "hint", "trace " + String(line.trace_id).slice(0, 12)));
+      card.appendChild(foot);
+    }
+    list.appendChild(card);
+  });
+}
+
+$("reload-logs").onclick = () => loadLogs();
+["log-level", "log-keyword", "log-window"].forEach((id) => {
+  const node = $(id);
+  if (!node) return;
+  node.onchange = () => loadLogs();
+});

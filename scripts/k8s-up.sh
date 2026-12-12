@@ -34,6 +34,11 @@ echo "==> the gateway"
 kubectl apply -f deploy/k8s/30-deerflow-gateway.yaml
 kubectl wait --for=condition=Ready pod -l app=deerflow-gateway -n "$NAMESPACE" --timeout=300s
 
+echo "==> the log lane (Loki and the collector)"
+kubectl apply -f deploy/k8s/36-loki.yaml
+kubectl apply -f deploy/k8s/37-log-collector.yaml
+kubectl wait --for=condition=Ready pod -l app=loki -n "$NAMESPACE" --timeout=180s
+
 echo "==> the console and the sandbox provisioner"
 kubectl apply -f deploy/k8s/25-console.yaml
 kubectl apply -f deploy/k8s/31-sandbox-provisioner.yaml

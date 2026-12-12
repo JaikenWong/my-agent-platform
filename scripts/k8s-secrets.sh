@@ -51,6 +51,7 @@ kubectl create secret generic platform-secrets -n "$NAMESPACE" \
   --from-literal=feishu-encrypt-key="${FEISHU_ENCRYPT_KEY:-}" \
   --from-literal=channel-feishu-enabled="${PLATFORM_CHANNEL_FEISHU_ENABLED:-false}" \
   --from-literal=feishu-channel-api-base="${PLATFORM_CHANNEL_FEISHU_API_BASE:-}" \
+  --from-literal=loki-url="${PLATFORM_LOKI_URL:-}" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 echo "the platform secret is in place in ${NAMESPACE}"

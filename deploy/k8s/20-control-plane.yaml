@@ -142,6 +142,13 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: feishu-encrypt-key
+            # The log lane. Empty means no log lane; the traces are in the
+            # database and do not depend on it.
+            - name: PLATFORM_LOKI_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: loki-url
             - name: PLATFORM_CHANNEL_FEISHU_API_BASE
               valueFrom:
                 secretKeyRef:

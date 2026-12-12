@@ -270,6 +270,38 @@ class RunState(BaseModel):
     updated_at: str
 
 
+class LogQuery(BaseModel):
+    """The filters the log view offers.
+
+    The console sends filters, not a raw LogQL expression, so a user cannot
+    ask for something expensive by accident.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str | None = Field(default=None, max_length=2000)
+    service: str | None = Field(default=None, max_length=128)
+    level: str | None = Field(default=None, max_length=16)
+    keyword: str | None = Field(default=None, max_length=200)
+    trace_id: str | None = Field(default=None, max_length=64)
+    since_minutes: int = Field(default=60, ge=1, le=7 * 24 * 60)
+    limit: int = Field(default=100, ge=1, le=1000)
+
+
+class LogEntry(BaseModel):
+    """One line of the log lane."""
+
+    model_config = ConfigDict(extra="allow")
+
+    ts: str
+    level: str = ""
+    logger: str = ""
+    message: str
+    trace_id: str | None = None
+    tenant: str | None = None
+    event: str | None = None
+
+
 class ChannelBindingCreate(BaseModel):
     """Bind a chat on a channel to an agent of the tenant."""
 

@@ -19,6 +19,7 @@ from app.routers import auth as auth_router
 from app.routers import audit as audit_router
 from app.routers import catalog as catalog_router
 from app.routers import channels as channels_router
+from app.routers import logs as logs_router
 from app.routers import runs as runs_router
 from app.routers import metrics as metrics_router
 from app.routers import quota as quota_router
@@ -95,7 +96,13 @@ async def lifespan(_: FastAPI):
     migrations and provision the extensions document itself.
     """
     from app.db import SessionFactory, init_schema
+    from app.logs import configure_logging
     from app.services.extensions import ensure_extensions_file
+
+    # Logs are JSON on stdout from the very first line: the collector that
+    # ships them to the log store tails the container output, so the format
+    # has to be settled before anything is written.
+    configure_logging(settings.log_level)
 
     await init_schema()
 
@@ -141,6 +148,7 @@ app.include_router(audit_router.router)
 app.include_router(catalog_router.router)
 app.include_router(channels_router.router)
 app.include_router(runs_router.router)
+app.include_router(logs_router.router)
 app.include_router(metrics_router.router)
 app.include_router(quota_router.router)
 app.include_router(traces_router.router)

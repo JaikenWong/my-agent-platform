@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.logs import log_context
 from app.services.tracing import new_trace_id, record_span
 
 TRACE_HEADER = "X-Trace-Id"
@@ -31,18 +32,23 @@ class TraceMiddleware(BaseHTTPMiddleware):
         trace_id = request.headers.get(TRACE_HEADER) or new_trace_id()
         request.state.trace_id = trace_id
 
-        started = time.monotonic()
-        status_code = 500
-        response: Response | None = None
-        try:
-            response = await call_next(request)
-            status_code = response.status_code
-        finally:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            if response is not None:
-                response.headers[TRACE_HEADER] = trace_id
-            await self._record(request, trace_id, status_code, duration_ms)
-        return response
+        # Every log line written while this request is handled carries the
+        # trace id and the tenant, so a log and a trace can be tied together
+        # without the call sites repeating themselves.
+        tenant = request.headers.get("X-Platform-Tenant")
+        with log_context(trace_id=trace_id, tenant=tenant):
+            started = time.monotonic()
+            status_code = 500
+            response: Response | None = None
+            try:
+                response = await call_next(request)
+                status_code = response.status_code
+            finally:
+                duration_ms = int((time.monotonic() - started) * 1000)
+                if response is not None:
+                    response.headers[TRACE_HEADER] = trace_id
+                await self._record(request, trace_id, status_code, duration_ms)
+            return response
 
     async def _record(self, request: Request, trace_id: str, status_code: int, duration_ms: int) -> None:
         """Persist the span, ignoring failures."""

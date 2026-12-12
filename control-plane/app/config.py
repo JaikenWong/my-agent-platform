@@ -111,6 +111,15 @@ class Settings(BaseSettings):
         description="How long a channel run may take before the answer is abandoned.",
     )
 
+    # --- Logs ---------------------------------------------------------------
+    # The log store. It is separate from the trace store on purpose: the two
+    # lanes must not depend on each other.
+    loki_url: str = Field(
+        default="",
+        description="The base URL of the log store (Loki). Empty means no log lane.",
+    )
+    log_query_timeout_seconds: float = 15.0
+
     # --- Runs ---------------------------------------------------------------
     # How many agent runs may execute at the same time. The request writes a
     # run and returns; a worker claims it from the database.

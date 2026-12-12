@@ -714,6 +714,114 @@ trace b6f657200491 | spans 11 | kinds {api:1, event:8, run:1, audit:1}
 
 失败的 run 同样留证据——run 抛错时平台照样把运行时事件收进 trace，
 所以「为什么这次失败」在控制台里能直接看到，而不是只剩一句报错。
+
+### 10.1.3 结构化日志（日志通道 / The Log Lane）
+
+调用链回答「这次运行发生了什么」，日志回答「这个进程在说什么」。平台保持**两条完全独立的观测通道**：
+
+| 通道 | 存储 | 回答的问题 | 可用性 |
+| --- | --- | --- | --- |
+| **Trace（调用链）** | Postgres (`platform_data.trace_records`) | 这次运行发生了什么（API、run、事件、工具） | 高：业务数据库，有备份、有审计 |
+| **Log（日志）** | Loki | 这个进程在说什么（DEBUG/INFO/WARN/ERROR、上下文） | 独立：Loki 挂了不影响 Trace，Trace 挂了不影响 Log |
+
+**独立性是设计的核心**：日志通道坏了不能把平台拖垮，Trace 通道坏了也不能让日志丢。两者共享的只有 `trace_id` 字段——当有 trace 时，日志行里带上它，查询时能把同一个请求的日志与链路串起来；但 `trace_id` 只是另一个标签，**不是依赖**，没有它的日志行同样合法。
+
+#### 10.1.3.1 日志格式
+
+控制面与网关的所有日志都是 **一行一个 JSON 对象**（JSON Lines），字段固定：
+
+| 字段 | 说明 | 示例 |
+| --- | --- | --- |
+| `ts` | RFC3339Nano 时间戳（UTC） | `2026-12-12T09:15:23.123456789+00:00` |
+| `level` | `debug` / `info` / `warn` / `error` / `critical` | `info` |
+| `logger` | Python logger 名称 | `app.services.channels` |
+| `msg` | 格式化后的日志消息 | `channel bound: oc_123 -> agent greeter` |
+| `service` | 固定为 `platform-control-plane` 或 `deerflow-gateway` | `platform-control-plane` |
+| `trace_id` | 当前请求的 trace id（来自 `X-Trace-Id`） | `abc-123` |
+| `tenant` | 租户 slug | `acme` |
+| `agent` | 涉及的 Agent 名称 | `greeter` |
+| `run_id` | 当前 run 的 id | `run-xyz` |
+| `event` | **稳定的领域事件名**（`run.queued`、`channel.replied` 等） | `run.queued` |
+| `...` | 业务自定义字段（不在保留列表里的所有 extra） | `run: "r-1"` |
+
+**保留字段不落入 payload**：`args`、`asctime`、`created`、`exc_info`、`exc_text`、`filename`、`funcName`、`levelname`、`levelno`、`lineno`、`module`、`msecs`、`message`、`msg`、`name`、`pathname`、`process`、`processName`、`relativeCreated`、`stack_info`、`taskName`、`thread`、`threadName`。
+
+异常时自动把堆栈格式化进 `exc` 字段。
+
+#### 10.1.3.2 上下文注入
+
+每个请求/任务在进入时建立上下文，上下文变量通过 `contextvars` 存储，**随任务/协程隔离**，不会跨请求泄漏：
+
+```python
+# 中间件/依赖里
+set_context(trace_id=trace_id, tenant=tenant_slug, agent=agent_name, run_id=run_id)
+
+# 或者用上下文管理器（自动清理）
+with log_context(trace_id="t-1", tenant="acme"):
+    logger.info("processing request")
+```
+
+`event()` 辅助函数写一条带稳定事件名的日志，便于查询时精确命中：
+
+```python
+event(logger, "run.queued", run="r-1", agent="greeter")
+```
+
+#### 10.1.3.3 采集与存储
+
+`deploy/` 里的 **Promtail** 尾随容器 stdout，把每行 JSON 推给 Loki：
+
+- Promtail 用 Docker 服务发现自动发现 `control-plane` 与 `deerflow-gateway` 容器
+- JSON pipeline stage 把 `service`、`level`、`logger`、`trace_id`、`tenant`、`event` 提取为 **流标签**，查询时可直接按标签过滤
+- 时间戳用日志行里的 `ts` 字段（RFC3339Nano），不是采集时间
+
+Loki 单机模式（filesystem storage），保留 7 天，压缩与保留策略由 `compactor` 处理。
+
+**两种采集拓扑**：
+
+| 环境 | 形态 | 服务发现 |
+| --- | --- | --- |
+| Compose | `log-collector` 容器 | Docker SD，按容器名发现 |
+| K8s | `log-collector` DaemonSet | 直接读节点 `/var/log/containers/*_agent-platform_*.log` |
+
+> **坑（实测）：节点上的容器日志外面还有一层 runtime 外壳。**
+> OrbStack（Docker 运行时）往 `/var/log/containers/*.log` 写的是
+> `{"log": "<应用那一行>", "stream": "stdout", "time": "..."}`。
+> 集群版的 pipeline 如果直接从这层外壳里取 `service`，什么也取不到——
+> 现象是 Loki 里 `service` 标签压根不存在，存的整行是外壳而不是应用的 JSON。
+> 修法是 JSON stage 之前先加一个 `- docker: {}` 拆壳（`deploy/k8s/37-log-collector.yaml`）。
+> Compose 那条走 Docker SD，拿到的是裸消息，不需要拆壳——**两条路的 pipeline 不一样，改一条别忘另一条**。
+
+#### 10.1.3.4 查询 API
+
+控制台「可观测性」页的「日志」标签调用 `GET /platform/v1/logs`，参数为**过滤器**，而非原始 LogQL，防止用户误写昂贵查询：
+
+| 参数 | 含义 |
+| --- | --- |
+| `service` | `platform-control-plane` / `deerflow-gateway` |
+| `level` | `debug` / `info` / `warn` / `error` |
+| `keyword` | 全文包含匹配（LogQL `|= "..."`） |
+| `trace_id` | 精确匹配某条链路的日志 |
+| `since_minutes` | 向前查多少分钟（1 ~ 10080） |
+| `limit` | 返回条数上限（1 ~ 1000） |
+
+后端把过滤器编译成 LogQL selector + keyword filter，带 `tenant` 标签做租户隔离，调 Loki `/loki/api/v1/query_range`，`direction=backward`（最新在前）。
+
+#### 10.1.3.5 控制台展示
+
+日志与 Trace 并排展示，共享同一组筛选器（时间窗、trace_id）。点一条 Trace 的「查看日志」会自动带上该 trace_id 查日志；在日志里看到报错的 trace_id 也能反向跳回 Trace 详情。两通道**只在 UI 层关联**，后端互不依赖。
+
+#### 10.1.3.6 关键实现文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `control-plane/app/logs.py` | JSON Formatter、上下文变量、`configure_logging()`、`event()`、`log_context()` |
+| `control-plane/app/services/logs.py` | `LogStore`（Loki 客户端）、`build_query()`、`parse_lines()`、`LogLine` |
+| `control-plane/app/routers/logs.py` | `GET /platform/v1/logs` 查询端点 |
+| `control-plane/tests/test_logs.py` | 49 个单元/集成测试（格式、上下文、查询、Store、独立性验证） |
+| `deploy/local/loki.yaml` | Loki 单机配置（filesystem、TSDB、7 天保留） |
+| `deploy/local/promtail-compose.yaml` | Promtail 配置（Docker SD、JSON pipeline、流标签提取） |
+
 ### 10.2 配额与计费
 
 - **Token 用量**：`token_usage.enabled` 打开后 DeerFlow 记录每次调用的
