@@ -17,6 +17,15 @@ down:
 test:
 	cd $(CONTROL_PLANE) && python -m pytest
 
+.PHONY: harness-test
+harness-test:
+	python3 scripts/harness-lab/run.py
+
+.PHONY: sandbox-test
+sandbox-test:
+	python3 -m unittest discover -s scripts/harness-lab
+	python3 scripts/harness-lab/matrix.py
+
 lint:
 	cd $(CONTROL_PLANE) && ruff check .
 	cd $(MIDDLEWARES) && ruff check .

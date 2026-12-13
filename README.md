@@ -36,7 +36,7 @@ flowchart LR
 | [docs/handover.md](docs/handover.md) | **交接文档**：当前运行状态、临时改动、坑与待决策 |
 | [docs/README.md](docs/README.md) | **文档地图**：按问题找文档、十分钟上手 |
 | [docs/architecture.html](docs/architecture.html) | **架构图文版**：拓扑、五条链路、隔离四层 |
-| [docs/console.md](docs/console.md) | **控制台说明**：六个视图 + 真实界面截图 |
+| [docs/console.md](docs/console.md) | **控制台说明**：工作室、评测中心、资源和运维视图 |
 | [docs/requirements.md](docs/requirements.md) | 需求清单与逐条验收状态 |
 | [docs/architecture.md](docs/architecture.md) | 总体架构、租户模型、Agent 生命周期、部署与治理 |
 | [docs/deerflow-integration.md](docs/deerflow-integration.md) | DeerFlow 2.0 复用面与扩展点的事实清单（含源码位置） |
@@ -81,8 +81,9 @@ make help         # 全部目标
 
 就绪探针 `/readyz` 会实际探测 DeerFlow 的 agent 管理 API 是否可用。
 
-控制台左导航分六个区：**工作室**（Agent 列表、详情与对话）、**MCP 中心**、
-**Skill 中心**、**知识库**、**模型**、**可观测性**。
+控制台按工作空间、资源管理、监控与运维分组。工作室管理 Agent，评测中心对照
+Harness 和 Sandbox 的离线结果。资源页管理模型、MCP、Skill、知识库和渠道。
+可观测性和日志页用于排障。复跑方式见[评测说明](docs/harness-lab.md)。
 
 创建 Agent 走分步向导：**选模型 → 写提示词 → 挂 MCP、Skill 与知识库 → 确认**，
 最后一步直接写入平台目录并发布到 DeerFlow。绑定建完还能改——Agent 抽屉里的

@@ -3,7 +3,7 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新：2026-12-13，对应提交 `d557a95`。
+> 最后更新 2026-12-13。已纳入控制台改版与 Harness / Sandbox 离线评测。
 
 ---
 
@@ -11,14 +11,29 @@
 
 控制面 + 控制台 + 网关中间件已经能在 OrbStack 的 K8s 集群上完整跑通：多租户、目录热生效、
 身份、观测（调用链 + 日志双通道）、渠道、异步执行面都有实测记录。
-**还差 3 件大事**：预算预留结算、A2A、Skill 审批流。
+新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
+三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
+详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
+预算预留结算、A2A 和 Skill 审批流仍待实现。
+
+本轮维护复跑控制面测试 191 项、评测工具测试 8 项，均通过。
+集群 API 当前连接被拒绝，未复验 Pod 健康或重跑容器矩阵。
+仓库内 JSON 是此前实际运行的结果，时间由报告字段记录。
 
 ---
 
 ## 2. 集群现在是什么状态（含三处临时改动，接手先看这段）
 
 机器：本机 OrbStack（Kubernetes 1.36 + Istio 1.31.4），namespace `agent-platform`，
-8 个工作负载全部 2/2 Running。
+上次部署时工作负载已就绪，当前维护轮次无法连接集群，实时状态需以恢复连接后的查询为准。
+
+### 2.0 控制台部署快照
+
+2026-12-13 已滚动更新控制台至本机构建镜像
+`my-agent-platform-console:studio-b944944eff`，当时确认页面资源与源码一致、Agent 列表可读取。
+Deployment 的变更发生在本机集群，仓库部署清单仍使用默认标签。
+执行 `make k8s-build` 和 `make k8s-up` 可按仓库默认流程重新构建部署。
+本轮未更新控制面镜像，直接访问控制面的静态页面可能仍为旧版。
 
 ### 2.1 控制面当前是**开发身份模式**（临时）
 
@@ -253,4 +268,4 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 - [ ] `kubectl get pods -n agent-platform` 全 2/2
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）
-- [ ] `git status` 干净，`origin/main` 与本地一致（HEAD 应为 `d557a95` 或更新）
+- [ ] `git status` 干净。提交后核对本地与远端差异，推送按当前任务授权执行。

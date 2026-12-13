@@ -4,8 +4,15 @@
 > 浏览器只跟**控制台**说话，控制台再以**控制面自己的身份**调平台 API——
 > 控制面本身不对外暴露（见 [architecture.md 第 9 节](architecture.md)）。
 
-下面的截图是本地开发栈的真实界面，数据是真的（Agent、绑定、调用链都是跑出来的），
-可以用 `./scripts/console-shots.sh` 一键重新生成。
+工作室、对话抽屉和评测中心截图来自 2026-12-13 改版后的本机验证。其他视图截图保留旧版操作示例。
+可在本地栈可用时运行 `./scripts/console-shots.sh` 重新生成。
+
+## 评测中心
+
+侧栏「评测中心」读取随前端打包的[离线快照](../console/lab-results.json)。在 Sandbox 对比中切换新建和复用耗时，在 Harness 对比中查看各项通过数。导入 JSON 只改变当前页面内存，刷新后恢复内置结果。详见[复跑方法](harness-lab.md)。
+工作室支持按发布状态筛选、搜索模型或名称、排序、卡片与列表切换。其余资源页的旧版截图仅作操作参考。
+
+![评测中心](screenshots/console-lab.png)
 
 ## 1. 工作室：Agent 的定义与发布
 
@@ -115,9 +122,9 @@
 | 文件 | 视图 |
 | --- | --- |
 | `console-agents.png` | 工作室 |
+| `console-lab.png` | Harness 与 Sandbox 评测中心 |
 | `console-agent-drawer.png` | Agent 抽屉（生效的绑定 + 对话） |
 | `console-channels.png` | 渠道 |
 | `console-traces.png` | 可观测性（调用链） |
-| `console-logs.png` | 可观测性（日志） |
 | `console-knowledge.png` | 知识库 |
 | `console-models.png` | 模型 |

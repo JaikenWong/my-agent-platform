@@ -1,0 +1,405 @@
+{
+  "schema": 1,
+  "time": "2026-12-13T03:52:49.290969+00:00",
+  "sandboxes": {
+    "local": {
+      "executor": "Python",
+      "runtime": "host",
+      "samples": [
+        [
+          15.405,
+          0.108
+        ],
+        [
+          15.681,
+          0.188
+        ],
+        [
+          16.199,
+          0.083
+        ],
+        [
+          14.966,
+          0.116
+        ],
+        [
+          14.878,
+          0.113
+        ]
+      ],
+      "cold_ms": 15.405,
+      "warm_ms": 0.113
+    },
+    "seatbelt": {
+      "executor": "Python",
+      "runtime": "macOS Seatbelt",
+      "samples": [
+        [
+          25.598,
+          0.117
+        ],
+        [
+          24.596,
+          0.221
+        ],
+        [
+          26.0,
+          0.157
+        ],
+        [
+          24.77,
+          0.254
+        ],
+        [
+          25.466,
+          0.177
+        ]
+      ],
+      "cold_ms": 25.466,
+      "warm_ms": 0.177
+    },
+    "docker": {
+      "executor": "Docker",
+      "runtime": "runc",
+      "image": "sha256:4eee15a53627d0220cd72cc3e8f7ddb6470faa49caac1cfcaba4902b88fb617f",
+      "samples": [
+        [
+          264.602,
+          0.551
+        ],
+        [
+          195.897,
+          0.524
+        ],
+        [
+          235.667,
+          0.685
+        ],
+        [
+          195.515,
+          0.367
+        ],
+        [
+          195.39,
+          0.535
+        ]
+      ],
+      "cold_ms": 195.897,
+      "warm_ms": 0.535
+    }
+  },
+  "matrix": {
+    "deerflow": {
+      "local": {
+        "build": "sha256:af7453bd3ef63b7dbe8e2bf121d4ca44461e61c434d4012cad448ed5d3cac105",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      },
+      "seatbelt": {
+        "build": "sha256:af7453bd3ef63b7dbe8e2bf121d4ca44461e61c434d4012cad448ed5d3cac105",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      },
+      "docker": {
+        "build": "sha256:af7453bd3ef63b7dbe8e2bf121d4ca44461e61c434d4012cad448ed5d3cac105",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      }
+    },
+    "dsh": {
+      "local": {
+        "build": "loop-sha256:1ca83637892559e88c43b815e8d5d7b065951751e73eee7a7bef99d65a71ad6c",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      },
+      "seatbelt": {
+        "build": "loop-sha256:1ca83637892559e88c43b815e8d5d7b065951751e73eee7a7bef99d65a71ad6c",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      },
+      "docker": {
+        "build": "loop-sha256:1ca83637892559e88c43b815e8d5d7b065951751e73eee7a7bef99d65a71ad6c",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      }
+    },
+    "pi": {
+      "local": {
+        "build": "loop-sha256:804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      },
+      "seatbelt": {
+        "build": "loop-sha256:804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      },
+      "docker": {
+        "build": "loop-sha256:804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
+        "passed": true,
+        "results": [
+          {
+            "case": "single",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "isolation",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "resume",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 1,
+            "tool_calls": 0
+          },
+          {
+            "case": "tool",
+            "passed": true,
+            "mismatch": [],
+            "model_calls": 2,
+            "tool_calls": 1
+          }
+        ]
+      }
+    }
+  }
+}

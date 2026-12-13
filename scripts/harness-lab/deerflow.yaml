@@ -1,0 +1,22 @@
+config_version: 69
+models:
+  - name: fixture
+    use: deerflow_probe:FixtureModel
+    model: fixture
+    context_window: 65536
+tool_groups:
+  - name: lab
+tools:
+  - name: lab_lookup
+    group: lab
+    use: deerflow_probe:lab_lookup
+sandbox:
+  use: deerflow.sandbox.local:LocalSandboxProvider
+  allow_host_bash: false
+memory:
+  enabled: false
+  injection_enabled: false
+title:
+  enabled: false
+summarization:
+  enabled: false

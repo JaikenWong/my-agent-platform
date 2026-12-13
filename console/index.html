@@ -3,101 +3,100 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>my-agent-platform 控制台</title>
+<title>Agent Studio · 控制台</title>
 <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
 <div class="app">
 
-  <aside class="rail">
+  <aside class="rail" id="rail">
     <div class="rail-brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.6 21 7.3v9.4L12 21.4 3 16.7V7.3L12 2.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 7.2 16.6 9.7v4.6L12 16.8 7.4 14.3V9.7L12 7.2Z" fill="currentColor" opacity=".25"/></svg>
-      </span>
-      <div class="brand-copy">
-        <div class="brand-name">my-agent-platform</div>
-        <div class="brand-sub">DeerFlow 2.0 控制面</div>
-      </div>
+      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M18 1 35 10 18 19 1 10Z" fill="#756aff"/>
+        <path d="m1 15 17 9 17-9v6l-17 9L1 21Z" fill="#4338ca"/>
+        <path d="m1 24 17 9 17-9v3l-17 9L1 27Z" fill="#a5a2ff"/>
+      </svg>
+      <strong>Agent Studio</strong>
     </div>
-
-    <button class="rail-search" type="button" id="rail-search">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      <span>搜索任何内容</span>
-      <kbd>⌘K</kbd>
-    </button>
-
-    <div class="rail-workspace">
-      <span class="ws-dot"></span>
-      <div class="ws-copy">
-        <div class="ws-name" id="ws-name">acme</div>
-        <div class="ws-sub">工作区</div>
-      </div>
-      <span class="ws-caret">▾</span>
-    </div>
-
-    <nav class="rail-menu" id="rail-menu">
-      <div class="rail-group">主菜单</div>
-      <button class="rail-item active" data-view="agents"><span class="ri-dot"></span>工作室</button>
-      <button class="rail-item" data-view="mcp"><span class="ri-dot"></span>MCP 中心</button>
-      <button class="rail-item" data-view="skills"><span class="ri-dot"></span>Skill 中心</button>
-      <button class="rail-item" data-view="knowledge"><span class="ri-dot"></span>知识库</button>
-      <button class="rail-item" data-view="channels"><span class="ri-dot"></span>渠道</button>
-      <button class="rail-item" data-view="models"><span class="ri-dot"></span>模型</button>
-      <button class="rail-item" data-view="traces"><span class="ri-dot"></span>可观测性</button>
-      <button class="rail-item" data-view="logs"><span class="ri-dot"></span>日志</button>
+    <nav class="rail-menu" id="rail-menu" aria-label="主导航">
+      <div class="rail-group">工作空间</div>
+      <button class="rail-item active" data-view="agents">工作室</button>
+      <button class="rail-item" data-view="lab">评测中心</button>
+      <div class="rail-group">资源管理</div>
+      <button class="rail-item" data-view="models">模型</button>
+      <button class="rail-item" data-view="mcp">MCP 中心</button>
+      <button class="rail-item" data-view="skills">Skill 中心</button>
+      <button class="rail-item" data-view="knowledge">知识库</button>
+      <button class="rail-item" data-view="channels">渠道</button>
+      <div class="rail-group">监控与运维</div>
+      <button class="rail-item" data-view="traces">可观测性</button>
+      <button class="rail-item" data-view="logs">日志</button>
     </nav>
-
     <div class="rail-foot">
+      <a id="api-docs" href="/docs" target="_blank" rel="noreferrer" hidden>API 文档 ↗</a>
       <div class="rail-user">
         <span class="user-avatar" id="user-avatar">A</span>
-        <div>
-          <div class="ru-name" id="user-name">alice</div>
-          <div class="ru-sub" id="user-tenant">acme</div>
-        </div>
+        <div><b id="user-name">alice</b><div id="user-tenant">acme</div></div>
+        <a id="logout-link" href="#" hidden>退出</a>
       </div>
-      <a class="rail-link" id="logout-link" href="#" hidden>退出登录 →</a>
-      <a class="rail-link" href="/docs" target="_blank" rel="noreferrer">API 文档 →</a>
     </div>
   </aside>
-
+  <button class="veil" id="nav-veil" aria-label="关闭导航" hidden></button>
   <main class="main">
+    <div class="topline">
+      <button class="icon-button" id="nav-open" aria-label="打开导航" data-icon="menu"></button>
+      <span class="crumb" data-icon="workspace"><span id="ws-name">acme</span></span>
+      <span class="slash">/</span><b id="crumb-title">工作室</b>
+      <span class="spacer"></span>
+      <button id="reload" class="icon-button" data-icon="refresh" aria-label="刷新当前视图" title="刷新"></button>
+      <button id="rail-search" data-icon="search">搜索 Agent <kbd>⌘ K</kbd></button>
+    </div>
+    <div class="content">
     <header class="page-head">
-      <div>
-        <h1 id="page-title">工作室</h1>
-        <p id="page-sub" class="page-sub">管理租户下的 Agent 定义与发布</p>
+      <div><h1 id="page-title">Agent 工作室</h1>
+        <p id="page-sub" class="page-sub">创建、配置和管理工作区中的智能体</p>
       </div>
-      <div class="page-actions">
-        <label class="inline-search">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="m16.5 16.5 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <input id="global-search" placeholder="搜索" autocomplete="off" />
-        </label>
-        <button id="new-agent" class="btn primary">创建 Agent</button>
-      </div>
+      <button id="new-agent" class="btn primary" data-icon="plus">创建 Agent</button>
     </header>
-
     <div class="page-body" id="page-body">
-
-      <!-- 工作室 -->
       <section class="view" id="view-agents">
         <div class="stat-strip" id="stat-strip"></div>
-        <div class="filter-bar">
-          <button class="chip">状态<span id="f-status">全部</span></button>
-          <button class="chip">排序<span>最近修改</span></button>
+        <div class="studio-tools">
+          <div id="agent-tabs" class="tabs" aria-label="按发布状态筛选"></div>
           <span class="spacer"></span>
-          <span class="hint" id="agent-count"></span>
+          <label class="inline-search" data-icon="search">
+            <input id="global-search" type="search" aria-label="搜索 Agent" placeholder="搜索名称或模型" autocomplete="off"/>
+          </label>
+          <select id="agent-sort" aria-label="排序"><option value="updated">最近修改</option><option value="name">名称排序</option><option value="created">最近创建</option></select>
+          <div class="layout-picker">
+            <button id="grid-mode" class="icon-button" data-icon="grid" title="卡片视图" aria-label="卡片视图" aria-pressed="true"></button>
+            <button id="list-mode" class="icon-button" data-icon="list" title="列表视图" aria-label="列表视图" aria-pressed="false"></button>
+          </div>
         </div>
         <div class="card-grid" id="agent-grid"></div>
         <div class="empty-state" id="agent-empty" hidden>
-          <div class="empty-title">还没有 Agent</div>
-          <div class="empty-sub">用「创建 Agent」走一遍向导：选模型、写提示词、挂能力。</div>
-          <button class="btn primary" id="empty-create">创建第一个 Agent</button>
+          <div class="empty-title" id="empty-title"></div>
+          <button class="btn" id="empty-create">创建第一个 Agent</button>
         </div>
+      </section>
+      <section class="view hidden" id="view-lab">
+        <div class="lab-toolbar">
+          <div class="tabs">
+            <button id="lab-sandbox" aria-pressed="true">Sandbox 对比</button>
+            <button id="lab-harness" aria-pressed="false">Harness 对比</button>
+          </div>
+          <span class="spacer"></span>
+          <span class="hint" id="lab-date"></span>
+          <button id="import-lab" class="btn" data-icon="upload">导入报告</button>
+          <input id="lab-file" type="file" accept=".json" hidden>
+        </div>
+        <div id="lab-body" aria-live="polite"></div>
       </section>
 
       <!-- 模型 -->
       <section class="view hidden" id="view-models">
         <div class="filter-bar">
-          <span class="hint">平台是本部署模型目录的唯一真源，同步后立即在 DeerFlow 生效。</span>
+          <span class="hint">同步后，模型配置会在 DeerFlow 中生效。</span>
           <span class="spacer"></span>
           <button class="btn" id="sync-models">同步到 DeerFlow</button>
           <button class="btn primary" id="add-model">加入模型</button>
@@ -131,7 +130,7 @@
       <!-- 知识库 -->
       <section class="view hidden" id="view-knowledge">
         <div class="filter-bar">
-          <span class="hint">知识库是租户资源。平台登记名字与 provider 的 dataset id，Agent 按名字绑定；检索由 DeerFlow 侧的 provider 完成。</span>
+          <span class="hint">登记外部数据集，供 Agent 按名称绑定。</span>
           <span class="spacer"></span>
           <button class="btn primary" id="add-knowledge">新建知识库</button>
         </div>
@@ -141,7 +140,7 @@
       <!-- 渠道 -->
       <section class="view hidden" id="view-channels">
         <div class="filter-bar">
-          <span class="hint">渠道适配层：外部 IM 的消息进平台，平台按绑定选 Agent，跑完再回包。绑定之后，群里 @机器人 就是租户的 Agent 在回答。</span>
+          <span class="hint">绑定会话后，在群里 @机器人 即可提问。</span>
           <span class="spacer"></span>
           <button class="btn primary" id="add-binding">新建绑定</button>
         </div>
@@ -155,7 +154,7 @@
       <!-- 日志 -->
       <section class="view hidden" id="view-logs">
         <div class="filter-bar">
-          <span class="hint">日志是独立于调用链的一条通道：追踪在 Postgres，日志在日志库，两边互不依赖。</span>
+          <span class="hint">按级别、关键字和时间筛选日志。</span>
           <span class="spacer"></span>
           <input id="log-level" class="inline-input" placeholder="级别 error" />
           <input id="log-keyword" class="inline-input" placeholder="关键字 run.queued" />
@@ -201,6 +200,7 @@
       </section>
 
     </div>
+    </div>
   </main>
 </div>
 
@@ -221,8 +221,10 @@
 </div>
 
 <div id="wizard" class="overlay hidden"></div>
+<button class="veil" id="drawer-veil" aria-label="关闭详情" hidden></button>
 <div id="drawer" class="drawer hidden"></div>
 <div id="toast" class="toast"></div>
+<script src="/studio.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

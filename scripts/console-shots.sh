@@ -63,6 +63,7 @@ shoot() {
 
 echo "==> 截图"
 shoot console-agents "view=agents"
+shoot console-lab "view=lab"
 shoot console-agent-drawer "view=agents&open=channel-agent"
 shoot console-channels "view=channels"
 shoot console-traces "view=traces"

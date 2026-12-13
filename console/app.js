@@ -20,6 +20,7 @@ const state = {
   view: "agents",
   threadId: null,
   filter: "",
+  status: "all",
   wizard: { step: 0, model: null, name: "", desc: "", prompt: "", mcp: new Set(), skills: new Set(), knowledge: new Set() },
 };
 
@@ -69,7 +70,8 @@ function renderIdentity() {
   if (logout) logout.hidden = identity.provider === "dev" || !identity.authenticated;
   if (identity.authenticated) {
     $("user-name").textContent = identity.display_name || identity.user || "-";
-    $("user-tenant").textContent = identity.tenant || "-";
+    $("ws-name").textContent = $("user-tenant").textContent = identity.tenant || "-";
+    $("user-avatar").textContent = $("user-name").textContent.slice(0,1).toUpperCase();
   }
 }
 
@@ -95,7 +97,7 @@ function el(tag, className, text) {
 }
 
 function initials(name) {
-  const parts = String(name || "?").split(/[-_\\s]+/).filter(Boolean);
+  const parts = String(name || "?").split(/[-_\s]+/).filter(Boolean);
   if (!parts.length) return "?";
   return parts.slice(0, 2).map((p) => p[0]).join("");
 }
@@ -119,7 +121,8 @@ function toast(message, isError) {
 /* ------------------------------ views ------------------------------ */
 
 const VIEW_META = {
-  agents: ["工作室", "管理租户下的 Agent 定义与发布"],
+  agents: ["Agent 工作室", "创建、配置和管理工作区中的智能体"],
+  lab: ["评测中心", "比较执行框架与沙箱的离线测试结果"],
   models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
   mcp: ["MCP 中心", "工具来源的注册与下发"],
   skills: ["Skill 中心", "部署内技能的启用状态"],
@@ -131,6 +134,11 @@ const VIEW_META = {
 
 function switchView(view) {
   state.view = view;
+  $("new-agent").hidden = view !== "agents";
+  $("crumb-title").textContent = view === "agents" ? "工作室" : VIEW_META[view][0];
+  if (location.hash !== "#"+view) history.replaceState(null,"","#"+view);
+  showNav(false);
+  if (view === "lab") loadLab();
   document.querySelectorAll(".rail-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === view);
   });
@@ -156,78 +164,11 @@ async function loadAgents() {
   try {
     state.agents = await api("GET", "/platform/v1/agents");
     renderAgents();
-    renderStats();
   } catch (e) {
     toast("加载 Agent 列表失败: " + e.message, true);
   }
 }
 
-function renderAgents() {
-  const grid = $("agent-grid");
-  const empty = $("agent-empty");
-  grid.innerHTML = "";
-
-  const q = state.filter.toLowerCase();
-  const rows = state.agents.filter((a) =>
-    !q || a.name.includes(q) || (a.description || "").toLowerCase().includes(q));
-
-  $("agent-count").textContent = rows.length + " / " + state.agents.length + " 个 Agent";
-  empty.hidden = state.agents.length > 0;
-
-  rows.forEach((agent) => {
-    const card = el("div", "acard");
-    card.onclick = () => openAgent(agent.name);
-
-    const top = el("div", "acard-top");
-    const icon = el("div", "acard-icon", initials(agent.name));
-    const names = el("div");
-    names.appendChild(el("div", "acard-name", agent.display_name || agent.name));
-    const model = agent.definition && agent.definition.model ? agent.definition.model.ref : null;
-    names.appendChild(el("div", "acard-model", model || "未指定模型"));
-    top.appendChild(icon);
-    top.appendChild(names);
-
-    card.appendChild(top);
-    card.appendChild(el("div", "acard-desc", agent.description || agent.name));
-
-    const foot = el("div", "acard-foot");
-    foot.appendChild(el("span", "badge " + agent.status, agent.status));
-    const spacer = el("span");
-    spacer.style.flex = "1";
-    foot.appendChild(spacer);
-    const when = agent.updated_at ? agent.updated_at.slice(0, 16).replace("T", " ") : "";
-    foot.appendChild(el("span", "hint", when));
-    card.appendChild(foot);
-
-    grid.appendChild(card);
-  });
-}
-
-async function renderStats() {
-  let used = null;
-  try {
-    const usage = await api("GET", "/platform/v1/usage");
-    used = usage.used;
-  } catch (e) { used = null; }
-
-  // Build the fragment first and swap it in at the end. Clearing the strip
-  // before the await would let two concurrent renders duplicate the tiles.
-  const strip = $("stat-strip");
-  const fragment = document.createDocumentFragment();
-  const items = [
-    [String(state.agents.length), "Agent 总数"],
-    [String(state.agents.filter((a) => a.status === "published").length), "已发布"],
-    [formatTokens(used), "本租户 token"],
-    [String(state.models.length), "可用模型"],
-  ];
-  items.forEach(([value, label]) => {
-    const box = el("div", "stat");
-    box.appendChild(el("div", "stat-value", value));
-    box.appendChild(el("div", "stat-label", label));
-    fragment.appendChild(box);
-  });
-  strip.replaceChildren(fragment);
-}
 /* ------------------------------ wizard ------------------------------ */
 
 const WIZARD_STEPS = ["选择模型", "提示词", "能力", "确认"];
@@ -241,6 +182,7 @@ function openWizard() {
     prompt: "",
     mcp: new Set(),
     skills: new Set(),
+    knowledge: new Set(),
   };
   const overlay = $("wizard");
   overlay.innerHTML = "";
@@ -512,6 +454,7 @@ async function createFromWizard() {
     closeWizard();
     toast("已创建并发布: " + agent.name);
     await loadAgents();
+    renderStats();
     openAgent(agent.name);
   } catch (e) {
     toast("创建失败: " + e.message, true);
@@ -520,6 +463,7 @@ async function createFromWizard() {
 /* ------------------------------ drawer ------------------------------ */
 
 function closeDrawer() {
+  $("drawer-veil").hidden = true;
   $("drawer").classList.add("hidden");
   $("drawer").innerHTML = "";
   state.current = null;
@@ -541,10 +485,10 @@ async function openAgent(name) {
   drawer.innerHTML = "";
 
   const head = el("div", "drawer-head");
-  const title = el("div", "drawer-title", agent.display_name || agent.name);
-  head.appendChild(title);
+  const title = el("div", "drawer-title", agent.definition?.display_name || agent.name);
+  head.append(avatar(agent.name), title);
   const right = el("div", "panel-foot");
-  right.appendChild(el("span", "badge " + agent.status, agent.status));
+  right.appendChild(el("span", "badge " + agent.status, statuses[agent.status]));
   const close = el("button", "btn sm ghost", "关闭");
   close.onclick = closeDrawer;
   right.appendChild(close);
@@ -600,6 +544,7 @@ async function openAgent(name) {
         await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
         toast("已发布");
         await loadAgents();
+        renderStats();
         openAgent(agent.name);
       } catch (e) { toast("发布失败: " + e.message, true); }
     };
@@ -607,17 +552,25 @@ async function openAgent(name) {
   }
   const arch = el("button", "btn sm danger", "归档");
   arch.onclick = async () => {
+    if (!confirm("确定归档 " + agent.name + "？归档后将无法发起对话。")) return;
     try {
       await api("DELETE", "/platform/v1/agents/" + agent.name);
       toast("已归档");
       closeDrawer();
       await loadAgents();
+      renderStats();
     } catch (e) { toast("归档失败: " + e.message, true); }
   };
   actions.appendChild(arch);
   body.appendChild(actions);
 
+  const meta = el("details","drawer-details");
+  meta.open = agent.status !== "published";
+  const items = [...body.children];
+  meta.append(el("summary", "", "配置与系统提示词"), ...items.slice(0,-1));
+  body.prepend(meta);
   const messages = el("div", "messages");
+  messages.append(el("div","chat-intro", agent.status === "published" ? "发送消息，开始测试对话" : "发布后可测试对话"));
   messages.id = "chat-messages";
   body.appendChild(messages);
 
@@ -627,15 +580,17 @@ async function openAgent(name) {
   input.rows = 2;
   input.placeholder = "说点什么…（Enter 发送）";
   input.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); sendChat(); }
   });
   const send = el("button", "btn primary", "发送");
   send.onclick = sendChat;
+  send.disabled = input.disabled = agent.status !== "published";
   composer.appendChild(input);
   composer.appendChild(send);
   body.appendChild(composer);
 
   drawer.appendChild(body);
+  $("drawer-veil").hidden = false;
   drawer.classList.remove("hidden");
 }
 
@@ -653,8 +608,11 @@ function appendBubble(who, text, kind) {
 async function sendChat() {
   const input = $("chat-input");
   const text = input.value.trim();
-  if (!text || !state.current) return;
+  if (!text || !state.current || input.disabled) return;
   if (state.current.status !== "published") { toast("请先发布这个 Agent", true); return; }
+  $("chat-messages").querySelector(".chat-intro")?.remove();
+  input.disabled = true;
+  input.nextElementSibling.disabled = true;
   input.value = "";
   appendBubble("你", text, "user");
   const pending = appendBubble("系统", "思考中…", "system");
@@ -662,12 +620,16 @@ async function sendChat() {
     const body = { message: text };
     if (state.threadId) body.thread_id = state.threadId;
     const out = await api("POST", "/platform/v1/agents/" + state.current.name + "/chat", body);
+    if (!input.isConnected) return;
     state.threadId = out.thread_id;
     if (pending) pending.remove();
     appendBubble(state.current.display_name || state.current.name, out.reply || "(空回复)", "assistant");
   } catch (e) {
     if (pending) pending.remove();
-    appendBubble("系统", "调用失败: " + e.message, "system");
+    if (input.isConnected) appendBubble("系统", "调用失败: " + e.message, "system");
+  } finally {
+    input.disabled = input.nextElementSibling.disabled = false;
+    input.focus();
   }
 }
 
@@ -981,6 +943,7 @@ async function openMetrics() {
   const pre = el("pre", "metrics-pre", "加载中…");
   body.appendChild(pre);
   drawer.appendChild(body);
+  $("drawer-veil").hidden = false;
   drawer.classList.remove("hidden");
 
   try {
@@ -1049,6 +1012,7 @@ async function openTrace(trace) {
   body.appendChild(waterfall);
 
   drawer.appendChild(body);
+  $("drawer-veil").hidden = false;
   drawer.classList.remove("hidden");
 }
 /* ------------------------------ forms ------------------------------ */
@@ -1184,14 +1148,15 @@ document.querySelectorAll(".rail-item").forEach((button) => {
 });
 
 $("new-agent").onclick = () => openWizard();
-$("empty-create").onclick = () => openWizard();
+$("empty-create").onclick = () => {
+  if (!state.agents.length) return openWizard();
+  state.filter = $("global-search").value = "";
+  state.status = "all";
+  renderAgents();
+};
 $("add-model").onclick = () => addModelForm();
 $("add-mcp").onclick = () => addMcpForm();
-["add-model", "add-mcp", "add-knowledge", "sync-models", "sync-mcp", "sync-skills"].forEach((id) => {
-  const node = $(id);
-  if (!node) return;
-  node.hidden = !canWriteCatalog();
-});
+
 $("add-knowledge").onclick = () => addKnowledgeForm();
 $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
@@ -1227,24 +1192,65 @@ $("global-search").addEventListener("input", (ev) => {
   else renderAgents();
 });
 
-$("rail-search").onclick = () => $("global-search").focus();
-
-$("rail-workspace") && ($("rail-workspace").onclick = () => {
-  const tenant = window.prompt("租户 slug", "acme");
-  if (tenant) { $("ws-name").textContent = tenant; $("user-tenant").textContent = tenant; }
-});
-
-(async function boot() {
-  await loadIdentity();
-  await loadCatalogs();
-  await loadAgents();
-  switchView("agents");
-  setInterval(loadStats, 20000);
-})();
-
-async function loadStats() {
-  await renderStats();
+document.querySelectorAll("[data-icon],.rail-item").forEach(b => b.prepend(icon(b.dataset.icon || b.dataset.view)));
+function showNav(open) {
+  $("rail").classList.toggle("shown", open);
+  $("nav-veil").hidden = !open;
 }
+$("nav-open").onclick = () => showNav(true);
+$("nav-veil").onclick = () => showNav(false);
+$("drawer-veil").onclick = closeDrawer;
+$("agent-sort").onchange = renderAgents;
+for (const mode of ["grid","list"]) {
+  $(mode+"-mode").onclick = () => {
+    $("agent-grid").classList.toggle("listing",mode==="list");
+    $("grid-mode").setAttribute("aria-pressed",mode==="grid");
+    $("list-mode").setAttribute("aria-pressed",mode==="list");
+  };
+}
+$("rail-search").onclick = () => {
+  if (state.view !== "agents") switchView("agents");
+  $("global-search").focus();
+};
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape") {
+    if (!$("wizard").classList.contains("hidden")) closeWizard();
+    else if (!$("drawer").classList.contains("hidden")) closeDrawer();
+    else showNav(false);
+  }
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    $("rail-search").click();
+  }
+});
+$("reload").onclick = async () => {
+  $("reload").disabled = true;
+  try {
+    if (state.view === "lab") { labReport = null; return await loadLab(); }
+    await Promise.all([loadCatalogs(),loadAgents()]);
+    switchView(state.view);
+  } finally { $("reload").disabled = false; }
+};
+$("lab-sandbox").onclick = () => showLab(true);
+$("lab-harness").onclick = () => showLab(false);
+$("import-lab").onclick = () => $("lab-file").click();
+$("lab-file").onchange = importLab;
+(async function boot() {
+  // Only the FastAPI-hosted console exposes Swagger on the same origin.
+  fetch("/openapi.json", {method:"HEAD"}).then(r => {
+    if (r.ok && r.headers.get("content-type")?.includes("application/json")) $("api-docs").hidden = false;
+  }).catch(() => {});
+  await loadIdentity();
+  if (!$("login-screen").classList.contains("hidden")) return;
+  for (const id of ["add-model","add-mcp","add-knowledge","sync-models","sync-mcp","sync-skills","add-binding"]) {
+    $(id).hidden = !canWriteCatalog();
+  }
+  const view = location.hash.slice(1);
+  if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
+  await Promise.all([loadCatalogs(),loadAgents()]);
+  if (!["lab","channels","logs","traces"].includes(state.view)) switchView(state.view);
+  setInterval(() => { if (state.view === "agents" && !document.hidden) renderStats(); }, 20000);
+})();
 
 /* ------------------------------ binding editor ------------------------------ */
 

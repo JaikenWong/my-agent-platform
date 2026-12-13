@@ -22,7 +22,7 @@
       setTimeout(() => {
         const cards = doc.querySelectorAll(".acard, .card");
         for (const card of cards) {
-          if (card.textContent.includes(open)) {
+          if (card.dataset.agent === open || card.textContent.includes(open)) {
             card.click();
             return;
           }

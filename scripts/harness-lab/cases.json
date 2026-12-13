@@ -1,0 +1,6 @@
+[
+  {"case":"single", "thread":"lab-a", "message":"记录代号 AX17", "response":"已记录 AX17"},
+  {"case":"isolation", "thread":"lab-b", "message":"记录代号 BW82", "response":"已记录 BW82"},
+  {"case":"resume", "thread":"lab-a", "message":"重复代号", "response":"AX17"},
+  {"case":"tool", "thread":"lab-b", "message":"查询订单 Q95", "lookup":"Q95", "response":"已发货"}
+]

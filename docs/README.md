@@ -14,6 +14,7 @@
 | **怎么跑起来、怎么验证、踩过哪些坑** | [local-runbook.md](local-runbook.md) |
 | **控制台长什么样、每个视图干什么** | [console.md](console.md)（带真实界面截图） |
 | **和星图平台对照后，本平台还差什么** | [design-review-vs-xingtu.md](design-review-vs-xingtu.md) |
+| **怎样比较 Harness 和 Sandbox** | [harness-lab.md](harness-lab.md) |
 | **做到哪一步了、接下来做什么** | [roadmap.md](roadmap.md) |
 | **接手这个仓库（含当前运行状态与临时改动）** | [handover.md](handover.md) |
 | **某个决策为什么这么定** | [adr/](adr/) |

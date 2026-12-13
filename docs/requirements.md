@@ -153,6 +153,16 @@
 | R-9.9 | 目录同步带消费证据（下发成功 ≠ 已生效） | `GET /catalog/verify` 读回三个目录逐条比对（missing / enabled_mismatch / model_mismatch / unexpected）；`POST /catalog/sync?verify=true` 一次调用同时给结论。集群实测：干净时 `verified: true`，注入不一致后报 `enabled_mismatch` | 已完成 |
 | R-9.10 | 追踪与日志是两条独立链路 | 追踪在 Postgres；日志一行一个 JSON 对象进 Loki（Compose 与 K8s 两套采集拓扑），`GET /logs` 按租户过滤。集群实测 `{service="platform-control-plane"}` 命中，标签含 level / logger | 已完成 |
 
+### R-10 多 Harness 评测
+
+| 编号 | 需求 | 验收方式 | 状态 |
+| --- | --- | --- | --- |
+| R-10.1 | 同一套离线用例检查不同执行框架的上下文与工具结果 | `make harness-test`，逐次比较实际模型输入、回复与工具实参 | 已完成（DeerFlow、DSH、Pi 本地核心） |
+| R-10.2 | 同模型、同任务、同工具权限对比真实表现，保留可复核的用量与质量结果 | [评测方案](harness-lab.md) | 规划中 |
+| R-10.3 | 工作室可选择已授权 Harness 并查看对比结果 | 保留原会话、按框架隔离状态、记录每次运行的框架和版本 | 规划中 |
+| R-10.4 | 比较新建和复用环境，验证每个框架都能收到工具结果 | `make sandbox-test`，对比本机基线、macOS Seatbelt、Docker runc | 已完成（合成查询） |
+| R-10.5 | 评测中心查看快照和导入本机报告 | `/#lab` 切换耗时和框架视图 | 已完成 |
+
 ## 5. 质量约束
 
 这些不是功能，是**不能破的约束**：
