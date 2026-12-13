@@ -110,21 +110,28 @@ function renderAgents() {
   });
 }
 async function renderStats() {
-  let used;
-  try { used = (await api("GET","/platform/v1/usage")).used; } catch { used = null; }
-  const stats = [
-    ["bot","Agent 总数",state.agents.length],["check","已发布",state.agents.filter(a=>a.status==="published").length],
-    ["models","可用模型",state.models.length],["token","Token 用量 · 24h",used?.toLocaleString("en-US") ?? "—"]
-  ];
-  $("stat-strip").replaceChildren(...stats.map(([key,label,n]) => {
-    const tile = el("div","stat");
-    const badge = el("div","stat-icon "+key);
-    badge.append(icon(key));
-    const copy = el("div");
-    copy.append(el("div","stat-label",label),el("div","stat-value",n));
-    tile.append(badge,copy);
-    return tile;
-  }));
+  // Only the token number needs a round trip. Paint the other three from
+  // memory and leave a placeholder, so the strip is never an empty white
+  // card while /usage is in flight.
+  const usage = api("GET","/platform/v1/usage").then((r) => r.used).catch(() => null);
+  const paint = (used) => {
+    const stats = [
+      ["bot","Agent 总数",state.agents.length],["check","已发布",state.agents.filter(a=>a.status==="published").length],
+      ["models","可用模型",state.models.length],
+      ["token","Token 用量 · 24h", used === undefined ? "…" : used === null ? "—" : used.toLocaleString("en-US")]
+    ];
+    $("stat-strip").replaceChildren(...stats.map(([key,label,n]) => {
+      const tile = el("div","stat");
+      const badge = el("div","stat-icon "+key);
+      badge.append(icon(key));
+      const copy = el("div");
+      copy.append(el("div","stat-label",label),el("div","stat-value",n));
+      tile.append(badge,copy);
+      return tile;
+    }));
+  };
+  paint(undefined);
+  paint(await usage);
 }
 
 let labReport = null;
