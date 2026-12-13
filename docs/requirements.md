@@ -143,15 +143,15 @@
 | 编号 | 需求 | 证据 | 状态 |
 | --- | --- | --- | --- |
 | R-9.1 | run 的时限与 CRUD 的时限分开 | `deerflow_run_timeout_seconds`（默认 600s）+ `test_deerflow_client.py` | 已完成 |
-| R-9.2 | 长任务不绑 HTTP 生命周期（接收 / 执行 / 订阅三段分离） | 请求只写 run 就返回，worker 领取执行；`POST /agents/{name}/runs` + `GET /runs/{id}` | 部分（执行与提交已分离；事件水位与订阅续拉待做，见 [adr/0008](adr/0008-执行面三段分离.md)） |
+| R-9.2 | 长任务不绑 HTTP 生命周期（接收 / 执行 / 订阅三段分离） | 请求只写 run 就返回，worker 领取执行；`run_events` 按 run 连续编号，`GET /agents/{name}/runs/{id}/events?after=<seq>` 按水位续拉（集群实测：seq 1→2→3、after=1 得 [2,3]、limit=1 逐页翻完）（[adr/0008](adr/0008-执行面三段分离.md)） | 已完成 |
 | R-9.3 | 未知结果不自动重放副作用 | 租约过期 → `interrupted`，不自动重跑；实测记录见 runbook 第 15 节 | 已完成 |
 | R-9.4 | 预算先预留后结算，数据库提交成功才下发 cap | 预留 → 结算模型 + 三态结算矩阵 | 规划中（[adr/0009](adr/0009-预算预留结算.md)） |
 | R-9.5 | `charged` 与 `reserved` 分列统计 | 两列分开，对外透出两个数 | 规划中（随 R-9.4） |
 | R-9.6 | 发布物有不可变身份 | 镜像带 `v<日期>-<sha>` 版本 tag | 已完成 |
 | R-9.7 | 清单按 digest 固定，回滚拿得回旧版本 | `scripts/k8s-pin-digests.py --check/--write` | 部分（机制就绪，等镜像进仓库） |
 | R-9.8 | 发布以成功回执为准 | `make k8s-up` + `make k8s-verify` 的矩阵 | 已完成 |
-| R-9.9 | 目录同步带消费证据（下发成功 ≠ 已生效） | 同步后回读网关侧状态 | 规划中 |
-| R-9.10 | 追踪与日志是两条独立链路 | 追踪已有；日志目前只有容器 stdout | 部分 |
+| R-9.9 | 目录同步带消费证据（下发成功 ≠ 已生效） | `GET /catalog/verify` 读回三个目录逐条比对（missing / enabled_mismatch / model_mismatch / unexpected）；`POST /catalog/sync?verify=true` 一次调用同时给结论。集群实测：干净时 `verified: true`，注入不一致后报 `enabled_mismatch` | 已完成 |
+| R-9.10 | 追踪与日志是两条独立链路 | 追踪在 Postgres；日志一行一个 JSON 对象进 Loki（Compose 与 K8s 两套采集拓扑），`GET /logs` 按租户过滤。集群实测 `{service="platform-control-plane"}` 命中，标签含 level / logger | 已完成 |
 
 ## 5. 质量约束
 
