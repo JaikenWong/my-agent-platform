@@ -36,10 +36,12 @@ OrbStack 重启后 `deerflow-gateway` 的 liveness/readiness 曾返回 500 并�
 
 ### 2.0 控制台部署快照
 
-2026-12-13 已滚动更新控制台至本机构建镜像 `my-agent-platform-console:b6e127d`
-（前一版是 `studio-b944944eff`）。这一版给静态资源加了 `Cache-Control: no-cache`：
-控制台没有构建步骤、发版后 URL 不变，缺这个头时浏览器会复用旧 `app.js`，
-表现为页面渲染出上一版。ETag 仍在，重复访问走 304。
+2026-12-13 已滚动更新控制台至本机构建镜像 `my-agent-platform-console:a719098`
+（前两版是 `b6e127d` 与 `studio-b944944eff`）。这一版两件事：
+静态资源加 `Cache-Control: no-cache`（无构建、发版后 URL 不变，缺这个头会复用旧
+`app.js`；ETag 仍在，重复访问走 304）；侧栏用户块在身份返回前保持隐藏
+（HTML 带 `hidden`，`renderIdentity` 只在已登录或 dev 模式下显示），
+免得把占位符 `alice/acme` 读成“旧身份”。
 Deployment 的变更发生在本机集群，仓库部署清单仍使用默认标签。
 执行 `make k8s-build` 和 `make k8s-up` 可按仓库默认流程重新构建部署。
 本轮未更新控制面镜像，直接访问控制面的静态页面可能仍为旧版。
