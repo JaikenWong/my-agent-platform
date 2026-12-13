@@ -61,7 +61,8 @@ Deployment 的变更发生在本机集群，仓库部署清单仍使用默认标
 已有租户，改 `platform_data.identity_links` 即可（表的注释就是这么设计的）。
 2026-12-13 已把 `feishu|15e74974864ad75d` 指向 `acme`，重新登录后控制台能看到
 `acme` 下的 6 个 Agent，`acme` 里新增了一个 `on_7ec2…` 的 owner 用户
-（owner 来自 Secret 的 `admin-subjects`）。旧的 `feishu-15e749…` 租户和用户保留未删。
+（owner 来自 Secret 的 `admin-subjects`）。孤儿租户 `feishu-15e749…` 与它那条用户已在
+2026-12-13 17:03 删除——先删 user 再删 tenant，其余 12 张带 `tenant_id` 的表对该租户都是 0 行。
 
 ```sql
 update platform_data.identity_links
