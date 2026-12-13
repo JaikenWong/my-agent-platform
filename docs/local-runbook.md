@@ -544,6 +544,14 @@ select name, user_id, left(soul, 60) from deerflow.agents;
     > kubectl delete pod db-probe -n agent-platform
     > ```
 
+14. **新接口进控制台，必须同时加进 Istio 的 console 白名单。**
+    `control-plane-ingress` 只放行 console 身份访问显式列出的前缀。
+    日志通道加好之后，`/platform/v1/logs` 不在列表里，控制台日志页直接回
+    `RBAC: access denied`——而旁边的调用链页正常，很容易误判成应用故障。
+    `/platform/v1/metrics` 也是同样漏掉的（控制台「指标」按钮调它）。
+    判据：从控制台代理过一遍所有视图用到的路径，404/401 是应用在说话，
+    `RBAC: access denied` 是网格在说话。改完策略要等十几秒才传播到 sidecar。
+
 ## 10. 知识库中心与可观测性
 
 ### 10.1 知识库中心

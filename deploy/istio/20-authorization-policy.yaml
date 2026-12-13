@@ -63,6 +63,14 @@ spec:
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
               - "/platform/v1/usage*"
+              # The log lane is a second surface next to the traces, and
+              # the console shows it beside them. Its prefix has to be
+              # here or the view answers "RBAC: access denied" while the
+              # traces next to it work.
+              - "/platform/v1/logs*"
+              # The console's metrics button reads the Prometheus text
+              # through this same proxy.
+              - "/platform/v1/metrics"
               # The Feishu bot callback reaches the control plane through
               # the console, which is the only workload the outside world
               # can talk to.
