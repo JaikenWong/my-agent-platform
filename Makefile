@@ -26,6 +26,13 @@ sandbox-test:
 	python3 -m unittest discover -s scripts/harness-lab
 	python3 scripts/harness-lab/matrix.py
 
+# Rebuild the snapshot the console ships. The report is committed, so the
+# console image carries a fixed result; re-run this only when the harnesses
+# or the cases change, then rebuild the console image.
+.PHONY: lab-export
+lab-export:
+	python3 scripts/harness-lab/matrix.py --export console/lab-results.json
+
 lint:
 	cd $(CONTROL_PLANE) && ruff check .
 	cd $(MIDDLEWARES) && ruff check .

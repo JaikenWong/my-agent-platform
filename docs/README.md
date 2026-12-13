@@ -79,7 +79,8 @@ scripts/                构建 / 下发 / 验证脚本
 
 ## 已验证的基线（2026-12）
 
-- 集群：OrbStack Kubernetes 1.36 + Istio 1.31.4，8 个工作负载（含 sidecar 共 10 个 Pod）全 2/2 在跑
+- 集群：OrbStack Kubernetes 1.36 + Istio 1.31.4，8 个工作负载 / 9 个 Pod（控制面 2 副本；
+  `log-collector`、`loki` 无 sidecar，为 1/1）全部 Ready（2026-12-13 复核）
 - mTLS：STRICT 生效，网格外明文被重置
 - 鉴权矩阵：网关只认 control-plane 身份，控制面只认 console 与网关，其余 403 RBAC
 - 知识库：登记 -> 按名字绑定 -> 发布 -> 网关侧确实是 `knowledge_scope`
@@ -91,7 +92,7 @@ scripts/                构建 / 下发 / 验证脚本
 - 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）
 - 对照评审：与星图平台的 12 条不变量逐条对照，6 条已符合、3 条有差距、3 条不适用
 - 执行面：run 走队列（`FOR UPDATE SKIP LOCKED` + 租约），排队中的 run 扛得住平台停机
-- 控制台：六个视图的真实截图见 [console.md](console.md)，`./scripts/console-shots.sh` 可重跑
+- 控制台：九个视图，其中六个有真实截图，见 [console.md](console.md)
 - 日志：一行一个 JSON 对象进 Loki（Compose 与 K8s 两套采集拓扑），`GET /logs` 按租户过滤；
   集群实测 `{service="platform-control-plane"}` 命中且带 level / logger 标签
 - 执行面：`run_events` 按 run 连续编号，`GET /runs/{id}/events?after=<seq>` 按水位续拉；

@@ -3,7 +3,7 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-13。已纳入控制台改版与 Harness / Sandbox 离线评测。
+> 最后更新 2026-12-13，代码基线 `61a06c2`（控制台改版 + Harness / Sandbox 离线评测）。
 
 ---
 
@@ -16,16 +16,23 @@
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 预算预留结算、A2A 和 Skill 审批流仍待实现。
 
-本轮维护复跑控制面测试 191 项、评测工具测试 8 项，均通过。
-集群 API 当前连接被拒绝，未复验 Pod 健康或重跑容器矩阵。
-仓库内 JSON 是此前实际运行的结果，时间由报告字段记录。
+本轮维护复跑控制面测试 191 项、评测工具单测 8 项、`make harness-test` 12 项，以及
+3 沙箱 × 3 框架的完整矩阵（9 格全过），均通过。集群同日恢复连接，Pod 与 `/readyz`
+的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
 ---
 
 ## 2. 集群现在是什么状态（含三处临时改动，接手先看这段）
 
-机器：本机 OrbStack（Kubernetes 1.36 + Istio 1.31.4），namespace `agent-platform`，
-上次部署时工作负载已就绪，当前维护轮次无法连接集群，实时状态需以恢复连接后的查询为准。
+机器：本机 OrbStack（Kubernetes 1.36 + Istio 1.31.4），namespace `agent-platform`。
+2026-12-13 复核：8 个工作负载 / 9 个 Pod 全部 Ready（控制面 2 副本；`log-collector`、
+`loki` 无 sidecar，为 1/1），`/readyz` 返回 `ready: true`、`deerflow_agents_api: ok`。
+OrbStack 重启后 `deerflow-gateway` 的 liveness/readiness 曾返回 500 并重启 4 次，
+恢复后稳定在 2/2；再看到 1/2 先查这个容器的探针日志。
+
+另外，LoadBalancer 地址 `192.168.139.2` 带 `Host: platform.example.com` 时返回空 502，
+而同一网关经 `kubectl port-forward` 转发后各路径正常、Envoy 访问日志里没有对应 5xx——
+失败在 OrbStack 的 LB 层。按主机名从外部访问前先验这一跳。
 
 ### 2.0 控制台部署快照
 
@@ -265,7 +272,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 ## 11. 交接检查清单
 
 - [ ] `pytest -q` 191 passed
-- [ ] `kubectl get pods -n agent-platform` 全 2/2
+- [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）
-- [ ] `git status` 干净。提交后核对本地与远端差异，推送按当前任务授权执行。
+- [ ] `git status` 干净，`origin/main` 与本地一致（本文件对应的代码基线是 `61a06c2`）

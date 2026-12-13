@@ -58,7 +58,7 @@ python3 scripts/harness-lab/matrix.py --only pi --sandbox docker --repeat 10
 `python:3.12-slim-bookworm` 和上面的三个 Harness。非 macOS 环境可显式选
 `--sandbox local --sandbox docker`。缺少后端会报错退出，不自动退回本机。
 完整成功后才写入指定报告。可在控制台「评测中心」导入报告。若要随前端分发，
-将合成测试报告导出到 `console/lab-results.json`，再构建控制台镜像。
+用 `make lab-export` 把报告写到 `console/lab-results.json`，再构建控制台镜像。
 
 | 环境 | 测试配置 | 新建中位数 | 复用中位数 |
 | --- | --- | ---: | ---: |
