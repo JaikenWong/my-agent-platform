@@ -18,15 +18,16 @@
     const doc = document.getElementById("app").contentDocument;
     const button = doc.querySelector('[data-view="' + view + '"]');
     if (button) button.click();
-    if (open) {
+    if (open !== null) {
       setTimeout(() => {
-        const cards = doc.querySelectorAll(".acard, .card");
-        for (const card of cards) {
-          if (card.dataset.agent === open || card.textContent.includes(open)) {
-            card.click();
-            return;
-          }
-        }
+        const cards = [...doc.querySelectorAll(".acard, .card")];
+        // The named agent may not exist in the stack the shot runs against,
+        // so fall back to the first card: a drawer shot without a drawer is
+        // worse than one with a different agent in it.
+        const card = cards.find(
+          (c) => open && (c.dataset.agent === open || c.textContent.includes(open)),
+        ) || cards[0];
+        if (card) card.click();
       }, 1200);
     }
   }, wait);

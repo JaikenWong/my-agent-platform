@@ -1148,7 +1148,7 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 ## 16. 控制台截图（文档用）
 
 控制台的说明文档（[console.md](console.md)）里放着真实界面截图。改完控制台界面后
-重跑一次，脚本里固定的那几个视图（1440×920）会刷新：
+重跑一次，脚本里列出的那几个视图会按各自尺寸刷新：
 
 ```bash
 ./scripts/console-shots.sh
@@ -1156,14 +1156,14 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 
 脚本做的事：起一个一次性控制面容器（开发身份模式，免登录），把**控制台目录的临时副本**
 挂进去——截图用的临时页面只进副本，不进产品——然后用无头 Chrome 逐个视图截图，
-最后清理容器。Agent 抽屉（390×844）和评测中心（2560×1300）这两张不是它出的，
-按 [console.md](console.md) 开头注明的尺寸另外截。
+最后清理容器。尺寸按视图写在 `shoot` 里（抽屉 390×844、评测中心 2560×1300、
+其余 1440×920），`--only` 只跑一张；移动宽度下抽屉的滑入动画不保证赶上截图。
 
 | 视图 | 文件 | 脚本重跑 |
 | --- | --- | --- |
 | 工作室 | `docs/screenshots/console-agents.png` | 是 |
-| 评测中心 | `docs/screenshots/console-lab.png` | 否，另截（2560×1300） |
-| Agent 抽屉 | `docs/screenshots/console-agent-drawer.png` | 否，另截（390×844） |
+| 评测中心 | `docs/screenshots/console-lab.png` | 是（2560×1300） |
+| Agent 抽屉 | `docs/screenshots/console-agent-drawer.png` | 是（390×844，见上） |
 | 渠道 | `docs/screenshots/console-channels.png` | 是 |
 | 可观测性 | `docs/screenshots/console-traces.png` | 是 |
 | 知识库 | `docs/screenshots/console-knowledge.png` | 是 |
