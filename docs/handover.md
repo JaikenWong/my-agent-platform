@@ -38,10 +38,21 @@ kubectl apply -f deploy/k8s/20-control-plane.yaml
 ### 2.2 有一个后台端口转发在跑（临时）
 
 `http://127.0.0.1:18090/` → `svc/platform-console:3000`（控制台）。
-这是 `kubectl port-forward` 起的后台任务，会话结束可能就没了。重开：
+
+它比你想象的脆，两种断法都遇到过：
+
+1. **绑定的 Pod 被替换就断**。`kubectl port-forward` 绑的是某一个 Pod，
+   一次 console 滚动更新（例如别人改了控制台）就会 `lost connection to pod`。
+2. **后台任务有时限**。不带 `timeout_ms` 起的后台命令默认 1 小时就被回收。
+
+所以用**自动重连**的版本，而不是裸的 port-forward：
 
 ```bash
-kubectl port-forward -n agent-platform svc/platform-console 18090:3000
+while true; do
+  kubectl port-forward -n agent-platform svc/platform-console 18090:3000
+  echo "[forward] exited, retrying in 2s"
+  sleep 2
+done
 ```
 
 > 端口是 **3000**，不是 80 —— `platform-console` 这个 Service 暴露的是 3000。
