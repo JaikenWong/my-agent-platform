@@ -120,7 +120,9 @@ async function renderStats() {
       ["models","可用模型",state.models.length],
       ["token","Token 用量 · 24h", used === undefined ? "…" : used === null ? "—" : used.toLocaleString("en-US")]
     ];
-    $("stat-strip").replaceChildren(...stats.map(([key,label,n]) => {
+    const strip = $("stat-strip");
+    strip.removeAttribute("aria-busy");
+    strip.replaceChildren(...stats.map(([key,label,n]) => {
       const tile = el("div","stat");
       const badge = el("div","stat-icon "+key);
       badge.append(icon(key));

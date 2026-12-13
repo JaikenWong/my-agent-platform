@@ -64,6 +64,15 @@ kbd {font:11px system-ui;padding:0 5px;background:var(--panel-3);border-radius:4
 .stat-icon {width:46px;height:46px;border-radius:14px;background:#eeebff;color:#6551e9}
 .stat-icon.check {background:#e0f8ef;color:#03996d}
 .stat-icon.models {background:#e5f1ff;color:#317ee5}
+/* The first paint: the strip ships with placeholder tiles so it is never an
+   empty white card while the console reads its own data. */
+.sk {display:block;background:#eef0f7;border-radius:6px}
+.sk-icon {width:46px;height:46px;border-radius:14px;flex:none}
+.sk-copy {display:flex;flex-direction:column;gap:9px}
+.sk-label {width:70px;height:10px}
+.sk-value {width:46px;height:20px;border-radius:5px}
+@keyframes sk-pulse {0%,100%{opacity:1}50%{opacity:.5}}
+#stat-strip .sk {animation:sk-pulse 1.4s ease-in-out infinite}
 .stat-icon.token {background:#fff2dc;color:#e28e15}
 .stat-icon svg {width:23px;height:23px}
 .stat-label {font-size:12.5px;color:var(--text-3)}
