@@ -36,30 +36,48 @@ OrbStack 重启后 `deerflow-gateway` 的 liveness/readiness 曾返回 500 并�
 
 ### 2.0 控制台部署快照
 
-2026-12-13 已滚动更新控制台至本机构建镜像
-`my-agent-platform-console:studio-b944944eff`，当时确认页面资源与源码一致、Agent 列表可读取。
+2026-12-13 已滚动更新控制台至本机构建镜像 `my-agent-platform-console:b6e127d`
+（前一版是 `studio-b944944eff`）。这一版给静态资源加了 `Cache-Control: no-cache`：
+控制台没有构建步骤、发版后 URL 不变，缺这个头时浏览器会复用旧 `app.js`，
+表现为页面渲染出上一版。ETag 仍在，重复访问走 304。
 Deployment 的变更发生在本机集群，仓库部署清单仍使用默认标签。
 执行 `make k8s-build` 和 `make k8s-up` 可按仓库默认流程重新构建部署。
 本轮未更新控制面镜像，直接访问控制面的静态页面可能仍为旧版。
 
-### 2.1 控制面当前是**开发身份模式**（临时）
+### 2.1 身份提供方是**飞书**（值在 Secret 的 `identity-provider` 里）
+
+2026-12-13 实测：`/platform/v1/auth/login` 307 到飞书 authorize，点授权后回调，
+`/auth/me` 返回 `authenticated: true`（租户 `feishu-15e749…`、`JaikenWong`、`owner`）。
+无 Cookie 的业务请求一律 401，网格不再拒绝（`/platform/v1/auth*` 已在 console 白名单里）。
+
+注意租户：飞书身份落到按 tenant key 生成的 `feishu-…` 租户，与 dev 模式用的 `acme`
+不是同一个，所以登录后看不到 `acme` 下的 Agent。
+
+调试时临时切成 dev（浏览器会用 `X-Platform-Tenant/User` 占位身份）：
 
 ```bash
-kubectl get deploy platform-control-plane -n agent-platform -o yaml | grep -A3 IDENTITY
-# 现在是 PLATFORM_IDENTITY_PROVIDER=dev  ← 为了方便看控制台临时切的
+kubectl set env deploy/platform-control-plane -n agent-platform PLATFORM_IDENTITY_PROVIDER=dev
 ```
 
-演示或交出去之前要恢复飞书模式（值在 Secret 的 `identity-provider` 里）：
+恢复飞书：先删掉这一项再 apply 清单（直接 apply 会因 value 与 valueFrom 并存而报错）：
 
 ```bash
-# 正确做法：先删掉这一项再 apply 清单（直接 apply 会因 value 与 valueFrom 并存而报错）
 kubectl set env deploy/platform-control-plane -n agent-platform PLATFORM_IDENTITY_PROVIDER-
 kubectl apply -f deploy/k8s/20-control-plane.yaml
 ```
 
+跳过 apply 也可以直接 `kubectl set env ... PLATFORM_IDENTITY_PROVIDER=feishu`，但那样 Deployment
+里留的是字面量，下次 apply 仍会冲突。
+
 ### 2.2 有一个后台端口转发在跑（临时）
 
 `http://127.0.0.1:18090/` → `svc/platform-console:3000`（控制台）。
+`http://127.0.0.1:8080/` 也转发到同一个 Service：飞书回调地址取 Secret 里的
+`public-url`（当前 `http://localhost:8080`），所以登录必须走 8080。
+8080 同时被 compose 的控制面容器以 `0.0.0.0:8080` 发布，kubectl 转发绑的是
+`127.0.0.1:8080`，对本机 `localhost` 优先；Pod 一被替换转发就断，`localhost:8080`
+会落到 compose 那个旧控制面上（响应头 `server: uvicorn`、`/studio.js` 404），
+这时候重开转发即可。
 
 它比你想象的脆，两种断法都遇到过：
 
