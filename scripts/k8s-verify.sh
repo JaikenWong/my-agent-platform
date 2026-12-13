@@ -19,6 +19,27 @@ CONTROL_PLANE_HOST="platform-control-plane.$NAMESPACE.svc.cluster.local"
 WORK=/tmp/platform-verify
 mkdir -p "$WORK"
 
+# The probes are bare pods: each sleeps for an hour and then finishes, so a
+# verification on a fresh cluster, or the next day, would report 000 for every
+# row. Create or recreate whatever is missing before the matrix runs.
+probes_ready() {
+  local name ns ready
+  for name in probe-outsider probe-control-plane probe-console probe-gateway probe-plaintext; do
+    ns="$NAMESPACE"
+    [ "$name" = probe-plaintext ] && ns=default
+    ready="$(kubectl get pod -n "$ns" "$name" \
+      -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)"
+    [ "$ready" = "True" ] || return 1
+  done
+}
+if ! probes_ready; then
+  echo "==> (re)creating the probe pods"
+  kubectl delete pod -n "$NAMESPACE" -l app=probe --ignore-not-found >/dev/null 2>&1
+  kubectl delete pod -n default -l app=probe --ignore-not-found >/dev/null 2>&1
+  kubectl apply -f deploy/k8s/probes/probe-pods.yaml >/dev/null
+  for _ in $(seq 1 60); do probes_ready && break; sleep 2; done
+fi
+
 GATEWAY_POD="$(kubectl get pod -n "$NAMESPACE" -l app=deerflow-gateway -o jsonpath='{.items[0].metadata.name}')"
 CP_POD="$(kubectl get pod -n "$NAMESPACE" -l app=platform-control-plane -o jsonpath='{.items[0].metadata.name}')"
 
@@ -115,7 +136,7 @@ probe_code() {
   echo "${code:-000}"
 }
 
-printf '%-22s %-26s %-26s %-26s %-26s %s\n' "probe" "gateway /api/agents" "cp /platform/v1/agents" "cp /platform/v1/catalog/models" "cp /platform/v1/quota" "console /"
+printf '%-22s %-26s %-26s %-26s %-26s %-26s %s\n' "probe" "gateway /api/agents" "cp /platform/v1/agents" "cp /platform/v1/catalog/models" "cp /platform/v1/quota" "cp /platform/v1/auth/me" "console /"
 for probe in probe-outsider probe-control-plane probe-console probe-gateway; do
   gateway_code="$(probe_code "$probe" "http://$GATEWAY/api/agents")"
   cp_code="$(probe_code "$probe" "http://$CONTROL_PLANE/platform/v1/agents" \
@@ -127,8 +148,14 @@ for probe in probe-outsider probe-control-plane probe-console probe-gateway; do
     -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice')"
   quota_code="$(probe_code "$probe" "http://$CONTROL_PLANE/platform/v1/quota/alice" \
     -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice')"
+  # The console signs the browser in through these paths. The mesh used to
+  # answer 403 here; dev mode hid it because the console fell back to the
+  # placeholder identity headers, so only the console identity may reach it.
+  # 200 with {"authenticated": false} is the expected answer without a
+  # session: it means the request arrived at the app.
+  auth_code="$(probe_code "$probe" "http://$CONTROL_PLANE/platform/v1/auth/me")"
   console_code="$(probe_code "$probe" "http://$CONSOLE/")"
-  printf '%-22s %-26s %-26s %-26s %-26s %s\n' "$probe" "$gateway_code" "$cp_code" "$catalog_code" "$quota_code" "$console_code"
+  printf '%-22s %-26s %-26s %-26s %-26s %-26s %s\n' "$probe" "$gateway_code" "$cp_code" "$catalog_code" "$quota_code" "$auth_code" "$console_code"
 done
 
 echo
