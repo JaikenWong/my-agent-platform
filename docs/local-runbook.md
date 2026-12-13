@@ -1159,15 +1159,15 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 最后清理容器。Agent 抽屉（390×844）和评测中心（2560×1300）这两张不是它出的，
 按 [console.md](console.md) 开头注明的尺寸另外截。
 
-| 视图 | 文件 |
-| --- | --- |
-| 工作室 | `docs/screenshots/console-agents.png` |
-| 评测中心 | `docs/screenshots/console-lab.png` |
-| Agent 抽屉 | `docs/screenshots/console-agent-drawer.png` |
-| 渠道 | `docs/screenshots/console-channels.png` |
-| 可观测性 | `docs/screenshots/console-traces.png` |
-| 知识库 | `docs/screenshots/console-knowledge.png` |
-| 模型 | `docs/screenshots/console-models.png` |
+| 视图 | 文件 | 脚本重跑 |
+| --- | --- | --- |
+| 工作室 | `docs/screenshots/console-agents.png` | 是 |
+| 评测中心 | `docs/screenshots/console-lab.png` | 否，另截（2560×1300） |
+| Agent 抽屉 | `docs/screenshots/console-agent-drawer.png` | 否，另截（390×844） |
+| 渠道 | `docs/screenshots/console-channels.png` | 是 |
+| 可观测性 | `docs/screenshots/console-traces.png` | 是 |
+| 知识库 | `docs/screenshots/console-knowledge.png` | 是 |
+| 模型 | `docs/screenshots/console-models.png` | 是 |
 
 除评测中心外，其余截图的数据来自本地开发栈；换环境重跑会得到内容不同、版式一致的图。
 评测中心那张读的是随前端打包的离线快照（`console/lab-results.json`），不随本地栈的数据变化。
