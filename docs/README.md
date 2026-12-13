@@ -15,6 +15,7 @@
 | **控制台长什么样、每个视图干什么** | [console.md](console.md)（带真实界面截图） |
 | **和星图平台对照后，本平台还差什么** | [design-review-vs-xingtu.md](design-review-vs-xingtu.md) |
 | **做到哪一步了、接下来做什么** | [roadmap.md](roadmap.md) |
+| **接手这个仓库（含当前运行状态与临时改动）** | [handover.md](handover.md) |
 | **某个决策为什么这么定** | [adr/](adr/) |
 | **Agent 定义的字段契约** | [schema/agent-definition.v1.json](../schema/agent-definition.v1.json) |
 

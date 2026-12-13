@@ -33,6 +33,7 @@ flowchart LR
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/handover.md](docs/handover.md) | **交接文档**：当前运行状态、临时改动、坑与待决策 |
 | [docs/README.md](docs/README.md) | **文档地图**：按问题找文档、十分钟上手 |
 | [docs/architecture.html](docs/architecture.html) | **架构图文版**：拓扑、五条链路、隔离四层 |
 | [docs/console.md](docs/console.md) | **控制台说明**：六个视图 + 真实界面截图 |

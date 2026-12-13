@@ -1,0 +1,245 @@
+# 交接文档
+
+> 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
+> 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
+>
+> 最后更新：2026-12-13，对应提交 `d557a95`。
+
+---
+
+## 1. 一句话现状
+
+控制面 + 控制台 + 网关中间件已经能在 OrbStack 的 K8s 集群上完整跑通：多租户、目录热生效、
+身份、观测（调用链 + 日志双通道）、渠道、异步执行面都有实测记录。
+**还差 3 件大事**：预算预留结算、A2A、Skill 审批流。
+
+---
+
+## 2. 集群现在是什么状态（含三处临时改动，接手先看这段）
+
+机器：本机 OrbStack（Kubernetes 1.36 + Istio 1.31.4），namespace `agent-platform`，
+8 个工作负载全部 2/2 Running。
+
+### 2.1 控制面当前是**开发身份模式**（临时）
+
+```bash
+kubectl get deploy platform-control-plane -n agent-platform -o yaml | grep -A3 IDENTITY
+# 现在是 PLATFORM_IDENTITY_PROVIDER=dev  ← 为了方便看控制台临时切的
+```
+
+演示或交出去之前要恢复飞书模式（值在 Secret 的 `identity-provider` 里）：
+
+```bash
+# 正确做法：先删掉这一项再 apply 清单（直接 apply 会因 value 与 valueFrom 并存而报错）
+kubectl set env deploy/platform-control-plane -n agent-platform PLATFORM_IDENTITY_PROVIDER-
+kubectl apply -f deploy/k8s/20-control-plane.yaml
+```
+
+### 2.2 有一个后台端口转发在跑（临时）
+
+`http://127.0.0.1:18090/` → `svc/platform-console:3000`（控制台）。
+这是 `kubectl port-forward` 起的后台任务，会话结束可能就没了。重开：
+
+```bash
+kubectl port-forward -n agent-platform svc/platform-console 18090:3000
+```
+
+> 端口是 **3000**，不是 80 —— `platform-console` 这个 Service 暴露的是 3000。
+
+### 2.3 OrbStack 的 vCPU 已改成 4，但要下次重启才生效
+
+构建镜像 + 滚动更新同时做会把 1 核虚拟机压死（`kubectl` 报 TLS handshake timeout）。
+`orb config set cpu 4` 已写入配置，**等下次 `orb stop && orb start` 生效**；当前仍是 1 核。
+
+---
+
+## 3. 三十秒自检
+
+```bash
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 191 passed
+kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
+kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
+curl -s http://127.0.0.1:18081/healthz                    # 期望 200
+curl -s http://127.0.0.1:18081/readyz                     # 期望 deerflow_agents_api: ok
+```
+
+---
+
+## 4. 代码地图（按「想改什么」找）
+
+```
+control-plane/app/
+  main.py            装配：configure_logging 必须最先跑、路由注册、生命周期
+  config.py          所有配置（PLATFORM_ 前缀的环境变量）
+  models.py          平台自己的表，全部在 platform_data schema
+  schemas.py         API 契约（extra="forbid"，改字段要同步测试）
+  security.py        principal 解析 + require_permission
+  middleware.py      trace id、租户上下文
+  logs.py            JSON 日志格式 + contextvars（trace/tenant/agent/run）
+  identity.py        租户/用户 → DeerFlow user id 的确定性映射
+
+  deerflow/client.py 租户身份调网关（内部令牌 + owner 头 + CSRF）
+  deerflow/admin.py  管理员身份调目录 API（会话 cookie）
+
+  services/
+    projection.py    平台定义 → AgentConfig + SOUL.md
+    catalog.py       四本目录下发 + 读回校验（verify_*）
+    knowledge.py     knowledge_scope 契约校验与投影
+    runs.py          run 队列：submit / claim_next / mark_* / append_event / event_window
+    conversation.py  从 run 结果抽答案（含「答案可能只是一次工具调用」那个坑）
+    observability.py 从落库 span 聚合调用链与 metrics
+    logs.py          Loki 查询：build_query / parse_lines / LogStore
+    channels.py      渠道路由：绑定解析、事件去重、跑 run、回包
+    tracing.py       控制面 span 落库
+    usage.py         token 用量快照
+    tenants.py       slug ↔ UUID
+
+  routers/           每个文件一个 API 面
+                     (agents / catalog / runs / traces / logs / channels / auth / audit / quota / metrics / usage)
+
+extensions/platform-middlewares/platform_middlewares/
+  tenant_guard.py    越权守卫（注入 DeerFlow 进程）
+  quota.py           配额熔断（fail-open，见「待决策」第 1 条）
+  audit.py           工具调用回传平台
+
+console/             无构建步骤的单页应用（app.js / index.html / styles.css）
+deploy/local/        compose 用的 DeerFlow 配置 + Loki/Promtail 配置
+deploy/k8s/          K8s 清单（编号即应用顺序）
+deploy/istio/        网格策略（**授权白名单在这里**）
+schema/              Agent 定义公开契约（与 schemas.py 有契约测试）
+scripts/             构建 / 下发 / 验证脚本
+```
+
+---
+
+## 5. 已完成 / 未完成
+
+完整清单见 [requirements.md](requirements.md)（按 R-x.y 编号，每条带验收方式）。这里只列**没做完的**：
+
+| 优先级 | 事项 | 现状 | 卡在哪 |
+| --- | --- | --- | --- |
+| **高** | 预算预留 → 结算 | 现在是**软限制**：判定通过后能跑穿；控制面挂掉期间 fail-open 等于不设防 | 要同时改控制面（账本）与网关中间件 `quota.py`，跨组件；设计见 [adr/0009](adr/0009-预算预留结算.md) |
+| 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
+| 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
+| 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
+| 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
+| 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
+| 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |
+| 低 | digest 固定清单 | 机制就绪（`scripts/k8s-pin-digests.py`） | 等镜像推进仓库 |
+
+---
+
+## 6. 六条硬约束（破了等于重写项目）
+
+1. **零 fork**：不改 DeerFlow 源码。接入只走它已有的 API 与扩展点（`extensions.middlewares`、`/api/*`、`extensions_config.json`）。
+2. **不重复实现上游能力**：检索归 DeerFlow 的 provider，运行时归 DeerFlow，平台只做控制面。
+3. **密钥只存环境变量名**：目录表存 `secret_ref`，不存密钥本体。**文档、日志、提交里都不许出现密钥值。**
+4. **多副本一致**：共享卷 + 共享数据库；指标从落库数据算，不靠进程内计数器。
+5. **失败要可读**：越权、超限、绑定不成立都要给人看得懂的原因，不能是裸 500。
+6. **新增 API 必须显式写 `require_permission(...)`**，否则默认放行。
+
+---
+
+## 7. 常见任务怎么做
+
+### 加一个 API
+
+1. `schemas.py` 定义请求/响应（注意 `extra="forbid"`）
+2. `routers/*.py` 加路由，**必须**写 `require_permission("...:read|write")`，权限名同步加进 `auth/roles.py` 的矩阵
+3. 业务放 `services/`，不要写在路由里
+4. 补测试（`tests/test_<area>.py`，用假 session / 假 client，**不要连真库**）
+5. **如果控制台会调它 → 同步加进 `deploy/istio/20-authorization-policy.yaml` 的 console 白名单**（见坑 1）
+
+### 改数据库表
+
+没有迁移框架。`db.init_schema()` 用 `create_all` 建**新表**；新**列**必须加到 `_apply_column_migrations()`
+的幂等 ALTER 列表里。加新表后重启控制面即可（`run_events` 就是这么加的）。
+
+### 加一个控制台视图
+
+`console/app.js` 的视图是数据驱动的。改完跑 `./scripts/console-shots.sh` 重新生成 `docs/screenshots/`，
+否则 [console.md](console.md) 里的截图会过期。
+
+### 重建并部署控制面镜像
+
+```bash
+# 只改控制面/控制台时不用重建网关，能省很多时间
+VERSION="v$(date +%Y%m%d)-$(git rev-parse --short HEAD)"
+docker build -f control-plane/Dockerfile \
+  -t my-agent-platform-control-plane:$VERSION \
+  -t my-agent-platform-control-plane:latest .
+kubectl set image deploy/platform-control-plane -n agent-platform \
+  control-plane=my-agent-platform-control-plane:$VERSION
+kubectl rollout status deploy/platform-control-plane -n agent-platform --timeout=240s
+# 验证跑的是新代码：Pod 的 imageID 要和 docker images 里的 ID 一致
+```
+
+全量（网关 / console / provisioner）用 `make k8s-build && make k8s-up`。
+
+### 验证一次真实运行
+
+```bash
+# dev 身份模式，或飞书登录拿 Cookie
+curl -X POST http://127.0.0.1:18081/platform/v1/agents/channel-agent/runs \
+  -H 'Content-Type: application/json' \
+  -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  -d '{"message":"用一句话回答：1+1 等于几？"}'
+
+# 取 run_id 后读事件流（水位续拉的完整验证见 runbook §15.6）
+curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
+  'http://127.0.0.1:18081/platform/v1/agents/channel-agent/runs/<run_id>/events?after=0'
+```
+
+---
+
+## 8. 已经踩过的坑（按触发频率排）
+
+1. **新接口进控制台，Istio 白名单要同步加。** 症状：某个视图 `RBAC: access denied` 而旁边的正常。
+   判据：**`RBAC: access denied` 是网格在说话，401/404 才是应用在说话。** 策略改动要十几秒才传播到 sidecar。
+2. **节点日志外面还有一层 runtime 外壳。** K8s 采集器必须先用 `- docker: {}` 拆壳再 JSON 解析，
+   否则 Loki 里存的是外壳、结构化标签取不到（Compose 那条走 Docker SD，不需要拆）。
+3. **机器休眠后老 Pod 连不上库。** 判据：新 Pod 连库正常、老的不行 ⇒ 删 Pod 重建，不是数据库坏了。
+4. **1 vCPU 上同时构建 + 滚动更新会把 OrbStack 拖死**（TLS handshake timeout）。分开做。
+5. **`kubectl set env` 之后直接 apply 清单会失败**（`value` 与 `valueFrom` 并存）。先 `set env NAME-` 删掉那项再 apply。
+6. **Istio 的 `paths` 是精确匹配，除非以 `*` 结尾。** 写 `/platform/v1/catalog` 会挡掉 `/catalog/models`。
+7. **控制面就绪探针不能用 `/readyz`**（它会探网关，而网关又等控制面写 extensions 文档 → 互等）。用 `/healthz`。
+8. **kubelet 探针会被 AuthorizationPolicy 拦**，三个 Deployment 都加了 `sidecar.istio.io/rewriteAppHTTPProbers: "true"`。
+
+更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
+
+---
+
+## 9. 待人类决策的三件事（别自己定）
+
+1. **配额要不要从软限制改成预留→结算？** 预留会在判定时就锁额度、失败要返还，还要区分 `charged` / `reserved`，
+   影响面跨控制面与网关中间件。设计已在 ADR-0009，实现未做。
+2. **沙箱用哪个？** 容器隔离（现在）够用就到此为止；要硬件隔离必须有一台 x86_64 Linux。
+3. **A2A 与 Skill 审批流的产品形态**：先做 Server 还是 Client、审批人是谁、灰度按什么维度。
+
+---
+
+## 10. 文档地图
+
+| 想知道 | 看 |
+| --- | --- |
+| 功能做到没有、怎么验收 | [requirements.md](requirements.md) |
+| 为什么这么设计 | [architecture.md](architecture.md)（图文版 [architecture.html](architecture.html)） |
+| 和 DeerFlow 的接口事实与限制 | [deerflow-integration.md](deerflow-integration.md) |
+| 怎么跑、怎么验、踩过什么坑 | [local-runbook.md](local-runbook.md) |
+| 控制台每页干什么 | [console.md](console.md) |
+| 做到哪一步、接下来做什么 | [roadmap.md](roadmap.md) |
+| 单个决策的理由 | [adr/](adr/) |
+| 沙箱替换的评估结论 | [cubesandbox-deployment.md](cubesandbox-deployment.md) |
+
+**维护约定**：加了功能改 `requirements.md` + `architecture.md`；踩了新坑写进 `local-runbook.md`；
+做了不可逆决策新增 ADR。**文档里过期的数字比没有更糟**——至少把计数改掉。
+
+---
+
+## 11. 交接检查清单
+
+- [ ] `pytest -q` 191 passed
+- [ ] `kubectl get pods -n agent-platform` 全 2/2
+- [ ] `/readyz` 返回 `deerflow_agents_api: ok`
+- [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）
+- [ ] `git status` 干净，`origin/main` 与本地一致（HEAD 应为 `d557a95` 或更新）
