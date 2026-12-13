@@ -58,6 +58,12 @@ spec:
             # The quota and audit callbacks belong to the gateway, not to
             # the console.
             paths:
+              # The console redirects the browser to /auth/login, takes the
+              # callback, asks /auth/me who the session belongs to and posts
+              # /auth/logout. Without the prefix the mesh answers 403 and only
+              # dev mode hides it, because the console then falls back to the
+              # placeholder identity headers.
+              - "/platform/v1/auth*"
               - "/platform/v1/agents*"
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
