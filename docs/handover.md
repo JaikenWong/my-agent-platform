@@ -32,7 +32,9 @@ OrbStack 重启后 `deerflow-gateway` 的 liveness/readiness 曾返回 500 并�
 
 另外，LoadBalancer 地址 `192.168.139.2` 带 `Host: platform.example.com` 时返回空 502，
 而同一网关经 `kubectl port-forward` 转发后各路径正常、Envoy 访问日志里没有对应 5xx——
-失败在 OrbStack 的 LB 层。按主机名从外部访问前先验这一跳。
+失败在 OrbStack 的 LB 层（重启 ingress gateway 也没变）。但 `http://localhost/` 带同一个
+`Host` **能**到控制台（200，`/auth/me` 200、`/agents` 401），所以入口本身是通的，坏的只是 VIP。
+`public-url` 仍是 `http://localhost:8080`（飞书后台只登记了这个回调），换域名要两边同时改。
 
 ### 2.0 控制台部署快照
 
@@ -52,11 +54,20 @@ Deployment 的变更发生在本机集群，仓库部署清单仍使用默认标
 ### 2.1 身份提供方是**飞书**（值在 Secret 的 `identity-provider` 里）
 
 2026-12-13 实测：`/platform/v1/auth/login` 307 到飞书 authorize，点授权后回调，
-`/auth/me` 返回 `authenticated: true`（租户 `feishu-15e749…`、`JaikenWong`、`owner`）。
+`/auth/me` 返回 `authenticated: true`（租户 `acme`、`JaikenWong`、`owner`）。
 无 Cookie 的业务请求一律 401，网格不再拒绝（`/platform/v1/auth*` 已在 console 白名单里）。
 
-注意租户：飞书身份落到按 tenant key 生成的 `feishu-…` 租户，与 dev 模式用的 `acme`
-不是同一个，所以登录后看不到 `acme` 下的 Agent。
+**租户映射**：首次登录会按 tenant key 建一个 `feishu-<key>` 租户；要让这个企业落到
+已有租户，改 `platform_data.identity_links` 即可（表的注释就是这么设计的）。
+2026-12-13 已把 `feishu|15e74974864ad75d` 指向 `acme`，重新登录后控制台能看到
+`acme` 下的 6 个 Agent，`acme` 里新增了一个 `on_7ec2…` 的 owner 用户
+（owner 来自 Secret 的 `admin-subjects`）。旧的 `feishu-15e749…` 租户和用户保留未删。
+
+```sql
+update platform_data.identity_links
+   set tenant_id = (select id from platform_data.tenants where slug = 'acme')
+ where provider = 'feishu' and external_tenant = '15e74974864ad75d';
+```
 
 调试时临时切成 dev（浏览器会用 `X-Platform-Tenant/User` 占位身份）：
 
