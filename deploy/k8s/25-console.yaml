@@ -33,7 +33,8 @@ spec:
       serviceAccountName: platform-console
       containers:
         - name: console
-          image: my-agent-platform-console:latest
+          image: my-agent-platform-console:latest@sha256:8cdde07283be6de04ce9c37f2c30ee58deccd46084e83459966eecfbec6c3fdc
+          # pinned from my-agent-platform-console:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

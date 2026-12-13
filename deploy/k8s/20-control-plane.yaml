@@ -35,7 +35,8 @@ spec:
       serviceAccountName: platform-control-plane
       containers:
         - name: control-plane
-          image: my-agent-platform-control-plane:latest
+          image: my-agent-platform-control-plane:latest@sha256:280fec72cf27c3a17d1fe0154d2334d068a534e95639f91ab9688172e6d189ca
+          # pinned from my-agent-platform-control-plane:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

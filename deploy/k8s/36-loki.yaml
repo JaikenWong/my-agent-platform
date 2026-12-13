@@ -91,7 +91,8 @@ spec:
     spec:
       containers:
         - name: loki
-          image: grafana/loki:3.5.1
+          image: grafana/loki:3.5.1@sha256:a74594532eec4cc313401beedc4dd2708c43674c032084b1aeb87c14a5be1745
+          # pinned from grafana/loki:3.5.1
           imagePullPolicy: IfNotPresent
           args: ["-config.file=/etc/loki/loki.yaml"]
           ports:

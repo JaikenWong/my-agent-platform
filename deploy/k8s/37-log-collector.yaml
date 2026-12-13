@@ -122,7 +122,8 @@ spec:
       serviceAccountName: log-collector
       containers:
         - name: promtail
-          image: grafana/promtail:3.5.1
+          image: grafana/promtail:3.5.1@sha256:65bfae480b572854180c78f7dc567a4ad2ba548b0c410e696baa1e0fa6381299
+          # pinned from grafana/promtail:3.5.1
           imagePullPolicy: IfNotPresent
           args: ["-config.file=/etc/promtail/promtail.yaml"]
           volumeMounts:

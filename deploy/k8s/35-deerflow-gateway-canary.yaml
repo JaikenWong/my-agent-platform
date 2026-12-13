@@ -37,7 +37,8 @@ spec:
         # writes that file on the shared volume, so the gateway waits for it
         # instead of crash looping.
         - name: wait-for-extensions
-          image: my-agent-platform-control-plane:latest
+          image: my-agent-platform-control-plane:latest@sha256:280fec72cf27c3a17d1fe0154d2334d068a534e95639f91ab9688172e6d189ca
+          # pinned from my-agent-platform-control-plane:latest
           imagePullPolicy: IfNotPresent
           command:
             - sh
@@ -57,7 +58,8 @@ spec:
               mountPath: /app/backend/extensions
       containers:
         - name: gateway
-          image: deerflow-gateway:platform
+          image: deerflow-gateway:platform@sha256:af7453bd3ef63b7dbe8e2bf121d4ca44461e61c434d4012cad448ed5d3cac105
+          # pinned from deerflow-gateway:platform
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
