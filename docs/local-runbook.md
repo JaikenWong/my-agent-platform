@@ -1162,10 +1162,12 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 | 视图 | 文件 |
 | --- | --- |
 | 工作室 | `docs/screenshots/console-agents.png` |
+| 评测中心 | `docs/screenshots/console-lab.png` |
 | Agent 抽屉 | `docs/screenshots/console-agent-drawer.png` |
 | 渠道 | `docs/screenshots/console-channels.png` |
 | 可观测性 | `docs/screenshots/console-traces.png` |
 | 知识库 | `docs/screenshots/console-knowledge.png` |
 | 模型 | `docs/screenshots/console-models.png` |
 
-截图里的数据是本地开发栈的真实数据；换环境重跑会得到内容不同、版式一致的图。
+除评测中心外，其余截图的数据来自本地开发栈；换环境重跑会得到内容不同、版式一致的图。
+评测中心那张读的是随前端打包的离线快照（`console/lab-results.json`），不随本地栈的数据变化。
