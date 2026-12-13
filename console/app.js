@@ -68,6 +68,11 @@ function renderIdentity() {
   }
   const logout = $("logout-link");
   if (logout) logout.hidden = identity.provider === "dev" || !identity.authenticated;
+  // The markup ships a placeholder name; showing it before this call would
+  // invent an identity the browser has not proven yet. Dev mode is the one
+  // case where the placeholder is the real caller.
+  const block = $("user-block");
+  if (block) block.hidden = !(identity.authenticated || identity.provider === "dev");
   if (identity.authenticated) {
     $("user-name").textContent = identity.display_name || identity.user || "-";
     $("ws-name").textContent = $("user-tenant").textContent = identity.tenant || "-";
