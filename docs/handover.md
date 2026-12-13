@@ -190,8 +190,9 @@ scripts/             构建 / 下发 / 验证脚本
 
 ### 加一个控制台视图
 
-`console/app.js` 的视图是数据驱动的。改完跑 `./scripts/console-shots.sh` 重新生成 `docs/screenshots/`，
-否则 [console.md](console.md) 里的截图会过期。
+`console/app.js` 的视图是数据驱动的。新视图要同时加进 `scripts/console-shots.sh`（加一行 `shoot` 调用），
+否则重跑时它不会被重新截图。脚本固定按 1440×920 出图；移动宽度的 Agent 抽屉（390×844）
+和高分屏的评测中心（2560×1300）是另外单独截的，别当成一条命令就能复现。
 
 ### 重建并部署控制面镜像
 
