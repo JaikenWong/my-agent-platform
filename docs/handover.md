@@ -3,7 +3,7 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-13，代码基线 `61a06c2`（控制台改版 + Harness / Sandbox 离线评测）。
+> 最后更新 2026-12-14，含飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）。
 
 ---
 
@@ -158,16 +158,18 @@ control-plane/app/
     observability.py 从落库 span 聚合调用链与 metrics
     logs.py          Loki 查询：build_query / parse_lines / LogStore
     channels.py      渠道路由：绑定解析、事件去重、跑 run、回包
+    confirmations.py 工具二次确认（路径 A：登记 pending、发卡片、批准消费 digest）
     tracing.py       控制面 span 落库
     usage.py         token 用量快照
     tenants.py       slug ↔ UUID
 
   routers/           每个文件一个 API 面
-                     (agents / catalog / runs / traces / logs / channels / auth / audit / quota / metrics / usage)
+                     (agents / catalog / runs / traces / logs / channels / confirmations / auth / audit / quota / metrics / usage)
 
 extensions/platform-middlewares/platform_middlewares/
   tenant_guard.py    越权守卫（注入 DeerFlow 进程）
   quota.py           配额熔断（fail-open，见「待决策」第 1 条）
+  confirm.py         工具二次确认（路径 A：拦截 + 飞书卡片 + 再开一轮）
   audit.py           工具调用回传平台
 
 console/             无构建步骤的单页应用（app.js / index.html / styles.css）
@@ -190,6 +192,7 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
 | 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
+| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮 | 上游 DeerFlow interrupt/resume 契约未核验；控制台编辑 confirmation UI 未做 |
 | 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
 | 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |

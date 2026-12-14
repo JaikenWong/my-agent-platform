@@ -15,17 +15,20 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from platform_middlewares.audit import PlatformAuditMiddleware
+    from platform_middlewares.confirm import PlatformConfirmMiddleware
     from platform_middlewares.quota import PlatformQuotaMiddleware
     from platform_middlewares.tenant_guard import PlatformTenantGuardMiddleware
 
 __all__ = [
     "PlatformAuditMiddleware",
+    "PlatformConfirmMiddleware",
     "PlatformQuotaMiddleware",
     "PlatformTenantGuardMiddleware",
 ]
 
 _LAZY = {
     "PlatformAuditMiddleware": "platform_middlewares.audit",
+    "PlatformConfirmMiddleware": "platform_middlewares.confirm",
     "PlatformQuotaMiddleware": "platform_middlewares.quota",
     "PlatformTenantGuardMiddleware": "platform_middlewares.tenant_guard",
 }

@@ -81,13 +81,19 @@ spec:
               # the console, which is the only workload the outside world
               # can talk to.
               - "/platform/v1/channels*"
+              # Confirmation history for operators (path A HITL cards).
+              - "/platform/v1/confirmations*"
     - from:
         - source:
             principals:
               - cluster.local/ns/agent-platform/sa/deerflow-gateway
       to:
         - operation:
-            paths: ["/platform/v1/audit", "/platform/v1/quota/*", "/platform/v1/usage*"]
+            paths:
+              - "/platform/v1/audit"
+              - "/platform/v1/quota/*"
+              - "/platform/v1/usage*"
+              - "/platform/v1/confirmations*"
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

@@ -53,6 +53,22 @@ class InboundMessage:
         return self.chat_type == "p2p"
 
 
+@dataclass(frozen=True, slots=True)
+class CardAction:
+    """A click on an interactive card (approve / reject)."""
+
+    channel: str
+    event_id: str
+    user_id: str
+    confirmation_id: str
+    decision: str
+    action_token: str
+    message_id: str = ""
+    chat_id: str = ""
+    received_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
 class ChannelAdapter(ABC):
     """Base class for the channel adapters.
 
@@ -70,8 +86,8 @@ class ChannelAdapter(ABC):
         self,
         body: bytes,
         headers: Mapping[str, str],
-    ) -> Handshake | InboundMessage | None:
-        """Turn a raw webhook into a handshake or a message.
+    ) -> Handshake | InboundMessage | CardAction | None:
+        """Turn a raw webhook into a handshake, a message, or a card action.
 
         Raises :class:`ChannelAuthError` when the request did not come from
         the provider.

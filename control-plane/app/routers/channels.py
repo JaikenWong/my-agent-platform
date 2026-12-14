@@ -14,7 +14,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.channels.base import ChannelAuthError, ChannelError, ChannelNotConfigured, Handshake, InboundMessage
+from app.channels.base import (
+    CardAction,
+    ChannelAuthError,
+    ChannelError,
+    ChannelNotConfigured,
+    Handshake,
+    InboundMessage,
+)
 from app.channels.registry import build_channel, channel_status
 from app.db import get_session
 from app.models import Agent, ChannelBinding, ChannelChat, User
@@ -27,6 +34,7 @@ from app.schemas import (
 )
 from app.security import PlatformPrincipal, require_permission
 from app.services.channels import claim_event, handle_inbound
+from app.services import confirmations as confirm_service
 from app.services.tenants import resolve_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -66,6 +74,38 @@ async def feishu_events(request: Request, background: BackgroundTasks) -> dict[s
     if result is None:
         # An event the platform does not answer to (a file, a reaction).
         return {"ok": True}
+
+    if isinstance(result, CardAction):
+        # Card clicks must answer with a toast payload Feishu understands.
+        from app.db import SessionFactory
+
+        async with SessionFactory() as session:
+            claimed = await claim_event(session, channel=result.channel, event_id=result.event_id)
+            if not claimed:
+                return {
+                    "toast": {
+                        "type": "info",
+                        "content": "该确认已处理",
+                    }
+                }
+            try:
+                adapter = build_channel(result.channel)
+            except ChannelNotConfigured:
+                adapter = None
+            outcome = await confirm_service.decide_from_card(
+                session,
+                confirmation_id=result.confirmation_id,
+                decision=result.decision,
+                action_token=result.action_token,
+                operator_user_id=result.user_id,
+                adapter=adapter,
+            )
+        return {
+            "toast": {
+                "type": str(outcome.get("toast_type") or "info"),
+                "content": str(outcome.get("toast") or "已处理"),
+            }
+        }
 
     trace_id = getattr(request.state, "trace_id", None)
     from app.db import SessionFactory

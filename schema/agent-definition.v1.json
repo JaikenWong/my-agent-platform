@@ -180,6 +180,37 @@
       "default": "private",
       "description": "可见范围。平台自有语义，DeerFlow 不感知。"
     },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "工具二次确认策略（平台自有，不投影到 DeerFlow）。命中后拦截工具、发飞书交互卡片，用户确认后再开一轮（路径 A，非同 run 恢复）。",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "maxItems": 64,
+          "description": "需要确认的工具名（精确匹配）。"
+        },
+        "tool_prefixes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "maxItems": 32,
+          "description": "需要确认的工具名前缀（例如 MCP 安装前缀）。"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 300,
+          "default": 30,
+          "description": "等待用户点击的秒数；超时自动拒绝。默认 30。"
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "飞书卡片上的说明文案；省略时用平台默认文案。"
+        }
+      }
+    },
     "tags": {
       "type": "array",
       "items": { "type": "string", "maxLength": 50 },
