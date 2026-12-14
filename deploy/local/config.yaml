@@ -96,6 +96,11 @@ extensions:
       apply_to: both
       kwargs:
         denied_tool_prefixes: []
+    - class: platform_middlewares.confirm:PlatformConfirmMiddleware
+      apply_to: both
+      kwargs:
+        control_plane_url: http://control-plane:8080
+        fail_open: true
     - class: platform_middlewares.quota:PlatformQuotaMiddleware
       apply_to: lead
       kwargs:

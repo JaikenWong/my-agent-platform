@@ -440,3 +440,47 @@ class ChannelEvent(Base):
     event_id: Mapped[str] = mapped_column(String(128))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+
+class PendingConfirmation(Base):
+    """A tool call waiting for the channel user to approve or reject it.
+
+    Path A (platform-orchestrated confirm): the gateway middleware refuses
+    the tool, this row is written, a Feishu card is sent, and a later run
+    may consume an approval that matches the locked args digest.
+    """
+
+    __tablename__ = "pending_confirmations"
+    __table_args__ = (
+        Index("ix_pending_confirmations_status_expires", "status", "expires_at"),
+        Index("ix_pending_confirmations_digest", "agent_id", "tool_name", "args_digest", "status"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.tenants.id"), index=True)
+    agent_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.agents.id"), index=True)
+    agent_name: Mapped[str] = mapped_column(String(63))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.runs.id"), index=True)
+    binding_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.channel_bindings.id"))
+    thread_id: Mapped[str | None] = mapped_column(String(64))
+    deerflow_user_id: Mapped[str] = mapped_column(String(128))
+    # Only this Feishu identity may click the card.
+    external_user_id: Mapped[str] = mapped_column(String(128))
+    channel: Mapped[str] = mapped_column(String(32), default="feishu")
+    chat_id: Mapped[str] = mapped_column(String(128), default="")
+    source_message_id: Mapped[str] = mapped_column(String(128), default="")
+    tool_name: Mapped[str] = mapped_column(String(128))
+    tool_args: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    args_digest: Mapped[str] = mapped_column(String(64))
+    # Random secret embedded in the card action value; not guessable from the id alone.
+    action_token: Mapped[str] = mapped_column(String(64))
+    # pending | approved | rejected | expired | consumed
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    card_message_id: Mapped[str | None] = mapped_column(String(128))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(128))
+    follow_up_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+

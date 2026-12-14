@@ -30,6 +30,7 @@ import httpx
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from app.channels.base import (
+    CardAction,
     ChannelAdapter,
     ChannelAuthError,
     ChannelError,
@@ -40,8 +41,10 @@ from app.channels.base import (
 logger = logging.getLogger(__name__)
 
 MESSAGE_EVENT = "im.message.receive_v1"
+CARD_ACTION_EVENT = "card.action.trigger"
 TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal"
 REPLY_PATH = "/open-apis/im/v1/messages/{message_id}/reply"
+SEND_PATH = "/open-apis/im/v1/messages"
 
 # Feishu refuses a text message above this size; the platform clips its
 # answer instead of letting the send fail.
@@ -117,8 +120,8 @@ class FeishuBotAdapter(ChannelAdapter):
         self,
         body: bytes,
         headers: Mapping[str, str],
-    ) -> Handshake | InboundMessage | None:
-        """Authenticate a callback and read the message out of it."""
+    ) -> Handshake | InboundMessage | CardAction | None:
+        """Authenticate a callback and read the message or card action out of it."""
         payload = self._decode(body)
         self._check_auth(payload, body, headers)
 
@@ -129,11 +132,17 @@ class FeishuBotAdapter(ChannelAdapter):
                 raise ChannelError("the url verification payload carries no challenge")
             return Handshake(challenge=challenge)
 
+        # Older card request-URL callbacks put ``action`` at the top level.
+        if isinstance(payload.get("action"), dict) and not payload.get("header"):
+            return self._parse_legacy_card_action(payload)
+
         event = payload.get("event")
         if not isinstance(event, dict):
             return None
 
         event_type = event.get("type") or (payload.get("header") or {}).get("event_type")
+        if event_type == CARD_ACTION_EVENT or kind == CARD_ACTION_EVENT:
+            return self._parse_card_action(payload, event)
         if event_type != MESSAGE_EVENT:
             return None
 
@@ -252,6 +261,88 @@ class FeishuBotAdapter(ChannelAdapter):
             raw=payload,
         )
 
+    def _parse_card_action(self, payload: dict[str, Any], event: dict[str, Any]) -> CardAction | None:
+        """Read a schema-2.0 ``card.action.trigger`` event."""
+        operator = event.get("operator") if isinstance(event.get("operator"), dict) else {}
+        user_id = (
+            operator.get("union_id")
+            or operator.get("open_id")
+            or operator.get("user_id")
+            or ""
+        )
+        if not isinstance(user_id, str) or not user_id:
+            return None
+
+        action = event.get("action") if isinstance(event.get("action"), dict) else {}
+        value = action.get("value") if isinstance(action.get("value"), dict) else {}
+        # Some Feishu payloads nest the button value as a JSON string.
+        if not value and isinstance(action.get("value"), str):
+            try:
+                parsed = json.loads(action["value"])
+            except ValueError:
+                parsed = {}
+            value = parsed if isinstance(parsed, dict) else {}
+
+        confirmation_id = str(value.get("confirmation_id") or "")
+        decision = str(value.get("decision") or "")
+        action_token = str(value.get("token") or "")
+        if not (confirmation_id and decision and action_token):
+            return None
+
+        context = event.get("context") if isinstance(event.get("context"), dict) else {}
+        header = payload.get("header") if isinstance(payload.get("header"), dict) else {}
+        event_id = header.get("event_id") or payload.get("event_id") or f"card-{confirmation_id}-{decision}"
+
+        return CardAction(
+            channel=self.name,
+            event_id=str(event_id),
+            user_id=user_id,
+            confirmation_id=confirmation_id,
+            decision=decision,
+            action_token=action_token,
+            message_id=str(context.get("open_message_id") or ""),
+            chat_id=str(context.get("open_chat_id") or ""),
+            raw=payload,
+        )
+
+    def _parse_legacy_card_action(self, payload: dict[str, Any]) -> CardAction | None:
+        """Read the older card request-URL callback shape."""
+        action = payload.get("action") if isinstance(payload.get("action"), dict) else {}
+        value = action.get("value") if isinstance(action.get("value"), dict) else {}
+        if not value and isinstance(action.get("value"), str):
+            try:
+                parsed = json.loads(action["value"])
+            except ValueError:
+                parsed = {}
+            value = parsed if isinstance(parsed, dict) else {}
+
+        confirmation_id = str(value.get("confirmation_id") or "")
+        decision = str(value.get("decision") or "")
+        action_token = str(value.get("token") or "")
+        if not (confirmation_id and decision and action_token):
+            return None
+
+        user_id = (
+            payload.get("union_id")
+            or payload.get("open_id")
+            or payload.get("user_id")
+            or ""
+        )
+        if not isinstance(user_id, str) or not user_id:
+            return None
+
+        return CardAction(
+            channel=self.name,
+            event_id=str(payload.get("open_message_id") or f"card-{confirmation_id}-{decision}"),
+            user_id=user_id,
+            confirmation_id=confirmation_id,
+            decision=decision,
+            action_token=action_token,
+            message_id=str(payload.get("open_message_id") or ""),
+            chat_id=str(payload.get("open_chat_id") or ""),
+            raw=payload,
+        )
+
     # --- outbound -----------------------------------------------------------
 
     async def reply(self, message: InboundMessage, text: str) -> str:
@@ -279,6 +370,109 @@ class FeishuBotAdapter(ChannelAdapter):
         body = response.json()
         if not isinstance(body, dict) or body.get("code") not in (0, None):
             raise ChannelError(f"the Feishu reply was refused: {body.get('msg') if isinstance(body, dict) else body}")
+        data = body.get("data") if isinstance(body.get("data"), dict) else {}
+        return str(data.get("message_id") or "")
+
+    async def send_confirmation_card(
+        self,
+        *,
+        chat_id: str,
+        reply_to_message_id: str | None,
+        confirmation_id: str,
+        action_token: str,
+        tool_name: str,
+        args_preview: str,
+        args_digest: str,
+        prompt: str,
+        timeout_seconds: int,
+    ) -> str:
+        """Send an interactive approve/reject card into the conversation."""
+        card = {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "title": {"tag": "plain_text", "content": "需要确认的操作"},
+                "template": "orange",
+            },
+            "elements": [
+                {
+                    "tag": "div",
+                    "text": {
+                        "tag": "lark_md",
+                        "content": (
+                            f"{prompt}\n\n"
+                            f"**工具**：`{tool_name}`\n"
+                            f"**参数摘要**：{args_digest}\n"
+                            f"```\n{args_preview}\n```\n"
+                            f"请在 **{timeout_seconds} 秒**内决定；超时将自动拒绝。"
+                        ),
+                    },
+                },
+                {
+                    "tag": "action",
+                    "actions": [
+                        {
+                            "tag": "button",
+                            "text": {"tag": "plain_text", "content": "批准"},
+                            "type": "primary",
+                            "value": {
+                                "confirmation_id": confirmation_id,
+                                "decision": "approve",
+                                "token": action_token,
+                            },
+                        },
+                        {
+                            "tag": "button",
+                            "text": {"tag": "plain_text", "content": "拒绝"},
+                            "type": "danger",
+                            "value": {
+                                "confirmation_id": confirmation_id,
+                                "decision": "reject",
+                                "token": action_token,
+                            },
+                        },
+                    ],
+                },
+            ],
+        }
+        token = await self._tenant_access_token()
+        payload = {
+            "msg_type": "interactive",
+            "content": json.dumps(card, ensure_ascii=False),
+        }
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=utf-8",
+        }
+
+        if reply_to_message_id:
+            response = await self._http_client().post(
+                f"{self.api_base}{REPLY_PATH.format(message_id=reply_to_message_id)}",
+                json=payload,
+                headers=headers,
+            )
+        else:
+            if not chat_id:
+                raise ChannelError("confirmation card needs a chat_id or a reply_to_message_id")
+            response = await self._http_client().post(
+                f"{self.api_base}{SEND_PATH}",
+                params={"receive_id_type": "chat_id"},
+                json={
+                    "receive_id": chat_id,
+                    "msg_type": "interactive",
+                    "content": json.dumps(card, ensure_ascii=False),
+                },
+                headers=headers,
+            )
+
+        if response.status_code >= 400:
+            raise ChannelError(
+                f"the Feishu confirmation card failed with {response.status_code}: {response.text[:200]}"
+            )
+        body = response.json()
+        if not isinstance(body, dict) or body.get("code") not in (0, None):
+            raise ChannelError(
+                f"the Feishu confirmation card was refused: {body.get('msg') if isinstance(body, dict) else body}"
+            )
         data = body.get("data") if isinstance(body.get("data"), dict) else {}
         return str(data.get("message_id") or "")
 

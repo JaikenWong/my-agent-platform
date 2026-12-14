@@ -32,6 +32,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "audit:read",
             "channels:read",
             "channels:write",
+            "confirmations:read",
             "logs:read",
         }
     ),
@@ -50,6 +51,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "audit:read",
             "channels:read",
             "channels:write",
+            "confirmations:read",
             "logs:read",
         }
     ),
@@ -66,6 +68,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "usage:read",
             "quota:read",
             "channels:read",
+            "confirmations:read",
             "logs:read",
         }
     ),

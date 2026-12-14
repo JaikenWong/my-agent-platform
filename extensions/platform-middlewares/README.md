@@ -23,6 +23,11 @@ extensions:
       apply_to: both
       kwargs:
         denied_tool_prefixes: ["bash_write_"]
+    - class: platform_middlewares.confirm:PlatformConfirmMiddleware
+      apply_to: both
+      kwargs:
+        control_plane_url: http://platform-control-plane:8080
+        fail_open: true
     - class: platform_middlewares.quota:PlatformQuotaMiddleware
       apply_to: lead
       kwargs:

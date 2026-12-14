@@ -99,6 +99,17 @@ class Limits(BaseModel):
     recursion_limit: int | None = Field(default=None, ge=1)
 
 
+class ConfirmationPolicy(BaseModel):
+    """Which tools need a Feishu click before they may run (path A)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tools: list[str] = Field(default_factory=list, max_length=64)
+    tool_prefixes: list[str] = Field(default_factory=list, max_length=32)
+    timeout_seconds: int = Field(default=30, ge=5, le=300)
+    prompt: str | None = Field(default=None, max_length=500)
+
+
 class AgentDefinition(BaseModel):
     """The platform's view of an agent. Projected onto DeerFlow on publish."""
 
@@ -119,6 +130,7 @@ class AgentDefinition(BaseModel):
     runtime: RuntimeOptions | None = None
     limits: Limits | None = None
     visibility: Literal["private", "tenant", "platform"] = "private"
+    confirmation: ConfirmationPolicy | None = None
     tags: list[str] = Field(default_factory=list, max_length=32)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -400,3 +412,42 @@ class ChannelStatusRecord(BaseModel):
     webhook_path: str
     webhook_url: str = ""
     detail: str
+
+
+class ConfirmationCheckRequest(BaseModel):
+    """Gateway middleware asks whether a tool call may proceed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=128)
+    tool: str = Field(min_length=1, max_length=128)
+    args: dict[str, Any] = Field(default_factory=dict)
+    trace_id: str | None = Field(default=None, max_length=64)
+    thread_id: str | None = Field(default=None, max_length=64)
+
+
+class ConfirmationCheckResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["allow", "await_confirmation", "deny"]
+    confirmation_id: str | None = None
+    message: str | None = None
+    args_digest: str | None = None
+
+
+class ConfirmationRecord(BaseModel):
+    """One pending / decided confirmation for the console."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    agent: str
+    tool_name: str
+    args_digest: str
+    status: str
+    external_user_id: str
+    channel: str
+    chat_id: str
+    expires_at: str
+    decided_at: str | None = None
+    created_at: str

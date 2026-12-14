@@ -134,6 +134,7 @@
 | R-8.9 | 控制台能管理渠道 | 「渠道」页：状态、绑定 CRUD、已发现的会话 | 已完成 |
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
+| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py` | 部分（MVP 已实现；控制台编辑 UI / 路径 B 未做） |
 
 ### R-9 执行面与发布的一致性
 
