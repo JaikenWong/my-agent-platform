@@ -34,33 +34,67 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 | `platform-control-plane` | FastAPI + Postgres | 租户/RBAC、Agent 注册表、目录、配置下发、配额计量、审计 | 是 |
 | `deerflow-gateway` | 原生 DeerFlow | Agent 定义 CRUD、执行运行时、沙箱、记忆、子 Agent | **否，直接复用** |
 | `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 规划中（知识库的平台侧与 **Channel 适配层**已在控制面实现） |
-| `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、审计埋点 | 是（以插件注入） |
+| `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、工具二次确认、审计埋点 | 是（以插件注入） |
 
 控制台的六个视图（工作室 / 渠道 / 可观测性 / 知识库 / 模型 / MCP / Skill）、
 每个视图调哪些接口、界面长什么样，见 [console.md](console.md)（带真实截图）。
 
+```mermaid
+flowchart LR
+  subgraph edge["边缘"]
+    Browser["浏览器 / 控制台"]
+    Feishu["飞书 IM"]
+  end
+  subgraph platform["平台控制面（自研）"]
+    CP["control-plane<br/>目录 · 身份 · 配额 · 审计 · 渠道"]
+  end
+  subgraph runtime["执行面（原生 DeerFlow，零改动）"]
+    GW["deerflow-gateway"]
+    MW["platform-middlewares<br/>注入进程内"]
+    Sandbox["沙箱 Pod"]
+  end
+  DB[("Postgres<br/>platform_data + deerflow")]
+  Redis[("Redis")]
+
+  Browser -->|"会话 Cookie"| CP
+  Feishu -->|"事件 / 卡片回调"| CP
+  CP -->|"内部令牌 + owner 头"| GW
+  GW --> Sandbox
+  MW -.->|"extensions.middlewares"| GW
+  CP --- DB
+  GW --- DB
+  GW --- Redis
+```
+
+> 图文版拓扑与链路卡片见 [architecture.html](architecture.html)。控制面与执行面之间只有两条通道：DeerFlow 已有的 HTTP API，和进程内注入的 middleware。
+
 ### 2.2 关键数据流
 
-四条主链路。每条都只经过上游 DeerFlow **已经有的** API 与扩展点。
+主链路都只经过上游 DeerFlow **已经有的** API 与扩展点。下面用流程图对照文字步骤。
 
 **① 创建并发布 Agent**
 
-```
-控制台 -> control-plane
-   校验（目录归属 / 能力绑定 / 知识库绑定）-> 任一条不成立就拒绝（409）
-   投影：平台定义 -> DeerFlow AgentConfig + SOUL.md
-   下发：POST /api/agents -> 网关落库（agent_storage.backend=db 时写共享 Postgres）
+```mermaid
+flowchart TD
+  A["控制台提交定义"] --> B["control-plane 校验<br/>目录归属 / 能力绑定 / 知识库"]
+  B -->|任一不成立| R["409 拒绝"]
+  B -->|通过| C["投影：平台定义 → AgentConfig + SOUL.md"]
+  C --> D["POST /api/agents → 网关落库"]
 ```
 
 **② 一次对话**
 
-```
-控制台 -> control-plane
-   鉴权：会话 Cookie（飞书 SSO / 开发头）-> principal（租户 + 用户）
-   调网关：内部令牌 + X-DeerFlow-Owner-User-Id + X-Trace-Id
-        -> 网关按 (user_id, agent_name) 载入定义
-        -> 组装 middleware 链（含注入的租户中间件）-> 拉起沙箱 -> 执行
-   回传：运行时事件并进同一条 trace -> 控制台可观测性页
+```mermaid
+sequenceDiagram
+  participant UI as 控制台
+  participant CP as control-plane
+  participant GW as deerflow-gateway
+  UI->>CP: 会话 Cookie（飞书 SSO / 开发头）
+  CP->>CP: 解析 principal（租户 + 用户）
+  CP->>GW: 内部令牌 + Owner-User-Id + X-Trace-Id
+  GW->>GW: 载入定义 → middleware 链 → 沙箱 → 执行
+  GW-->>CP: 运行时事件并进同一条 trace
+  CP-->>UI: 可观测性页展示
 ```
 
 **③ 能力绑定与目录下发**
@@ -83,13 +117,20 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 
 **⑤ 渠道对话（飞书机器人 → 平台对话）**
 
-```
-外部 IM 的回调 -> control-plane
-   验真：签名 / Verification Token / 解密（都没有配置时直接拒绝）
-   路由：绑定决定会话属于哪个租户、哪个 Agent（消息本身不决定归属）
-   运行：用**发布者**的 DeerFlow 身份起 run（DeerFlow 按用户隔离 Agent 定义）
-        -> 网关的租户中间件照常判定配额与审计
-   回包：回到原会话；没绑定就回提示并把会话记进「已发现的会话」
+```mermaid
+sequenceDiagram
+  participant User as 飞书用户
+  participant FS as 飞书
+  participant CP as control-plane
+  participant GW as deerflow-gateway
+  User->>FS: 发消息
+  FS->>CP: 事件回调
+  CP->>CP: 验真（签名 / Token / 解密）
+  CP->>CP: 绑定决定租户 + Agent（消息本身不定归属）
+  CP->>GW: 用发布者 DeerFlow 身份起 run
+  Note over GW: 租户中间件照常判定配额与审计
+  GW-->>CP: 结果
+  CP-->>FS: 回包原会话
 ```
 
 **⑥ 一次长任务的执行面（已落地第一片）**
@@ -104,12 +145,38 @@ run 的状态机：`queued -> running -> succeeded | failed | interrupted`。
 **在飞中的 run 租约过期后变成 `interrupted`，不会自动重放**——
 副作用可能已经发生，重跑就是做两遍。
 
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: worker 领取
+  running --> succeeded
+  running --> failed
+  running --> interrupted: 租约过期
+  note right of interrupted: 不自动重放
+```
+
 时限也分开了：CRUD 调用 30s，**run 单独 600s**（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`），
 否则真实任务（工具 + 沙箱）会让平台先放弃、而网关继续烧 token，答案与用量都不落库。
 
-还没做的是**订阅侧**：事件带序号与 watermark、客户端按水位续拉（[adr/0008](adr/0008-执行面三段分离.md)）。
+**⑦ 工具二次确认（飞书路径 A MVP，已合 PR #1）**
 
-> 完整的拓扑图与这几条链路的可视化见 [architecture.html](architecture.html)。
+渠道 run 里，Agent 定义的 `confirmation` 策略命中工具时：中间件拦工具 → 飞书交互卡片 →
+用户点批准/拒绝后**另开一轮**（非同 run interrupt/resume）。详见 [§7.3](#73-工具二次确认飞书路径-a-mvp)。
+
+```mermaid
+flowchart LR
+  Hit["工具命中 confirmation"] --> Card["发飞书卡片<br/>pending_confirmations"]
+  Card --> Wait["本轮 ToolMessage 拒绝"]
+  Wait --> Click{"原发言人点击"}
+  Click -->|批准| Digest["锁定 args digest"]
+  Digest --> Next["另开一轮 · 同 digest 放行一次"]
+  Click -->|拒绝 / 超时| Explain["另开一轮说明未执行"]
+```
+
+还没做的是**订阅侧**的完整产品形态之外：路径 B（同 run interrupt/resume）与控制台编辑 confirmation UI。
+事件按水位续拉已落地（[adr/0008](adr/0008-执行面三段分离.md)）。
+
+> 完整的拓扑图与链路卡片见 [architecture.html](architecture.html)。
 
 ### 2.3 为什么是「包裹 Gateway」而不是「自建 Runtime」
 
@@ -188,12 +255,21 @@ IdentityProvider.exchange(code, redirect_uri)      -> ExternalIdentity
 
 登录流程：
 
-```
-浏览器 ──▶ GET /platform/v1/auth/login
-             平台把 state 写进 HttpOnly Cookie，307 到提供方
-提供方 ──▶ 浏览器 ──▶ GET /platform/v1/auth/callback?code=&state=
-             平台比对 Cookie 里的 state（双重提交，防 CSRF）
-             换 token → 读用户信息 → 映射租户与用户 → 建会话 → 307 回控制台
+```mermaid
+sequenceDiagram
+  participant B as 浏览器
+  participant CP as control-plane
+  participant IdP as 身份提供方（飞书等）
+  B->>CP: GET /platform/v1/auth/login
+  CP->>CP: state 写入 HttpOnly Cookie
+  CP-->>B: 307 到提供方
+  B->>IdP: 授权
+  IdP-->>B: 带 code 回调
+  B->>CP: GET /auth/callback?code=&state=
+  CP->>CP: 比对 Cookie state（防 CSRF）
+  CP->>IdP: 换 token → user_info
+  CP->>CP: 映射租户/用户 → 建会话
+  CP-->>B: 307 回控制台
 ```
 
 **租户映射**：提供方给的是"外部租户"（飞书是企业 `tenant_key`），
@@ -524,7 +600,53 @@ GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界—�
 取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)，实测见
 [local-runbook.md 第 13 节](local-runbook.md)。
 
-### 7.3 A2A
+### 7.3 工具二次确认（飞书路径 A MVP）
+
+路径 A：**不**在 DeerFlow run 中途 pause/resume（上游 interrupt 契约未核验）。
+中间件在工具执行前问控制面；需要确认时本轮返回 ToolMessage 拒绝，飞书卡片点完后再排队一轮。
+`confirmation` 字段只存在于平台 Agent 定义，**不投影**到 DeerFlow。
+
+| 部件 | 位置 | 说明 |
+| --- | --- | --- |
+| 策略字段 | Agent 定义 `confirmation` | `tools` / `tool_prefixes` / `timeout_seconds` / `prompt` |
+| 中间件 | `PlatformConfirmMiddleware` | 注入网关；`POST /platform/v1/confirmations/check` |
+| 待确认表 | `platform_data.pending_confirmations` | 默认 30s 超时；批准锁定 `args_digest` 后单次消费 |
+| 飞书卡片 | `channels/feishu.py` | interactive 卡片；仅 `external_user_id` 原发言人可点 |
+| 非渠道 run | 控制台对话等 | 无卡片目标 → check 直接 `allow`，不拦 |
+
+```mermaid
+sequenceDiagram
+  participant User as 飞书原发言人
+  participant FS as 飞书
+  participant CP as control-plane
+  participant MW as ConfirmMiddleware
+  participant GW as deerflow-gateway
+
+  Note over GW,MW: 渠道 run 执行中，工具命中策略
+  MW->>CP: POST /confirmations/check
+  CP->>CP: 写 pending（digest + token + 超时）
+  CP->>FS: 发交互卡片
+  CP-->>MW: await_confirmation
+  MW-->>GW: ToolMessage（本轮不执行工具）
+
+  User->>FS: 点批准 / 拒绝
+  FS->>CP: card.action.trigger（验签 + 原发言人）
+  alt 批准
+    CP->>CP: status=approved，锁定 args digest
+    CP->>GW: 另开 follow-up run
+    GW->>MW: 同 tool + digest → allow 并消费
+  else 拒绝或超时
+    CP->>CP: rejected / expired
+    CP->>GW: 另开一轮说明未执行
+  end
+```
+
+约束对照：零 fork；`GET /confirmations` 需 `confirmations:read`；Istio console/gateway 白名单含
+`/platform/v1/confirmations*`。遗留：控制台编辑 UI、路径 B（同 run resume）、卡片发送失败时仍 await。
+
+需求编号 [R-8.12](requirements.md)；交接备注见 [handover.md](handover.md) §5。
+
+### 7.4 A2A
 
 - A2A（agent-to-agent）需要 Agent 卡片、任务生命周期、推送通知。
 - DeerFlow 侧现成可用的是 OpenAI 兼容的 assistants 兼容层与 run 事件流
@@ -583,6 +705,31 @@ Provisioner 相关的平台义务：
 ## 9. K8s 与 Istio 治理
 
 ### 9.1 部署拓扑
+
+```mermaid
+flowchart TB
+  subgraph ns["namespace: agent-platform"]
+    Console["console"]
+    CP["control-plane ×2"]
+    GW["deerflow-gateway ×N"]
+    Prov["sandbox-provisioner"]
+    PG[("postgres")]
+    RD[("redis")]
+    PVC["共享卷<br/>extensions + DEER_FLOW_HOME"]
+  end
+  Sandbox["沙箱 Pod（按任务动态创建）"]
+  Console --> CP
+  CP --> GW
+  CP --- PG
+  GW --- PG
+  GW --- RD
+  CP --- PVC
+  GW --- PVC
+  Prov --> Sandbox
+  GW --> Prov
+```
+
+ASCII 对照（同结构）：
 
 ```
 namespace: agent-platform

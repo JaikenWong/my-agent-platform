@@ -36,9 +36,42 @@
 | 租户成员 | 用 Agent 跑任务、看自己的调用链 | 控制台「工作室」的 Agent 抽屉 |
 | 平台运维 | 部署、扩缩容、配身份提供方与配额 | K8s + `.env` + Istio 策略 |
 
+```mermaid
+flowchart LR
+  Admin["租户管理员"] --> Studio["工作室：建/绑/发布"]
+  Admin --> Catalog["目录：模型 / MCP / Skill / KB"]
+  Member["租户成员"] --> Chat["抽屉对话 / 渠道消息"]
+  Chat --> Trace["可观测性：Trace + 日志"]
+  Ops["平台运维"] --> K8s["K8s + Istio + Secret"]
+  FeishuUser["飞书用户"] --> Channel["渠道回调 → Agent run"]
+  Channel --> Confirm["命中 confirmation → 卡片确认"]
+```
+
 ## 4. 能力清单
 
 状态取值：**已完成**（有实测记录）/ **部分**（主链路可用，边界未覆盖）/ **规划中**。
+
+```mermaid
+flowchart TB
+  subgraph done["多数已完成"]
+    R1["R-1 生命周期"]
+    R2["R-2 目录"]
+    R3["R-3 身份"]
+    R5["R-5 可观测"]
+    R8["R-8 渠道 8.1–8.9"]
+  end
+  subgraph partial["部分"]
+    R812["R-8.12 二次确认路径 A"]
+    R45["R-4.5 沙箱网络"]
+    R97["R-9.7 digest 固定"]
+  end
+  subgraph planned["规划中"]
+    R94["R-9.4/9.5 预算预留"]
+    R72["R-7.2 A2A"]
+    R29["R-2.9 Skill 审批"]
+    R102["R-10.2/10.3 真评测"]
+  end
+```
 
 ### R-1 Agent 定义与生命周期
 
@@ -135,6 +168,21 @@
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
 | R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py` | 部分（MVP 已实现；控制台编辑 UI / 路径 B 未做） |
+
+R-8.12 路径 A（已合 PR #1）对照图；设计细节见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)：
+
+```mermaid
+flowchart TD
+  A["渠道 run 调工具"] --> B{"confirmation 策略命中？"}
+  B -->|否| Allow["allow"]
+  B -->|是| C{"已有同 digest 批准？"}
+  C -->|是| Consume["消费一次 → allow"]
+  C -->|否| D["写 pending · 发飞书卡片"]
+  D --> E["await → 本轮 ToolMessage 拒绝"]
+  E --> F{"原发言人 ≤30s"}
+  F -->|批准| G["另开一轮 · digest 锁定放行"]
+  F -->|拒绝/超时| H["另开一轮说明未执行"]
+```
 
 ### R-9 执行面与发布的一致性
 

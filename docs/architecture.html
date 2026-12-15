@@ -97,6 +97,7 @@
       <span class="tag ok">知识库中心已落地</span>
       <span class="tag ok">Prometheus 指标已落地</span>
       <span class="tag ok">飞书 SSO 已落地</span>
+      <span class="tag ok">飞书二次确认路径 A</span>
       <span class="tag plan">Keycloak 适配器待补</span>
     </div>
   </header>
@@ -108,7 +109,7 @@
     </div>
     <p class="sec-note">控制面与执行面之间只有两条通道：DeerFlow 已有的 HTTP API，和进程内注入的 middleware。数据面（Postgres / Redis）两边共用。</p>
     <div class="fig">
-      <svg viewBox="0 0 920 300" role="img" aria-label="平台拓扑">
+      <svg viewBox="0 0 920 275" role="img" aria-label="平台拓扑">
         <defs>
           <marker id="ar" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
             <path d="M0 0 L9 4.5 L0 9 z" fill="#b9b2a2"/>
@@ -133,9 +134,13 @@
         <text x="26" y="66" class="bt">浏览器 / 控制台</text>
         <text x="26" y="84" class="bs">单页应用 · 六视图</text>
 
+        <rect class="b" x="10" y="108" width="185" height="40"/>
+        <text x="26" y="134" class="bt">飞书 IM</text>
+        <text x="100" y="134" class="bs">渠道 / 确认卡片</text>
+
         <rect class="b" x="255" y="40" width="185" height="58"/>
         <text x="271" y="66" class="bt">control-plane</text>
-        <text x="271" y="84" class="bs">目录 · 身份 · 配额 · 审计</text>
+        <text x="271" y="84" class="bs">目录 · 身份 · 渠道 · 确认</text>
 
         <rect class="mesh" x="488" y="30" width="424" height="80" rx="14"/>
         <rect class="b" x="500" y="40" width="185" height="58"/>
@@ -150,38 +155,40 @@
 
         <path class="ln" d="M195 69 L250 69"/>
         <text x="199" y="60" class="al">会话 Cookie</text>
+        <path class="ln" d="M195 128 L250 69"/>
+        <text x="200" y="118" class="al">事件回调</text>
         <path class="ln" d="M440 69 L495 69"/>
         <text x="443" y="60" class="al">内部令牌</text>
         <path class="ln" d="M685 69 L740 69"/>
         <text x="690" y="60" class="al">创建 Pod</text>
 
-        <path class="li" d="M592 98 L592 150"/>
-        <rect class="b" x="500" y="155" width="185" height="56"/>
-        <text x="516" y="180" class="bt">platform-middlewares</text>
-        <text x="516" y="198" class="bs">注入进网关进程内</text>
+        <path class="li" d="M592 98 L592 165"/>
+        <rect class="b" x="500" y="170" width="185" height="56"/>
+        <text x="516" y="195" class="bt">platform-middlewares</text>
+        <text x="516" y="213" class="bs">守卫 · 配额 · 确认 · 审计</text>
 
-        <rect class="b" x="10" y="155" width="235" height="56"/>
-        <text x="26" y="180" class="bt">Postgres</text>
-        <text x="26" y="198" class="bs">platform_data + deerflow 两个 schema</text>
+        <rect class="b" x="10" y="170" width="235" height="56"/>
+        <text x="26" y="195" class="bt">Postgres</text>
+        <text x="26" y="213" class="bs">platform_data + deerflow 两个 schema</text>
 
-        <rect class="b" x="265" y="155" width="185" height="56"/>
-        <text x="281" y="180" class="bt">Redis</text>
-        <text x="281" y="198" class="bs">运行所有权 · 流式桥</text>
+        <rect class="b" x="265" y="170" width="185" height="56"/>
+        <text x="281" y="195" class="bt">Redis</text>
+        <text x="281" y="213" class="bs">运行所有权 · 流式桥</text>
 
-        <path class="li" d="M127 155 L127 125"/>
-        <path class="li" d="M357 155 L357 125"/>
-        <text x="10" y="238" class="al">共享数据面：网关直接读写同一套 Postgres / Redis，多副本天然一致</text>
+        <path class="li" d="M127 170 L127 148"/>
+        <path class="li" d="M357 170 L357 98"/>
+        <text x="10" y="255" class="al">共享数据面：网关直接读写同一套 Postgres / Redis，多副本天然一致</text>
       </svg>
-      <p class="cap">图 1 · 平台只占左边一列；右边两列是上游 DeerFlow 的运行时，平台通过它已有的 API 与扩展点接入。</p>
+      <p class="cap">图 1 · 平台只占左边一列；右边两列是上游 DeerFlow 的运行时。飞书既走渠道对话，也承载工具二次确认卡片。</p>
     </div>
   </section>
 
   <section>
     <div class="sec-head">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v6H4z"/><path d="M4 14h10v6H4z"/><path d="M18 14h2v6h-2z"/></svg>
-      <h2>四条关键链路</h2>
+      <h2>关键链路</h2>
     </div>
-    <p class="sec-note">每条链路都是一次真实请求走过的路径，没有一条依赖改动 DeerFlow 源码。</p>
+    <p class="sec-note">每条链路都是一次真实请求走过的路径，没有一条依赖改动 DeerFlow 源码。Markdown 版含 Mermaid 序列图，见 <code>architecture.md</code>。</p>
 
     <div class="grid g2">
       <div class="card">
@@ -217,6 +224,24 @@
           <li><strong>目录登记</strong><p>平台登记「租户名 ↔ provider 的 dataset id」，检索本身仍在 provider 侧。</p></li>
           <li><strong>按名字绑定</strong><p>Agent 写 <code>knowledge.bases</code>，平台解析成 dataset id。</p></li>
           <li><strong>投影</strong><p>生成 DeerFlow 的 <code>knowledge_scope</code>，平台侧先按上游契约校验再发。</p></li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <h3>⑤ 渠道对话（飞书）</h3>
+        <ol class="timeline">
+          <li><strong>验真</strong><p>签名 / Verification Token / 解密；都没配则直接拒绝。</p></li>
+          <li><strong>绑定路由</strong><p>会话归属由绑定决定（租户 + Agent），不是消息内容。</p></li>
+          <li><strong>发布者身份跑 run</strong><p>用发布者的 DeerFlow user_id 起跑；配额与审计中间件照常生效；回包原会话。</p></li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <h3>⑥ 工具二次确认（路径 A）</h3>
+        <ol class="timeline">
+          <li><strong>策略命中</strong><p>Agent 定义 <code>confirmation</code>（不投影到 DeerFlow）；中间件 <code>POST /confirmations/check</code>。</p></li>
+          <li><strong>飞书卡片</strong><p>登记 <code>pending_confirmations</code>，发 interactive 卡片；仅原发言人可点，默认 30s 超时。</p></li>
+          <li><strong>另开一轮</strong><p>批准锁定 args digest 后 follow-up run 放行一次；拒绝/超时则另开一轮说明。非同 run resume。</p></li>
         </ol>
       </div>
     </div>
@@ -255,7 +280,8 @@
           <tr><td>模型目录</td><td>管理端 API</td><td><code>PUT /api/managed-models</code>（读-改-写）</td></tr>
           <tr><td>MCP 目录</td><td>管理端 API</td><td><code>PUT /api/mcp/config</code>，整体替换 server map</td></tr>
           <tr><td>Skill 目录</td><td>管理端 API</td><td><code>PUT /api/skills/{name}</code>，只管启停</td></tr>
-          <tr><td>租户中间件</td><td>配置声明</td><td><code>extensions.middlewares</code>，进程内注入</td></tr>
+          <tr><td>租户中间件</td><td>配置声明</td><td><code>extensions.middlewares</code>，进程内注入（守卫 / 配额 / 审计 / 确认）</td></tr>
+          <tr><td>工具二次确认</td><td>中间件 + 控制面 API</td><td><code>PlatformConfirmMiddleware</code> → <code>/confirmations/check</code>；策略不投影</td></tr>
           <tr><td>知识库作用域</td><td>AgentConfig 字段</td><td><code>knowledge_scope</code>（平台按上游契约校验）</td></tr>
           <tr><td>沙箱</td><td>配置 + provisioner</td><td><code>AioSandboxProvider</code> + <code>docker/provisioner</code></td></tr>
           <tr><td>调用链</td><td>HTTP 头</td><td>网关采纳传入的 <code>X-Trace-Id</code>，两侧合成一条链</td></tr>
