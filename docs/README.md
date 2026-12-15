@@ -8,8 +8,9 @@
 | 你想知道 | 看这篇 |
 | --- | --- |
 | **整体长什么样** | [architecture.html](architecture.html)（图文版，浏览器直接打开） |
-| **要做哪些功能、做到没有** | [requirements.md](requirements.md) |
-| **为什么这么设计** | [architecture.md](architecture.md) |
+| **要做哪些功能、做到没有** | [requirements.md](requirements.md)（含能力状态图） |
+| **为什么这么设计** | [architecture.md](architecture.md)（含 Mermaid 拓扑 / 链路 / 二次确认） |
+| **飞书工具二次确认** | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp) · [handover.md §5](handover.md) |
 | **平台和 DeerFlow 的接口细节、运行时限制** | [deerflow-integration.md](deerflow-integration.md) |
 | **怎么跑起来、怎么验证、踩过哪些坑** | [local-runbook.md](local-runbook.md) |
 | **控制台长什么样、每个视图干什么** | [console.md](console.md)（带真实界面截图） |
@@ -71,7 +72,8 @@ scripts/                构建 / 下发 / 验证脚本
 | 什么时候改 | 改哪里 |
 | --- | --- |
 | 加了一个功能 / 改了接口 | [requirements.md](requirements.md) 的能力清单 + [architecture.md](architecture.md) 对应章节 |
-| 改了拓扑或主链路 | [architecture.md](architecture.md) + 重新导出 [architecture.html](architecture.html) |
+| 改了拓扑或主链路 | [architecture.md](architecture.md)（同步 Mermaid）+ [architecture.html](architecture.html) |
+| 改了飞书确认 / 渠道主路径 | [architecture.md](architecture.md) §7.2–7.3 + [requirements.md](requirements.md) R-8.* + [handover.md](handover.md) |
 | 发现了 DeerFlow 的新事实 | [deerflow-integration.md](deerflow-integration.md)（带源码路径） |
 | 做了不可逆的决策 | 新增一个 [ADR](adr/) |
 | 跑通了新东西 / 踩了新坑 | [local-runbook.md](local-runbook.md) |
@@ -87,6 +89,8 @@ scripts/                构建 / 下发 / 验证脚本
 - 身份：飞书 SSO 整条链路（登录 -> 回调 -> 会话 -> 带 Cookie 调业务 API）实测通过
 - 渠道：飞书事件 -> 平台验签 -> 绑定路由 -> DeerFlow 真实运行 -> 回包，全程实测；
   无签名/错签名 401、重复事件不重复回包、未绑定给提示
+- 二次确认：路径 A MVP（`confirmation` + `PlatformConfirmMiddleware` + 飞书卡片 + digest 锁定另开一轮）已合 PR #1；
+  控制台编辑 UI / 路径 B 未做
 - 灰度：canary 切流 100-0 / 90-10 / 0-100 / 回滚四档实测
 - 执行面：run 的时限与 CRUD 分开（30s / 600s），长任务不再"平台先放弃、网关继续烧"
 - 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）

@@ -3,7 +3,8 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-14，含飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）。
+> 最后更新 2026-12-15，含飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）；
+> 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
 ---
 
@@ -19,6 +20,26 @@
 本轮维护复跑控制面测试 191 项、评测工具单测 8 项、`make harness-test` 12 项，以及
 3 沙箱 × 3 框架的完整矩阵（9 格全过），均通过。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
+
+```mermaid
+flowchart LR
+  subgraph done["已实测"]
+    MT["多租户 / RBAC"]
+    Cat["目录热生效"]
+    Id["飞书 SSO"]
+    Obs["Trace + Loki"]
+    Ch["飞书渠道"]
+    Run["异步 run 队列"]
+    CF["二次确认路径 A"]
+  end
+  subgraph todo["仍待做"]
+    Bud["预算预留结算"]
+    A2A["A2A"]
+    Skill["Skill 审批"]
+    Eval["真实模型评测"]
+  end
+  done -.-> todo
+```
 
 ---
 
@@ -194,6 +215,25 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
 | 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮 | 上游 DeerFlow interrupt/resume 契约未核验；控制台编辑 confirmation UI 未做 |
 | 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
+
+**路径 A 一眼图**（对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)、需求 R-8.12）：
+
+```mermaid
+sequenceDiagram
+  participant U as 飞书用户
+  participant CP as control-plane
+  participant MW as ConfirmMiddleware
+  participant GW as 网关
+  U->>CP: 渠道消息 → 起 run
+  GW->>MW: 工具调用前
+  MW->>CP: /confirmations/check
+  CP-->>U: 交互卡片（仅原发言人）
+  CP-->>MW: await → 本轮拒工具
+  U->>CP: 批准 / 拒绝（≤30s）
+  CP->>GW: 另开一轮（批准则 digest 放行一次）
+```
+
+相关代码：`services/confirmations.py`、`routers/confirmations.py`、`platform_middlewares/confirm.py`、`channels/feishu.py`。
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
 | 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |
 | 低 | digest 固定清单 | 机制就绪（`scripts/k8s-pin-digests.py`） | 等镜像推进仓库 |
@@ -295,11 +335,12 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 | 想知道 | 看 |
 | --- | --- |
-| 功能做到没有、怎么验收 | [requirements.md](requirements.md) |
-| 为什么这么设计 | [architecture.md](architecture.md)（图文版 [architecture.html](architecture.html)） |
+| 功能做到没有、怎么验收 | [requirements.md](requirements.md)（含能力状态图与 R-8.12 确认流） |
+| 为什么这么设计 | [architecture.md](architecture.md)（Mermaid 拓扑/链路；图文版 [architecture.html](architecture.html)） |
+| 飞书工具二次确认（路径 A） | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp) + 上文 §5 一眼图 |
 | 和 DeerFlow 的接口事实与限制 | [deerflow-integration.md](deerflow-integration.md) |
 | 怎么跑、怎么验、踩过什么坑 | [local-runbook.md](local-runbook.md) |
-| 控制台每页干什么 | [console.md](console.md) |
+| 控制台每页干什么 | [console.md](console.md)（真实截图在 `docs/screenshots/`） |
 | 做到哪一步、接下来做什么 | [roadmap.md](roadmap.md) |
 | 单个决策的理由 | [adr/](adr/) |
 | 沙箱替换的评估结论 | [cubesandbox-deployment.md](cubesandbox-deployment.md) |
