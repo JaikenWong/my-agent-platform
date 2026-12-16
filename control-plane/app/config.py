@@ -124,6 +124,32 @@ class Settings(BaseSettings):
         ),
     )
 
+    confirmation_default_mode: str = Field(
+        default="resume",
+        pattern="^(resume|refuse)$",
+        description=(
+            "How a tool that needs a confirmation is held when the agent's policy does not say "
+            "(`confirmation.mode`). `resume` (path B) pauses the DeerFlow run on the thread, sends the "
+            "card and continues the same checkpoint after the click. `refuse` (path A) refuses the tool, "
+            "sends the card and queues a new turn after the click. A gateway middleware that cannot "
+            "interrupt always gets `refuse`."
+        ),
+    )
+    confirmation_pause_max_seconds: int = Field(
+        default=900,
+        ge=30,
+        description=(
+            "How long a run may stay paused before the sweep rejects whatever is still open and "
+            "resumes it. The per-confirmation timeout (default 30s) normally fires first; this is "
+            "the backstop for a paused run whose confirmation row is missing or was never swept."
+        ),
+    )
+    confirmation_sweep_interval_seconds: float = Field(
+        default=5.0,
+        ge=0.5,
+        description="How often a worker looks for overdue confirmations and over-long pauses.",
+    )
+
     # --- Logs ---------------------------------------------------------------
     # The log store. It is separate from the trace store on purpose: the two
     # lanes must not depend on each other.
@@ -141,6 +167,10 @@ class Settings(BaseSettings):
     # A lease without a renewal. When it expires the run becomes
     # "interrupted" and is **not** replayed automatically.
     run_lease_seconds: int = Field(default=300, ge=30)
+    # How often a worker asks the gateway whether a submitted run has finished
+    # or paused. The run is created without waiting (``POST /runs``) and
+    # observed with ``GET /runs/{id}``.
+    deerflow_poll_interval_seconds: float = Field(default=1.0, ge=0.05)
 
     # --- Runtime state -----------------------------------------------------
     extensions_config_path: str = Field(

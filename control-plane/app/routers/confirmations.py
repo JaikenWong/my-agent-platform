@@ -38,6 +38,8 @@ async def check_confirmation(
         args=body.args,
         trace_id=body.trace_id,
         thread_id=body.thread_id,
+        tool_call_id=body.tool_call_id,
+        capabilities=body.capabilities,
     )
 
 
@@ -67,6 +69,8 @@ async def list_confirmations(
             expires_at=row.expires_at.isoformat(),
             decided_at=row.decided_at.isoformat() if row.decided_at else None,
             error=row.card_error,
+            mode=row.mode or "refuse",
+            run_id=str(row.run_id) if row.run_id else None,
             created_at=row.created_at.isoformat() if row.created_at else "",
         )
         for row in rows

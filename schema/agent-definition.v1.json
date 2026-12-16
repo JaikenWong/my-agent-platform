@@ -183,7 +183,7 @@
     "confirmation": {
       "type": "object",
       "additionalProperties": false,
-      "description": "工具二次确认策略（平台自有，不投影到 DeerFlow）。命中后拦截工具、发飞书交互卡片，用户确认后再开一轮（路径 A，非同 run 恢复）。",
+      "description": "工具二次确认策略（平台自有，不投影到 DeerFlow）。命中后拦截工具、发飞书交互卡片，用户确认后：恢复模式（路径 B）同一个 run 暂停并接着执行；拒绝模式（路径 A）先拒绝这一轮，批准后再开一轮。",
       "properties": {
         "tools": {
           "type": "array",
@@ -203,6 +203,11 @@
           "maximum": 300,
           "default": 30,
           "description": "等待用户点击的秒数；超时自动拒绝。默认 30。"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["resume", "refuse"],
+          "description": "确认方式：resume = 同一个 run 暂停并在点击后恢复（路径 B）；refuse = 先拒绝，批准后再开一轮（路径 A）。省略时用平台默认（PLATFORM_CONFIRMATION_DEFAULT_MODE，默认 resume）；中间件不支持 interrupt 时自动退回 refuse。"
         },
         "prompt": {
           "type": "string",

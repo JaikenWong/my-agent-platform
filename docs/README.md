@@ -90,8 +90,8 @@ scripts/                构建 / 下发 / 验证脚本
 - 身份：飞书 SSO 整条链路（登录 -> 回调 -> 会话 -> 带 Cookie 调业务 API）实测通过
 - 渠道：飞书事件 -> 平台验签 -> 绑定路由 -> DeerFlow 真实运行 -> 回包，全程实测；
   无签名/错签名 401、重复事件不重复回包、未绑定给提示
-- 二次确认：路径 A MVP（`confirmation` + `PlatformConfirmMiddleware` + 飞书卡片 + digest 锁定另开一轮）已合 PR #1；
-  控制台编辑 UI / 路径 B 未做
+- 二次确认：路径 A（`confirmation` + `PlatformConfirmMiddleware` + 飞书卡片 + digest 锁定另开一轮，后备）与
+  路径 B（同一个 run 暂停 / 恢复，默认，[ADR-0012](adr/0012-飞书确认路径B暂停恢复.md)）已实现，控制台可编辑；集群实测未做
 - 灰度：canary 切流 100-0 / 90-10 / 0-100 / 回滚四档实测
 - 执行面：run 的时限与 CRUD 分开（30s / 600s），长任务不再"平台先放弃、网关继续烧"
 - 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）

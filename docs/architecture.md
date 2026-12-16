@@ -158,22 +158,26 @@ stateDiagram-v2
 时限也分开了：CRUD 调用 30s，**run 单独 600s**（`PLATFORM_DEERFLOW_RUN_TIMEOUT_SECONDS`），
 否则真实任务（工具 + 沙箱）会让平台先放弃、而网关继续烧 token，答案与用量都不落库。
 
-**⑦ 工具二次确认（飞书路径 A MVP，已合 PR #1）**
+**⑦ 工具二次确认（飞书，路径 B 默认 / 路径 A 后备）**
 
-渠道 run 里，Agent 定义的 `confirmation` 策略命中工具时：中间件拦工具 → 飞书交互卡片 →
-用户点批准/拒绝后**另开一轮**（非同 run interrupt/resume）。详见 [§7.3](#73-工具二次确认飞书路径-a-mvp)。
+渠道 run 里，Agent 定义的 `confirmation` 策略命中工具时：中间件向控制面 check → 控制面发飞书交互卡片 →
+**路径 B**：中间件 `interrupt()`，run 进入 `paused`（释放 worker 与租约、预留保留）；原发言人点击或超时后
+run 回到队列，用 `command.resume` 在**同一线程的检查点**继续，工具在原位置执行或带着拒绝原因返回。
+**路径 A**（`mode: refuse`，或中间件不能 interrupt 时的自动退回）：本轮 ToolMessage 拒绝，点完另开一轮。
+详见 [§7.3](#73-工具二次确认飞书路径-a--路径-b) 与 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md)。
 
 ```mermaid
-flowchart LR
-  Hit["工具命中 confirmation"] --> Card["发飞书卡片<br/>pending_confirmations"]
-  Card --> Wait["本轮 ToolMessage 拒绝"]
-  Wait --> Click{"原发言人点击"}
-  Click -->|批准| Digest["锁定 args digest"]
-  Digest --> Next["另开一轮 · 同 digest 放行一次"]
-  Click -->|拒绝 / 超时| Explain["另开一轮说明未执行"]
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: worker 领取
+  running --> paused: Gateway waiting_for_input\n(interrupt 绑定确认行 · budget.hold)
+  paused --> queued: 点击 / 超时 → resume_command\n(CAS，仅一个赢家)
+  running --> succeeded
+  running --> failed
+  running --> interrupted: 租约过期
+  paused --> failed: 暂停超限且无人可答
 ```
 
-还没做的是**订阅侧**的完整产品形态之外：路径 B（同 run interrupt/resume）与控制台编辑 confirmation UI。
 事件按水位续拉已落地（[adr/0008](adr/0008-执行面三段分离.md)）。
 
 > 完整的拓扑图与链路卡片见 [architecture.html](architecture.html)。
@@ -640,21 +644,73 @@ GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界—�
 取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)，实测见
 [local-runbook.md 第 13 节](local-runbook.md)。
 
-### 7.3 工具二次确认（飞书路径 A MVP）
+### 7.3 工具二次确认（飞书路径 A / 路径 B）
 
-路径 A：**不**在 DeerFlow run 中途 pause/resume（上游 interrupt 契约未核验）。
-中间件在工具执行前问控制面；需要确认时本轮返回 ToolMessage 拒绝，飞书卡片点完后再排队一轮。
-`confirmation` 字段只存在于平台 Agent 定义，**不投影**到 DeerFlow。
+`confirmation` 字段只存在于平台 Agent 定义，**不投影**到 DeerFlow；是否确认、按哪种方式，每次都由控制面从库里读
+（保存即生效，多副本一致）。上游全局 `hitl_approval` **不使用**——它按工具名全局生效，没有租户 / Agent 维度。
 
 | 部件 | 位置 | 说明 |
 | --- | --- | --- |
-| 策略字段 | Agent 定义 `confirmation` | `tools` / `tool_prefixes` / `timeout_seconds` / `prompt` |
-| 中间件 | `PlatformConfirmMiddleware` | 注入网关；`POST /platform/v1/confirmations/check` |
-| 待确认表 | `platform_data.pending_confirmations` | 默认 30s 超时；批准锁定 `args_digest` 后单次消费 |
+| 策略字段 | Agent 定义 `confirmation` | `tools` / `tool_prefixes` / `timeout_seconds` / `prompt` / `mode`（`resume` / `refuse` / 省略） |
+| 模式选择 | `confirmations.effective_mode` | Agent 的 `mode` > `PLATFORM_CONFIRMATION_DEFAULT_MODE`（默认 `resume`）；中间件没有 `interrupt` 能力或没有 `tool_call_id` → `refuse` |
+| 中间件 | `PlatformConfirmMiddleware` | `POST /platform/v1/confirmations/check`，带 `tool_call_id` + `capabilities`；回 `interrupt` 时自己调 `interrupt()` |
+| 待确认表 | `platform_data.pending_confirmations` | 默认 30s 超时；`mode` / `tool_call_id` / `interrupt_id` / `handed_off_at`；`(run_id, tool_call_id)` 唯一 |
+| 暂停的 run | `platform_data.runs` | `status=paused`、`paused_at`、`resume_command`、`deerflow_run_id`、`after_run_id` |
+| 清扫 | `confirmations.sweep` | 每个 worker 周期性跑：超时的写 `expired` 并恢复；暂停超过 `PLATFORM_CONFIRMATION_PAUSE_MAX_SECONDS`（900s）仍无人可答的失败并说明原因 |
 | 飞书卡片 | `channels/feishu.py` | interactive 卡片；仅 `external_user_id` 原发言人可点 |
 | 非渠道 run | 控制台对话等 | 无卡片目标 → check 直接 `allow`，不拦 |
-| 控制台编辑 | Agent 抽屉「二次确认」 | `GET/PUT /platform/v1/agents/{name}/confirmation`（写需 `confirmations:write`）；不重新发布，每次 check 读库，多副本一致 |
-| 发送失败 | `confirmations.check_tool_call` | 卡片发不出（渠道未配 / 超过 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS` / 飞书拒绝）→ 行记 `send_failed` + `card_error`、审计 `confirmation.send_failed`，返回 `deny`；不等待、不留 pending |
+| 控制台编辑 | Agent 抽屉「二次确认」 | `GET/PUT /platform/v1/agents/{name}/confirmation`（写需 `confirmations:write`），含「确认方式」 |
+| 发送失败 | `confirmations.check_tool_call` | 卡片发不出（渠道未配 / 超过 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS` / 飞书拒绝）→ 行记 `send_failed` + `card_error`、审计 `confirmation.send_failed`，返回 `deny`（两条路径一致） |
+
+#### 路径 B：同一个 run 暂停并恢复（默认）
+
+```mermaid
+sequenceDiagram
+  participant User as 飞书原发言人
+  participant FS as 飞书
+  participant CP as control-plane
+  participant W as worker
+  participant GW as deerflow-gateway
+  participant MW as ConfirmMiddleware
+
+  W->>GW: POST /threads/{tid}/runs（不阻塞）
+  GW->>MW: 工具命中策略
+  MW->>CP: check（tool_call_id, capabilities=[interrupt]）
+  CP->>CP: 写 pending（mode=resume，digest + token）
+  CP->>FS: 发交互卡片
+  CP-->>MW: interrupt
+  MW->>GW: interrupt(platform_confirm)  → run waiting_for_input
+  W->>GW: GET /runs/{id} + GET /threads/{tid}（interrupts）
+  W->>CP: 绑定 interrupt id，run → paused（budget.hold，释放租约）
+  User->>FS: 点批准 / 拒绝（≤30s）
+  FS->>CP: card.action.trigger（验签 + 原发言人）
+  CP->>CP: 行 approved / rejected（CAS），run paused → queued（resume_command）
+  W->>GW: POST /runs {command:{resume:{interrupt_id: 决定}}}（新 run id，同线程检查点）
+  GW->>MW: 节点重放：check 在 @task 里命中缓存，interrupt() 返回决定
+  alt 批准且 digest 一致
+    MW->>GW: 执行工具（原参数）
+  else 拒绝 / 超时 / 参数不一致
+    MW->>GW: ToolMessage（谁拒绝、为什么）
+  end
+  GW-->>W: success → run succeeded，用量只在此时结算
+```
+
+要点：
+
+- **不重复执行副作用**：LangGraph 重放节点，check 包在 `@task`（结果进检查点），控制面对同一 `(run, tool_call_id)`
+  只读已有行、不发第二张卡；唯一索引兜住并发的两次重放。
+- **竞争只有一个赢家**：点击、本副本清扫、另一副本清扫都走 `UPDATE … WHERE status='pending'`（确认行）与
+  `UPDATE … WHERE status='paused'`（run 行）；超时之后的点击只会收到"已处理（expired）"。
+- **并行多个工具同时中断**：一次点齐才恢复，`resume` 的 key 是各自的 interrupt id。
+- **同一会话串行**：run 暂停（或正被恢复）时，同线程的新消息带 `after_run_id` 排在后面，因为上游的自定义
+  interrupt 拦不住同线程的新 run（新 run 会悄悄丢掉暂停）。
+- **预算**：暂停 `hold`、恢复 `unhold`，基线是第一次派发时的线程累计，终态结算一次（[adr/0009](adr/0009-预算预留结算.md)）。
+- **失败要可读**：未知的 interrupt（不是平台发起的）会让 run 失败并写明 `kind`，不会停在 `paused`。
+
+#### 路径 A：本轮拒绝，批准后另开一轮（后备）
+
+中间件在工具执行前问控制面；需要确认时本轮返回 ToolMessage 拒绝，飞书卡片点完后再排队一轮。
+`mode: refuse`、全局默认设为 `refuse`、旧版中间件、子 Agent 内的工具都走这条。
 
 ```mermaid
 sequenceDiagram
@@ -664,9 +720,8 @@ sequenceDiagram
   participant MW as ConfirmMiddleware
   participant GW as deerflow-gateway
 
-  Note over GW,MW: 渠道 run 执行中，工具命中策略
   MW->>CP: POST /confirmations/check
-  CP->>CP: 写 pending（digest + token + 超时）
+  CP->>CP: 写 pending（mode=refuse）
   alt 卡片送达
     CP->>FS: 发交互卡片
     CP-->>MW: await_confirmation
@@ -679,17 +734,19 @@ sequenceDiagram
   User->>FS: 点批准 / 拒绝
   FS->>CP: card.action.trigger（验签 + 原发言人）
   alt 批准
-    CP->>CP: status=approved，锁定 args digest
     CP->>GW: 另开 follow-up run
     GW->>MW: 同 tool + digest → allow 并消费
   else 拒绝或超时
-    CP->>CP: rejected / expired
     CP->>GW: 另开一轮说明未执行
   end
 ```
 
 约束对照：零 fork；`GET /confirmations` 需 `confirmations:read`；Istio console/gateway 白名单含
-`/platform/v1/confirmations*`。遗留：控制台编辑 UI、路径 B（同 run resume）、卡片发送失败时仍 await。
+`/platform/v1/confirmations*`（路径 B 没有新增对外路径：check / 点击回调 / 控制台读写都沿用现有路径，
+`roles.py` 无新权限）。
+
+已知限制（详见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md)）：多副本 Gateway 且检查点不共享时 resume 未验证；
+子 Agent 内的工具走路径 A；暂停期间 Gateway 重启取决于上游 checkpointer 是否持久化。
 
 需求编号 [R-8.12](requirements.md)；交接备注见 [handover.md](handover.md) §5。
 

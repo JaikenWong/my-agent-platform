@@ -273,6 +273,44 @@ class DeerFlowClient:
         )
         return result if isinstance(result, dict) else {}
 
+    async def create_run(self, thread_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Start a run on a thread **without** waiting for it.
+
+        ``POST /runs`` answers as soon as the run is registered; the caller
+        follows it with ``get_run``. Unlike ``run_wait`` this is the only way
+        to see a run that stopped to ask a person: ``/runs/wait`` returns the
+        checkpoint values for a paused run and says nothing about the pause.
+        """
+        result = await self._request("POST", f"/api/threads/{thread_id}/runs", json=payload)
+        return result if isinstance(result, dict) else {}
+
+    async def get_run(self, thread_id: str, run_id: str) -> dict[str, Any]:
+        """One run of a thread: ``status`` is pending / running / success /
+        waiting_for_input / error / timeout / interrupted."""
+        result = await self._request("GET", f"/api/threads/{thread_id}/runs/{run_id}")
+        return result if isinstance(result, dict) else {}
+
+    async def resume_run(
+        self,
+        thread_id: str,
+        *,
+        assistant_id: str,
+        resume: Any,
+    ) -> dict[str, Any]:
+        """Continue a thread that is waiting at an interrupt.
+
+        The gateway answers with a **new** run id on the same thread and
+        checkpoint; the run that paused is marked done on its side. ``resume``
+        is the value handed back to ``interrupt()`` -- a mapping keyed by the
+        interrupt id when more than one interrupt is open.
+        """
+        payload = {
+            "assistant_id": assistant_id,
+            "config": {"configurable": {"thread_id": thread_id}},
+            "command": {"resume": resume},
+        }
+        return await self.create_run(thread_id, payload)
+
     async def list_thread_runs(self, thread_id: str) -> list[dict[str, Any]]:
         """List the runs of a thread, newest first."""
         result = await self._request("GET", f"/api/threads/{thread_id}/runs")

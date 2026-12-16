@@ -72,6 +72,19 @@ async def _apply_column_migrations() -> None:
         f"ALTER TABLE {SCHEMA}.skill_catalog ALTER COLUMN rollout_mode DROP DEFAULT",
         f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS rollout_tenants JSONB NOT NULL DEFAULT '[]'::jsonb",
         f"ALTER TABLE {SCHEMA}.pending_confirmations ADD COLUMN IF NOT EXISTS card_error TEXT",
+        # Run pause / resume (Feishu confirmation, path B).
+        f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS deerflow_run_id VARCHAR(64)",
+        f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ",
+        f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS resume_command JSONB",
+        f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS after_run_id UUID",
+        f"ALTER TABLE {SCHEMA}.pending_confirmations "
+        "ADD COLUMN IF NOT EXISTS mode VARCHAR(16) NOT NULL DEFAULT 'refuse'",
+        f"ALTER TABLE {SCHEMA}.pending_confirmations ADD COLUMN IF NOT EXISTS tool_call_id VARCHAR(128)",
+        f"ALTER TABLE {SCHEMA}.pending_confirmations ADD COLUMN IF NOT EXISTS interrupt_id VARCHAR(128)",
+        f"ALTER TABLE {SCHEMA}.pending_confirmations ADD COLUMN IF NOT EXISTS handed_off_at TIMESTAMPTZ",
+        f"CREATE INDEX IF NOT EXISTS ix_pending_confirmations_run ON {SCHEMA}.pending_confirmations (run_id, status)",
+        f"CREATE UNIQUE INDEX IF NOT EXISTS uq_pending_confirmations_run_call "
+        f"ON {SCHEMA}.pending_confirmations (run_id, tool_call_id)",
     ]
     async with engine.begin() as conn:
         for statement in statements:

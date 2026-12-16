@@ -7,9 +7,16 @@ extracts the assistant's answer from the final checkpoint.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.deerflow.client import DeerFlowClient, DeerFlowError
+
+logger = logging.getLogger(__name__)
 
 # A refusal at the HTTP stage: the gateway answered before it worked for the
 # run, so nothing was spent and the reservation can be returned in full. A
@@ -128,6 +135,12 @@ async def run_conversation(
             dispatched=exc.status_code not in REJECTED_BEFORE_DISPATCH,
         ) from exc
 
+    # ``/runs/wait`` answers a run that stopped at an interrupt exactly like a
+    # finished one (the channel values, no status). Reading the last tool output
+    # as the answer would send a half-done task to the user as its result, so
+    # the thread is asked whether it is waiting for somebody.
+    await _refuse_paused(client, resolved_thread_id)
+
     status = state.get("status") or "completed"
     error = state.get("error")
     reply = extract_reply(state)
@@ -142,4 +155,197 @@ async def run_conversation(
         "status": status,
         "reply": reply,
         "error": error,
+    }
+
+
+async def _refuse_paused(client: DeerFlowClient, thread_id: str) -> None:
+    try:
+        thread = await client.get_thread(thread_id)
+    except DeerFlowError:
+        logger.warning("could not read thread %s to check for an open interrupt", thread_id, exc_info=True)
+        return
+    if open_interrupts(thread):
+        raise ConversationError(
+            "the agent paused to ask for a confirmation, and a synchronous chat has nobody to ask; "
+            "start the conversation through a channel run instead",
+            thread_id=thread_id,
+        )
+
+
+# --- Pause-aware execution (the queue worker) -------------------------------
+
+# Run statuses of the gateway (``deerflow.runtime.runs.schemas.RunStatus``).
+_GATEWAY_RUNNING = frozenset({"pending", "running"})
+_GATEWAY_PAUSED = "waiting_for_input"
+_GATEWAY_SUCCESS = "success"
+# Consecutive failed polls tolerated before the run is given up on.
+MAX_POLL_ERRORS = 5
+
+
+@dataclass(frozen=True, slots=True)
+class OpenInterrupt:
+    """One thing the thread is waiting on, as the gateway reports it."""
+
+    id: str
+    value: dict[str, Any]
+
+
+@dataclass(slots=True)
+class Observation:
+    """Where a gateway run stands after a poll.
+
+    ``state`` is ``completed`` or ``paused``; a run that failed raises
+    ``ConversationError`` instead, so the caller has one error path.
+    """
+
+    state: str
+    gateway_status: str
+    interrupts: list[OpenInterrupt] = field(default_factory=list)
+
+
+def open_interrupts(thread: dict[str, Any]) -> list[OpenInterrupt]:
+    """The interrupts a thread is waiting on.
+
+    The gateway groups them by task (``{"<task>": [{"id", "value"}]}``); a
+    flat list is accepted too, so a small change of the upstream shape does not
+    silently turn a pause into a success.
+    """
+    raw = thread.get("interrupts")
+    items: list[Any] = []
+    if isinstance(raw, dict):
+        for group in raw.values():
+            items.extend(group if isinstance(group, list) else [group])
+    elif isinstance(raw, list):
+        items = raw
+    found: list[OpenInterrupt] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        value = item.get("value")
+        found.append(OpenInterrupt(id=str(item.get("id") or ""), value=value if isinstance(value, dict) else {}))
+    return found
+
+
+async def ensure_thread(client: DeerFlowClient, *, agent_name: str, thread_id: str | None) -> str:
+    """Reuse the conversation's thread or create one."""
+    if thread_id:
+        return thread_id
+    try:
+        thread = await client.create_thread({"metadata": {"platform_agent": agent_name}})
+    except DeerFlowError as exc:
+        raise ConversationError(f"could not create a thread: {exc}", dispatched=False) from exc
+    created = thread.get("thread_id") or thread.get("id")
+    if not created:
+        raise ConversationError("DeerFlow did not return a thread id", dispatched=False)
+    return str(created)
+
+
+def _run_id_of(created: dict[str, Any], thread_id: str) -> str:
+    run_id = created.get("run_id") or created.get("id")
+    if not run_id:
+        raise ConversationError("DeerFlow did not return a run id", thread_id=thread_id)
+    return str(run_id)
+
+
+async def submit_message(client: DeerFlowClient, *, agent_name: str, message: str, thread_id: str) -> str:
+    """Start the agent on a thread without waiting; returns the gateway run id."""
+    if not message.strip():
+        raise ConversationError("message must not be empty", thread_id=thread_id, dispatched=False)
+    payload = {
+        "assistant_id": agent_name,
+        "input": {"messages": [{"role": "user", "content": message}]},
+        "config": {"configurable": {"thread_id": thread_id}},
+    }
+    try:
+        created = await client.create_run(thread_id, payload)
+    except DeerFlowError as exc:
+        raise ConversationError(
+            f"run failed: {exc}",
+            thread_id=thread_id,
+            dispatched=exc.status_code not in REJECTED_BEFORE_DISPATCH,
+        ) from exc
+    return _run_id_of(created, thread_id)
+
+
+async def submit_resume(
+    client: DeerFlowClient, *, agent_name: str, thread_id: str, resume: dict[str, Any]
+) -> str:
+    """Continue the paused thread; returns the (new) gateway run id."""
+    try:
+        created = await client.resume_run(thread_id, assistant_id=agent_name, resume=resume)
+    except DeerFlowError as exc:
+        raise ConversationError(
+            f"could not resume the paused run: {exc}",
+            thread_id=thread_id,
+            # The run was dispatched before it paused and has used tokens since:
+            # a refused resume must not return the reservation.
+            dispatched=True,
+        ) from exc
+    return _run_id_of(created, thread_id)
+
+
+async def wait_for_run(
+    client: DeerFlowClient,
+    *,
+    thread_id: str,
+    run_id: str,
+    poll_interval: float,
+    timeout: float,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> Observation:
+    """Follow a gateway run until it finishes or pauses.
+
+    The status comes from the run record, never from the shape of a response:
+    ``waiting_for_input`` is a pause (the interrupts are read from the thread),
+    ``success`` is a finish, and anything else that is not still running is a
+    failure with the gateway's own words.
+    """
+    deadline = time.monotonic() + timeout
+    errors = 0
+    while True:
+        try:
+            run = await client.get_run(thread_id, run_id)
+            errors = 0
+        except DeerFlowError as exc:
+            errors += 1
+            if exc.status_code == 404 or errors >= MAX_POLL_ERRORS:
+                raise ConversationError(f"lost track of the run: {exc}", thread_id=thread_id) from exc
+            logger.warning("polling run %s failed (%d/%d): %s", run_id, errors, MAX_POLL_ERRORS, exc)
+            run = {}
+
+        status = str(run.get("status") or "")
+        if status == _GATEWAY_SUCCESS:
+            return Observation(state="completed", gateway_status=status)
+        if status == _GATEWAY_PAUSED:
+            try:
+                thread = await client.get_thread(thread_id)
+            except DeerFlowError as exc:
+                raise ConversationError(
+                    f"the run paused but its interrupts could not be read: {exc}", thread_id=thread_id
+                ) from exc
+            return Observation(state="paused", gateway_status=status, interrupts=open_interrupts(thread))
+        if status and status not in _GATEWAY_RUNNING:
+            detail = run.get("error") or f"gateway run status {status!r}"
+            raise ConversationError(f"run failed: {detail}", thread_id=thread_id)
+
+        if time.monotonic() >= deadline:
+            raise ConversationError(
+                f"the run did not finish or pause within {timeout:g}s", thread_id=thread_id
+            )
+        await sleep(poll_interval)
+
+
+async def collect_outcome(client: DeerFlowClient, *, thread_id: str) -> dict[str, Any]:
+    """The answer of a finished run, from the thread's final checkpoint."""
+    try:
+        thread = await client.get_thread(thread_id)
+    except DeerFlowError as exc:
+        raise ConversationError(f"could not read the finished run: {exc}", thread_id=thread_id) from exc
+    values = thread.get("values")
+    state = values if isinstance(values, dict) else {}
+    return {
+        "thread_id": thread_id,
+        "status": "completed",
+        "reply": extract_reply(state),
+        "error": None,
     }

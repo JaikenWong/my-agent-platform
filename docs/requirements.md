@@ -62,7 +62,7 @@ flowchart TB
   end
   subgraph partial["部分"]
     R29["R-2.9 Skill 审核与灰度"]
-    R812["R-8.12 二次确认路径 A"]
+    R812["R-8.12 二次确认 A / B"]
     R45["R-4.5 沙箱网络"]
     R97["R-9.7 digest 固定"]
     R94["R-9.4 预算预留（run 级）"]
@@ -167,9 +167,9 @@ flowchart TB
 | R-8.9 | 控制台能管理渠道 | 「渠道」页：状态、绑定 CRUD、已发现的会话 | 已完成 |
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
-| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py`；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去（渠道未配 / 超时 / 被拒）时该次工具调用直接 `deny`，行落 `send_failed` + `card_error` 可在确认记录里查。与预算兼容（R-9.4）：路径 A 的后续一轮是独立 run，自己预留自己结算；预算拒绝只拦后续一轮，决定照记，并在会话里说明原因；路径 B 暂停态调 `budget.hold`，不写用量、不结算，终态时才结算一次（`test_budget.py::test_a_paused_run_keeps_its_reservation_and_records_no_usage`） | 部分（MVP + 控制台编辑 + 发送失败即拒绝已实现；路径 B 未做） |
+| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝。**路径 B（默认）**：同一个 run 暂停、点完在原位置恢复，批准的参数锁定 digest 且一次性消费；**路径 A（后备）**：本轮拒绝、批准后另开一轮。`confirmation.mode` 按 Agent 选，`PLATFORM_CONFIRMATION_DEFAULT_MODE` 设全局默认，中间件不能 interrupt（旧版本 / 子 Agent）时自动退回路径 A | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；run 状态 `paused`（`runs.py`：`mark_paused` / `queue_resume` / `blocking_run`）+ worker 提交→轮询→暂停→恢复（`workers/runner.py`）+ 超时清扫（`confirmations.sweep`）；单测 `test_confirmations.py`、`test_confirmations_resume.py`（19 项：幂等重放、并行中断、非发言人、二次点击、超时竞争、会话串行化、预算 hold）、`extensions/platform-middlewares/tests/test_confirm_interrupt.py`；**真实 Gateway 端到端** `make gateway-confirm-e2e DEERFLOW_SRC=…`（7 场景：批准 / 拒绝 / 超时 / 非发言人 / 并行两个中断 / 一个 run 暂停两次 / 暂停期间新消息串行）；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 确认方式 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去时该次工具调用直接拒绝，行落 `send_failed` + `card_error`。与预算兼容（R-9.4）：路径 B 暂停态 `budget.hold`、恢复时 `unhold`，用量只在终态结算一次（`test_budget.py`、E2E 校验账本）；路径 A 的后续一轮是独立 run，自己预留自己结算。设计与已知限制见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) | 部分（路径 A / B、控制台编辑、真实 Gateway E2E 已实现；**集群实测、多副本 Gateway 的 resume、子 Agent 内工具走路径 B 未做**） |
 
-R-8.12 路径 A（已合 PR #1）对照图；设计细节见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)：
+R-8.12 路径 A（后备）对照图；路径 B 的时序与状态机见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b)：
 
 ```mermaid
 flowchart TD

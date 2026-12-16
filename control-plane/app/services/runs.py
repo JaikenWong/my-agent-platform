@@ -16,6 +16,12 @@ Two rules come from ADR-0008:
 * a run that was in flight is **not** replayed automatically when its lease
   expires: the side effects may already have happened, so it becomes
   ``interrupted`` and a human (or the client) decides.
+
+A third state, ``paused``, is not an outcome: the agent stopped on purpose to
+ask a person (the Feishu tool confirmation, path B) and no worker holds the
+run. It moves back with ``paused -> queued`` once the decision is written as
+the run's ``resume_command``; the next worker continues the **same** DeerFlow
+thread instead of starting a new conversation.
 """
 
 from __future__ import annotations
@@ -26,8 +32,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.logs import event
 from app.models import Agent, PlatformRun, PlatformRunEvent
@@ -40,6 +47,8 @@ RUNNING = "running"
 SUCCEEDED = "succeeded"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
+# Waiting for a person; holds no lease. Not terminal and not claimable.
+PAUSED = "paused"
 
 TERMINAL = frozenset({SUCCEEDED, FAILED, INTERRUPTED})
 
@@ -50,6 +59,8 @@ EVENT_STARTED = "run.started"
 EVENT_SUCCEEDED = "run.succeeded"
 EVENT_FAILED = "run.failed"
 EVENT_INTERRUPTED = "run.interrupted"
+EVENT_PAUSED = "run.paused"
+EVENT_RESUMED = "run.resumed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +74,7 @@ class RunState:
     reply: str | None = None
     error: str | None = None
     trace_id: str | None = None
+    paused_at: str | None = None
     created_at: str = ""
     updated_at: str = ""
 
@@ -76,6 +88,7 @@ def to_record(run: PlatformRun) -> RunState:
         reply=run.reply,
         error=run.error,
         trace_id=run.trace_id,
+        paused_at=run.paused_at.isoformat() if run.paused_at else None,
         created_at=run.created_at.isoformat() if run.created_at else "",
         updated_at=run.updated_at.isoformat() if run.updated_at else "",
     )
@@ -163,6 +176,7 @@ async def submit(
     thread_id: str | None = None,
     trace_id: str | None = None,
     channel_context: dict[str, Any] | None = None,
+    after_run_id: uuid.UUID | None = None,
 ) -> PlatformRun:
     """Write a queued run. The caller returns to its client right after.
 
@@ -191,6 +205,7 @@ async def submit(
         message=message,
         trace_id=trace_id,
         channel_context=channel_context or None,
+        after_run_id=after_run_id,
     )
     session.add(run)
     await session.commit()
@@ -202,6 +217,7 @@ async def submit(
         agent=agent.name,
         thread_id=thread_id,
         chars=len(message),
+        **({"after_run": str(after_run_id)} if after_run_id else {}),
     )
     event(
         logger,
@@ -213,6 +229,19 @@ async def submit(
         chars=len(message),
     )
     return run
+
+
+def claimable():
+    """The runs a worker may take: queued, and not waiting for another run.
+
+    A run queued behind a paused conversation (``after_run_id``) stays put
+    until that run is terminal -- otherwise it would start a second gateway
+    run on a thread whose first run is waiting for a click, and the gateway
+    would silently drop the pause.
+    """
+    blocker = aliased(PlatformRun)
+    blocked = exists().where(blocker.id == PlatformRun.after_run_id, blocker.status.not_in(TERMINAL))
+    return (PlatformRun.status == QUEUED) & or_(PlatformRun.after_run_id.is_(None), ~blocked)
 
 
 async def claim_next(
@@ -229,7 +258,7 @@ async def claim_next(
     """
     candidate = (
         select(PlatformRun.id)
-        .where(PlatformRun.status == QUEUED)
+        .where(claimable())
         .order_by(PlatformRun.created_at)
         .with_for_update(skip_locked=True)
         .limit(1)
@@ -298,6 +327,144 @@ async def mark_interrupted(session: AsyncSession, run: PlatformRun, *, reason: s
     run.lease_expires_at = None
     run.updated_at = datetime.now(UTC)
     await append_event(session, run, EVENT_INTERRUPTED, reason=reason)
+
+
+async def set_thread(session: AsyncSession, run: PlatformRun, *, thread_id: str) -> None:
+    """Remember the DeerFlow thread as soon as it exists.
+
+    A conversation that pauses must be findable by its thread (the next
+    message of the chat is serialized behind it, the confirmation check
+    resolves the run by it), so the thread is not kept for the end of the run.
+    """
+    if run.thread_id == thread_id:
+        return
+    run.thread_id = thread_id
+    run.updated_at = datetime.now(UTC)
+    await session.commit()
+
+
+async def set_gateway_run(session: AsyncSession, run: PlatformRun, *, deerflow_run_id: str) -> None:
+    run.deerflow_run_id = deerflow_run_id
+    run.updated_at = datetime.now(UTC)
+    await session.commit()
+
+
+async def mark_paused(
+    session: AsyncSession,
+    run: PlatformRun,
+    *,
+    deerflow_run_id: str | None,
+    confirmations: list[str],
+    reason: str,
+) -> None:
+    """``running -> paused``: the agent stopped to ask a person.
+
+    The lease goes with it (no worker holds the run) and the budget
+    reservation is *held*, not settled: nothing has finished, so there is no
+    usage to record and no failure to charge. The same commit writes the
+    event, so the stream never describes a state the row does not have.
+    """
+    await budget.hold(session, tenant_id=run.tenant_id, key=budget.run_key(run.id), reason=reason)
+    run.status = PAUSED
+    run.paused_at = datetime.now(UTC)
+    run.deerflow_run_id = deerflow_run_id or run.deerflow_run_id
+    run.lease_owner = None
+    run.lease_expires_at = None
+    run.updated_at = datetime.now(UTC)
+    await append_event(
+        session,
+        run,
+        EVENT_PAUSED,
+        thread_id=run.thread_id,
+        deerflow_run_id=run.deerflow_run_id,
+        confirmations=confirmations,
+        reason=reason,
+    )
+
+
+async def queue_resume(
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    command: dict[str, Any],
+    reason: str,
+) -> bool:
+    """``paused -> queued`` with the command that continues the run.
+
+    One conditional statement, so a click on one replica and the timeout
+    sweep on another cannot both resume the same pause: the loser changes
+    nothing and gets ``False``. The event is written in the same commit as
+    the state, before any worker can claim the row.
+    """
+    result = await session.execute(
+        update(PlatformRun)
+        .where(PlatformRun.id == run_id, PlatformRun.status == PAUSED)
+        .values(
+            status=QUEUED,
+            resume_command=command,
+            paused_at=None,
+            updated_at=func.now(),
+        )
+        .returning(PlatformRun)
+    )
+    run = result.scalar_one_or_none()
+    if run is None:
+        await session.rollback()
+        return False
+    await append_event(session, run, EVENT_RESUMED, reason=reason, interrupts=sorted(command.get("resume", {})))
+    event(logger, "run.resumed", run=str(run.id), agent=run.agent_name, reason=reason)
+    return True
+
+
+async def fail_paused(session: AsyncSession, run_id: uuid.UUID, *, error: str) -> bool:
+    """Stop a paused run that can never be resumed (nothing is left to answer).
+
+    The run is dispatched and its outcome is unknown, so the reservation is
+    charged in full, the same rule as for a worker that died.
+    """
+    run = await session.scalar(
+        select(PlatformRun).where(PlatformRun.id == run_id).execution_options(populate_existing=True)
+    )
+    if run is None or run.status != PAUSED:
+        return False
+    await budget.settle_unknown(
+        session,
+        tenant_id=run.tenant_id,
+        key=budget.run_key(run.id),
+        outcome=budget.OUTCOME_INTERRUPTED,
+        reason=error,
+    )
+    run.paused_at = None
+    await mark_failed(session, run, error=error)
+    event(logger, "run.failed", level=logging.WARNING, run=str(run.id), agent=run.agent_name, error=error)
+    return True
+
+
+async def blocking_run(session: AsyncSession, *, tenant_id: uuid.UUID, thread_id: str | None) -> PlatformRun | None:
+    """The run a new message of the same conversation has to wait for.
+
+    A gateway thread with an open interrupt must not get a second run: the
+    gateway starts it without complaint and the interrupt is gone. So while
+    a run of the thread is paused (or on its way back from a pause), or another
+    message already waits behind one, the new message goes behind the
+    newest of them. ``None`` when the conversation is free.
+    """
+    if not thread_id:
+        return None
+    return await session.scalar(
+        select(PlatformRun)
+        .where(
+            PlatformRun.tenant_id == tenant_id,
+            PlatformRun.thread_id == thread_id,
+            or_(
+                PlatformRun.status == PAUSED,
+                PlatformRun.status.in_([QUEUED, RUNNING]) & PlatformRun.resume_command.is_not(None),
+                (PlatformRun.status == QUEUED) & (PlatformRun.after_run_id.is_not(None)),
+            ),
+        )
+        .order_by(PlatformRun.created_at.desc())
+        .limit(1)
+    )
 
 
 async def reap_expired(session: AsyncSession) -> int:

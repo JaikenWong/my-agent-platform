@@ -75,6 +75,20 @@ class _FakeClient:
     async def create_thread(self, payload):  # noqa: ARG002
         return {"thread_id": "th-1"}
 
+    async def create_run(self, thread_id, payload):  # noqa: ARG002
+        return {"run_id": "gr-1"}
+
+    async def get_run(self, thread_id, run_id):  # noqa: ARG002
+        return {"run_id": "gr-1", "status": "success"}
+
+    async def get_thread(self, thread_id):  # noqa: ARG002
+        return {
+            "thread_id": "th-1",
+            "status": "idle",
+            "interrupts": {},
+            "values": {"messages": [{"type": "ai", "content": self.reply}]},
+        }
+
     async def get_thread_token_usage(self, thread_id):  # noqa: ARG002
         return {"total_input_tokens": 10, "total_output_tokens": 5, "by_model": {"deepseek": {}}}
 
@@ -117,6 +131,9 @@ def _run(**overrides) -> PlatformRun:
         "channel_context": None,
         "lease_owner": "worker-1",
         "lease_expires_at": None,
+        "deerflow_run_id": None,
+        "resume_command": None,
+        "paused_at": None,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -149,10 +166,6 @@ async def test_a_claimed_run_is_executed_and_answered() -> None:
 
 
 async def test_a_failing_run_is_marked_failed_and_says_nothing() -> None:
-    class _FailingClient(_FakeClient):
-        async def run_wait(self, thread_id, payload):  # noqa: ARG002
-            raise RuntimeError("the gateway said no")
-
     class _FailingSession(_FakeSession):
         async def commit(self):
             self.commits += 1
@@ -161,7 +174,7 @@ async def test_a_failing_run_is_marked_failed_and_says_nothing() -> None:
     from app.services.conversation import ConversationError
 
     class _ErroringClient(_FakeClient):
-        async def run_wait(self, thread_id, payload):  # noqa: ARG002
+        async def create_run(self, thread_id, payload):  # noqa: ARG002
             raise ConversationError("run failed: the gateway said no")
 
     session = _FailingSession()

@@ -382,6 +382,19 @@ class PlatformRun(Base):
     channel_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     lease_owner: Mapped[str | None] = mapped_column(String(128))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The gateway run the worker is following. A paused run that is resumed
+    # gets a *new* gateway run id on the same thread, so this moves.
+    deerflow_run_id: Mapped[str | None] = mapped_column(String(64))
+    # Set while the run is ``paused`` (waiting for a person); cleared on resume.
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What a worker sends to the gateway to continue a paused run
+    # (``{"resume": {<interrupt id>: <decision>}}``). Written by the transition
+    # ``paused -> queued``, consumed by the worker that claims the run.
+    resume_command: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # A run that must wait for another run of the same conversation to end
+    # (the other one is paused for a confirmation). The claim skips it until
+    # that run is terminal.
+    after_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -503,12 +516,18 @@ class PendingConfirmation(Base):
     Path A (platform-orchestrated confirm): the gateway middleware refuses
     the tool, this row is written, a Feishu card is sent, and a later run
     may consume an approval that matches the locked args digest.
+
+    Path B (``mode = "resume"``): the middleware interrupts the DeerFlow run
+    instead; the run row goes ``paused`` and the decision written here is
+    turned into the resume command of the same run.
     """
 
     __tablename__ = "pending_confirmations"
     __table_args__ = (
         Index("ix_pending_confirmations_status_expires", "status", "expires_at"),
         Index("ix_pending_confirmations_digest", "agent_id", "tool_name", "args_digest", "status"),
+        Index("ix_pending_confirmations_run", "run_id", "status"),
+        UniqueConstraint("run_id", "tool_call_id", name="uq_pending_confirmations_run_call"),
         {"schema": SCHEMA},
     )
 
@@ -541,5 +560,16 @@ class PendingConfirmation(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by: Mapped[str | None] = mapped_column(String(128))
     follow_up_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # ``refuse``: path A (the tool is refused, a new turn follows the click).
+    # ``resume``: path B (the DeerFlow run pauses and continues the same checkpoint).
+    mode: Mapped[str] = mapped_column(String(16), default="refuse")
+    # The model's id of the tool call. With the run it is the idempotency key of
+    # a path B confirmation: a resumed run replays the check for the same call.
+    tool_call_id: Mapped[str | None] = mapped_column(String(128))
+    # The gateway's id of the interrupt this confirmation answers; known once a
+    # worker has seen the run pause. The resume command is keyed by it.
+    interrupt_id: Mapped[str | None] = mapped_column(String(128))
+    # When the decision was handed to the gateway (the approval is spent then).
+    handed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

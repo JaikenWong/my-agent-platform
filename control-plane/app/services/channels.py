@@ -45,6 +45,11 @@ AGENT_UNAVAILABLE_REPLY = "绑定的 Agent 已经不可用（可能已归档或�
 
 BUDGET_REFUSED_REPLY = "这条消息没有被执行：{reason}"
 
+BLOCKED_BY_CONFIRMATION_REPLY = (
+    "上一个操作还在等你确认（见上面的确认卡片，超时未点击会自动拒绝）。"
+    "这条消息会在它结束后再处理。"
+)
+
 RUN_FAILED_REPLY = "这次对话没有跑完：{error}\n可以在控制台的可观测性里查看这次调用链。"
 
 
@@ -195,6 +200,10 @@ async def handle_inbound(
         "binding_id": str(binding.id),
     }
     agent_name = agent.name
+    # A conversation whose last run is paused on a confirmation must not get a
+    # second gateway run: the gateway would start it and drop the pause. The
+    # message is queued behind that run instead and says so.
+    blocker = await run_service.blocking_run(session, tenant_id=binding.tenant_id, thread_id=binding.thread_id)
     try:
         run = await run_service.submit(
             session,
@@ -205,6 +214,7 @@ async def handle_inbound(
             thread_id=binding.thread_id,
             trace_id=trace_id,
             channel_context=context,
+            after_run_id=blocker.id if blocker is not None else None,
         )
     except budget.BudgetError as exc:
         # The run was refused before it was queued. Say who refused and why in
@@ -240,6 +250,17 @@ async def handle_inbound(
         run=str(run.id),
         agent=agent.name,
     )
+    if blocker is not None:
+        await _safe_reply(adapter, message, BLOCKED_BY_CONFIRMATION_REPLY)
+        event(
+            logger,
+            "channel.queued_behind_pause",
+            channel=message.channel,
+            chat_id=message.chat_id,
+            run=str(run.id),
+            after_run=str(blocker.id),
+        )
+        return {"status": "queued", "run_id": str(run.id), "agent": agent.name, "after_run_id": str(blocker.id)}
     return {"status": "queued", "run_id": str(run.id), "agent": agent.name}
 
 

@@ -72,3 +72,10 @@ k8s-verify:
 # Feishu accepts the redirect URL.
 feishu-verify:
 	./scripts/k8s-feishu-verify.sh
+
+# Feishu confirmation path B against a real upstream DeerFlow Gateway (opt-in;
+# needs a checkout whose backend/.venv has been synced with `uv sync`).
+.PHONY: gateway-confirm-e2e
+gateway-confirm-e2e:
+	@test -n "$(DEERFLOW_SRC)" || (echo "usage: make gateway-confirm-e2e DEERFLOW_SRC=/path/to/deer-flow" && exit 2)
+	cd $(CONTROL_PLANE) && DEERFLOW_SRC=$(DEERFLOW_SRC) ./.venv/bin/python -m pytest tests/e2e -q
