@@ -61,6 +61,7 @@ flowchart TB
     R8["R-8 渠道 8.1–8.9"]
   end
   subgraph partial["部分"]
+    R29["R-2.9 Skill 审核与灰度"]
     R812["R-8.12 二次确认 A / B"]
     R45["R-4.5 沙箱网络"]
     R97["R-9.7 digest 固定"]
@@ -68,7 +69,6 @@ flowchart TB
   end
   subgraph planned["规划中"]
     R72["R-7.2 A2A"]
-    R29["R-2.9 Skill 审批"]
     R102["R-10.2/10.3 真评测"]
   end
 ```
@@ -95,7 +95,7 @@ flowchart TB
 | R-2.6 | 知识库是租户资源，Agent 按**名字**绑定 | `knowledge.bases` -> dataset id | 已完成 |
 | R-2.7 | 知识库 scope 按 DeerFlow 契约校验后才下发 | 平台侧复刻 `knowledge_scope` v1 并拒绝非法 scope | 已完成 |
 | R-2.8 | 检索质量与召回策略归 provider，平台不重复实现 | 平台侧只有目录与投影，没有 RAG 代码 | 已完成 |
-| R-2.9 | Skill 的审核态与灰度发布 | | 规划中 |
+| R-2.9 | Skill 的审核态与灰度发布：草稿 / 待审 / 已批准 / 已拒绝；批准后按租户灰度；未批准的 skill 不进部署开关、不进 Agent 投影；有审批人、审计记录与可读的拒绝原因 | `POST /catalog/skills/{name}/submit｜approve｜reject`、`PUT .../rollout`、`GET .../reviews`；`test_skill_review.py`（状态机、三道门、权限、网格白名单）。决策与待定点见 [adr/0011](adr/0011-skill-审核态与灰度.md) | 部分（MVP 已实现；审批人角色 / 灰度维度等产品形态待定，未做集群实测） |
 
 ### R-3 身份与会话
 
@@ -128,7 +128,7 @@ flowchart TB
 | R-5.3 | 支持按类型 / 状态 / Agent / 时间筛选 | 同上接口的查询参数 | 已完成 |
 | R-5.4 | Prometheus 指标端点 | `GET /platform/v1/metrics` | 已完成 |
 | R-5.5 | 控制台可观测性视图能直接看瀑布流 | 「可观测性」页的抽屉 | 已完成 |
-| R-5.6 | 告警与看板 | | 规划中 |
+| R-5.6 | 告警与看板 | 5 条基于落库数据的告警规则（预算接近/耗尽、run 失败率、飞书确认超时率、卡片发送失败、租约过期 interrupted），阈值走 `PLATFORM_ALERT_*`；`GET /platform/v1/alerts` + `/alerts/dashboard`、`/metrics` 增 `platform_alert_*`、控制台「告警看板」；Prometheus 规则文件 `deploy/prometheus/`。见 [alerts.md](alerts.md)、`tests/test_alerts.py`（41 项） | 已完成（主动推送、按租户阈值、机器抓取令牌未做） |
 
 ### R-6 部署与治理
 
@@ -167,7 +167,7 @@ flowchart TB
 | R-8.9 | 控制台能管理渠道 | 「渠道」页：状态、绑定 CRUD、已发现的会话 | 已完成 |
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
-| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝。**路径 B（默认）**：同一个 run 暂停、点完在原位置恢复，批准的参数锁定 digest 且一次性消费；**路径 A（后备）**：本轮拒绝、批准后另开一轮。`confirmation.mode` 按 Agent 选，`PLATFORM_CONFIRMATION_DEFAULT_MODE` 设全局默认，中间件不能 interrupt（旧版本 / 子 Agent）时自动退回路径 A | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；run 状态 `paused`（`runs.py`：`mark_paused` / `queue_resume` / `blocking_run`）+ worker 提交→轮询→暂停→恢复（`workers/runner.py`）+ 超时清扫（`confirmations.sweep`）；单测 `test_confirmations.py`、`test_confirmations_resume.py`（19 项：幂等重放、并行中断、非发言人、二次点击、超时竞争、会话串行化、预算 hold）、`extensions/platform-middlewares/tests/test_confirm_interrupt.py`；**真实 Gateway 端到端** `make gateway-confirm-e2e DEERFLOW_SRC=…`（7 场景：批准 / 拒绝 / 超时 / 非发言人 / 并行两个中断 / 一个 run 暂停两次 / 暂停期间新消息串行）；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 确认方式 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去时该次工具调用直接拒绝，行落 `send_failed` + `card_error`。与预算兼容（R-9.4）：路径 B 暂停态 `budget.hold`、恢复时 `unhold`，用量只在终态结算一次（`test_budget.py`、E2E 校验账本）；路径 A 的后续一轮是独立 run，自己预留自己结算。设计与已知限制见 [adr/0011](adr/0011-飞书确认路径B暂停恢复.md) | 部分（路径 A / B、控制台编辑、真实 Gateway E2E 已实现；**集群实测、多副本 Gateway 的 resume、子 Agent 内工具走路径 B 未做**） |
+| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝。**路径 B（默认）**：同一个 run 暂停、点完在原位置恢复，批准的参数锁定 digest 且一次性消费；**路径 A（后备）**：本轮拒绝、批准后另开一轮。`confirmation.mode` 按 Agent 选，`PLATFORM_CONFIRMATION_DEFAULT_MODE` 设全局默认，中间件不能 interrupt（旧版本 / 子 Agent）时自动退回路径 A | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；run 状态 `paused`（`runs.py`：`mark_paused` / `queue_resume` / `blocking_run`）+ worker 提交→轮询→暂停→恢复（`workers/runner.py`）+ 超时清扫（`confirmations.sweep`）；单测 `test_confirmations.py`、`test_confirmations_resume.py`（19 项：幂等重放、并行中断、非发言人、二次点击、超时竞争、会话串行化、预算 hold）、`extensions/platform-middlewares/tests/test_confirm_interrupt.py`；**真实 Gateway 端到端** `make gateway-confirm-e2e DEERFLOW_SRC=…`（7 场景：批准 / 拒绝 / 超时 / 非发言人 / 并行两个中断 / 一个 run 暂停两次 / 暂停期间新消息串行）；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 确认方式 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去时该次工具调用直接拒绝，行落 `send_failed` + `card_error`。与预算兼容（R-9.4）：路径 B 暂停态 `budget.hold`、恢复时 `unhold`，用量只在终态结算一次（`test_budget.py`、E2E 校验账本）；路径 A 的后续一轮是独立 run，自己预留自己结算。设计与已知限制见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) | 部分（路径 A / B、控制台编辑、真实 Gateway E2E 已实现；**集群实测、多副本 Gateway 的 resume、子 Agent 内工具走路径 B 未做**） |
 
 R-8.12 路径 A（后备）对照图；路径 B 的时序与状态机见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b)：
 

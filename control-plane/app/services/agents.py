@@ -21,11 +21,11 @@ from app.models import (
     AuditLog,
     KnowledgeBaseEntry,
     McpServerEntry,
-    SkillCatalogEntry,
 )
 from app.schemas import AgentDefinition
 from app.services.knowledge import KnowledgeError, resolve_scope
-from app.services.projection import project_to_deerflow
+from app.services.projection import ProjectionError, project_to_deerflow
+from app.services.skill_review import load_policy
 
 
 class AgentServiceError(RuntimeError):
@@ -129,7 +129,13 @@ async def publish(
     except KnowledgeError as exc:
         raise BindingError(f"the bindings cannot take effect: {exc}") from exc
 
-    config, soul = project_to_deerflow(definition, knowledge_scope=knowledge_scope)
+    skill_policy = await load_policy(session, agent.tenant_id)
+    try:
+        config, soul = project_to_deerflow(
+            definition, knowledge_scope=knowledge_scope, skill_policy=skill_policy
+        )
+    except ProjectionError as exc:
+        raise BindingError(f"the bindings cannot take effect: {exc}") from exc
 
     payload: dict[str, Any] = {
         "name": definition.name,
@@ -224,6 +230,7 @@ def check_bindings(
     mcp_owned: set[str] | None = None,
     knowledge_states: dict[str, bool] | None = None,
     knowledge_owned: set[str] | None = None,
+    skill_blocked: dict[str, str] | None = None,
 ) -> list[str]:
     """Return the bindings that cannot take effect, given the catalog state.
 
@@ -236,7 +243,9 @@ def check_bindings(
     problems: list[str] = []
 
     for name in (definition.skills.enabled if definition.skills else None) or []:
-        if name not in skill_states:
+        if skill_blocked and name in skill_blocked:
+            problems.append(skill_blocked[name])
+        elif name not in skill_states:
             problems.append(f"skill {name!r} is not in the Skill center")
         elif not skill_states[name]:
             problems.append(f"skill {name!r} is disabled in the Skill center; enable it first")
@@ -288,8 +297,10 @@ async def validate_bindings(
     """
     # Skill enablement is a deployment level setting: one extensions document
     # holds every skill. The agent whitelist is what narrows it per agent.
-    skill_rows = await session.scalars(select(SkillCatalogEntry))
-    skill_states = {row.name: bool(row.enabled) for row in skill_rows}
+    # Review state and rollout come first: a skill the tenant may not use is
+    # refused with the reviewer's reason before the enabled switch is looked at.
+    skill_policy = await load_policy(session, tenant_id)
+    skill_states = skill_policy.enabled
 
     # MCP servers are owned by a tenant. The deployment hosts all of them and
     # the agent whitelist narrows them, so an agent may only name servers its
@@ -322,4 +333,5 @@ async def validate_bindings(
         mcp_owned,
         knowledge_states,
         knowledge_owned,
+        skill_policy.blocked,
     )

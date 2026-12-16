@@ -67,6 +67,8 @@ spec:
               # Also covers /agents/{name}/confirmation (the tool
               # confirmation editor); the permission check is in the app.
               - "/platform/v1/agents*"
+              # Also covers the skill review paths (R-2.9): .../skills/{name}/
+              # submit | approve | reject | rollout | reviews.
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
@@ -81,6 +83,10 @@ spec:
               # The console's metrics button reads the Prometheus text
               # through this same proxy.
               - "/platform/v1/metrics"
+              # Alert rules and the dashboard (R-5.6). Same reasoning as the
+              # logs prefix: miss it and only this view answers "RBAC: access
+              # denied" while the rest of the console works.
+              - "/platform/v1/alerts*"
               # The Feishu bot callback reaches the control plane through
               # the console, which is the only workload the outside world
               # can talk to.

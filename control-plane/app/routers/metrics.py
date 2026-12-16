@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.security import PlatformPrincipal, require_permission
+from app.services import alerts as alert_service
 from app.services import budget
 from app.services.observability import (
     load_spans,
@@ -44,12 +45,15 @@ async def metrics(
         if status_value:
             run_statuses[status_value] = run_statuses.get(status_value, 0) + 1
 
+    _, _, alert_results = await alert_service.evaluate_tenant(session, tenant_id)
+
     body = render_metrics(
         {
             "overview": overview(traces),
             "usage": await usage_totals(session, tenant_id),
             "run_statuses": run_statuses,
             "budget": (await budget.snapshot(session, tenant_id)).as_dict() if budget.enabled() else None,
+            "alerts": [result.as_dict() for result in alert_results],
         }
     )
     return Response(content=body, media_type=PROMETHEUS_MEDIA_TYPE)

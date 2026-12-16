@@ -24,7 +24,7 @@
 ## 3. 怎么验证（这些命令真的跑过）
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q     # 311 passed, 11 skipped（4 个并发用例需 PLATFORM_TEST_DATABASE_URL，7 个真实 Gateway E2E 需 DEERFLOW_SRC）
+cd control-plane && ./.venv/bin/python -m pytest -q     # 396 passed, 11 skipped（4 个并发用例需 PLATFORM_TEST_DATABASE_URL，7 个真实 Gateway E2E 需 DEERFLOW_SRC）
 make gateway-confirm-e2e DEERFLOW_SRC=/path/to/deer-flow # 飞书确认路径 B 对真实 Gateway 的 7 个场景（可选）
 make harness-test        # DeerFlow / DSH / Pi × 4 用例，12 项
 make sandbox-test        # 3 沙箱 × 3 框架矩阵 + 8 个单测

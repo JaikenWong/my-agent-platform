@@ -6,7 +6,7 @@ PLATFORM_ prefix, e.g. PLATFORM_DEERFLOW_BASE_URL.
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     admin_subjects: str = Field(
         default="",
         description="Comma separated external subjects that become platform owners.",
+    )
+    skill_review_allow_self_approval: bool = Field(
+        default=False,
+        description="Whether the person who submitted a skill may also approve it (R-2.9). Off by default.",
     )
     feishu_app_id: str = Field(default="", description="The Feishu application id (cli_xxx).")
     feishu_app_secret: str = Field(default="", description="The Feishu application secret.")
@@ -190,9 +194,52 @@ class Settings(BaseSettings):
     # whose process died) may stay open before it is forfeited.
     budget_reservation_ttl_seconds: int = Field(default=1800, ge=60)
 
+    # --- Alerts (R-5.6) -----------------------------------------------------
+    # Every rule has a warning and a critical threshold, evaluated over the
+    # persisted rows of the last ``alert_window_seconds``. Defaults and the
+    # reasoning are in docs/alerts.md.
+    alert_window_seconds: int = Field(default=3600, ge=300, le=7 * 86400)
+    # (charged + reserved) / limit. At 1.0 a new run is refused.
+    alert_budget_warn_ratio: float = Field(default=0.8, gt=0, le=1)
+    alert_budget_critical_ratio: float = Field(default=1.0, gt=0, le=1)
+    # failed / (succeeded + failed + interrupted); ignored below the minimum
+    # sample so one failure out of two runs does not page anybody.
+    alert_run_failure_warn_ratio: float = Field(default=0.2, gt=0, le=1)
+    alert_run_failure_critical_ratio: float = Field(default=0.5, gt=0, le=1)
+    alert_run_failure_min_runs: int = Field(default=5, ge=1)
+    # Runs whose worker lease expired. They are never replayed, so each one
+    # is a run somebody has to look at.
+    alert_run_interrupted_warn: int = Field(default=1, ge=1)
+    alert_run_interrupted_critical: int = Field(default=3, ge=1)
+    # Confirmation cards nobody answered in time / all cards of the window.
+    alert_confirmation_timeout_warn_ratio: float = Field(default=0.3, gt=0, le=1)
+    alert_confirmation_timeout_critical_ratio: float = Field(default=0.6, gt=0, le=1)
+    alert_confirmation_min_requests: int = Field(default=3, ge=1)
+    # Cards that never reached the user (the tool was denied instead).
+    alert_card_send_failed_warn: int = Field(default=1, ge=1)
+    alert_card_send_failed_critical: int = Field(default=5, ge=1)
+
     # --- Runtime ------------------------------------------------------------
     log_level: str = Field(default="info")
     environment: str = Field(default="development")
+
+    @model_validator(mode="after")
+    def _alert_thresholds_are_ordered(self) -> Settings:
+        pairs = (
+            ("alert_budget_warn_ratio", "alert_budget_critical_ratio"),
+            ("alert_run_failure_warn_ratio", "alert_run_failure_critical_ratio"),
+            ("alert_run_interrupted_warn", "alert_run_interrupted_critical"),
+            ("alert_confirmation_timeout_warn_ratio", "alert_confirmation_timeout_critical_ratio"),
+            ("alert_card_send_failed_warn", "alert_card_send_failed_critical"),
+        )
+        for warn, critical in pairs:
+            if getattr(self, warn) > getattr(self, critical):
+                raise ValueError(
+                    f"PLATFORM_{warn.upper()} ({getattr(self, warn)}) must not exceed "
+                    f"PLATFORM_{critical.upper()} ({getattr(self, critical)}): "
+                    "a warning that fires later than the critical one would never be seen"
+                )
+        return self
 
     @property
     def is_production(self) -> bool:

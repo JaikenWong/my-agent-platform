@@ -33,6 +33,25 @@ function canWriteCatalog() {
   return role === "owner" || role === "admin";
 }
 
+function canReviewSkills() {
+  // Approving, rejecting and rolling out a skill is owner only (catalog:review).
+  const role = (state.identity && state.identity.role) || "owner";
+  return role === "owner";
+}
+
+const SKILL_STATE_LABEL = { draft: "草稿", pending: "待审", approved: "已批准", rejected: "已拒绝" };
+const SKILL_STATE_BADGE = { draft: "draft", pending: "draft", approved: "published", rejected: "failed" };
+
+function skillUsable(item) {
+  return item.usable !== undefined ? item.usable : item.enabled !== false;
+}
+
+function rolloutText(rollout) {
+  if (!rollout) return "";
+  if (rollout.mode === "all") return "全部租户";
+  return rollout.tenants && rollout.tenants.length ? "本租户 + " + rollout.tenants.join(", ") : "仅本租户";
+}
+
 function headers(extra) {
   // The placeholder headers are only meaningful in the development mode.
   // With a real identity provider the session cookie decides who the caller
@@ -143,9 +162,10 @@ const VIEW_META = {
   lab: ["评测中心", "比较执行框架与沙箱的离线测试结果"],
   models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
   mcp: ["MCP 中心", "工具来源的注册与下发"],
-  skills: ["Skill 中心", "部署内技能的启用状态"],
+  skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
+  alerts: ["告警看板", "预算、run 失败、飞书确认与租约过期的告警规则和看板"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
   logs: ["日志", "独立于调用链的日志通道"],
 };
@@ -172,6 +192,7 @@ function switchView(view) {
   if (view === "skills") renderSkills();
   if (view === "knowledge") renderKnowledge();
   if (view === "channels") loadChannels();
+  if (view === "alerts") loadAlerts();
   if (view === "traces") loadTraces();
   if (view === "logs") loadLogs();
 }
@@ -364,12 +385,12 @@ function buildStepCapabilities(body) {
   }
   state.skills.forEach((item) => {
     const on = state.wizard.skills.has(item.name);
-    const usable = item.enabled !== false;
+    const usable = skillUsable(item);
     const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
     pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
     const text = el("div", "pick-text");
     text.appendChild(el("div", "pick-name", item.name));
-    text.appendChild(el("div", "pick-desc", usable ? (item.description || "") : (item.description || "") + "（已在 Skill 中心停用）"));
+    text.appendChild(el("div", "pick-desc", usable ? (item.description || "") : (item.description || "") + "（" + (item.blocked_reason || "已在 Skill 中心停用") + "）"));
     pick.appendChild(text);
     if (usable) {
       pick.onclick = () => {
@@ -759,6 +780,34 @@ function renderMcp() {
   });
 }
 
+async function skillAction(label, request) {
+  try {
+    await request();
+    toast(label);
+    await loadCatalogs(); renderSkills();
+  } catch (e) { toast("操作被拒绝: " + e.message, true); }
+}
+
+function parseRollout(text) {
+  const value = text.trim();
+  if (value.toLowerCase() === "all") return { mode: "all", tenants: [] };
+  return { mode: "tenants", tenants: value.split(/[,\s]+/).filter(Boolean) };
+}
+
+async function showSkillHistory(item, box) {
+  if (box.childNodes.length) { box.innerHTML = ""; return; }
+  try {
+    const out = await api("GET", "/platform/v1/catalog/skills/" + encodeURIComponent(item.name) + "/reviews");
+    const labels = { "skill.submit": "提交审核", "skill.approve": "批准", "skill.reject": "拒绝/撤销", "skill.rollout": "调整灰度", "skill.enable": "启用", "skill.disable": "停用" };
+    if (!out.events.length) box.appendChild(el("div", "hint", "还没有审核记录。"));
+    out.events.forEach((ev) => {
+      const d = ev.detail || {};
+      const extra = d.reason ? "：" + d.reason : (d.note ? "：" + d.note : (d.after ? "：" + rolloutText(d.after) : ""));
+      box.appendChild(el("div", "hint", (ev.at || "").slice(0, 16).replace("T", " ") + " · " + (ev.actor || "-") + " " + (labels[ev.action] || ev.action) + extra));
+    });
+  } catch (e) { toast("读取审核记录失败: " + e.message, true); }
+}
+
 function renderSkills() {
   const grid = $("skill-list");
   grid.innerHTML = "";
@@ -766,30 +815,102 @@ function renderSkills() {
     grid.appendChild(el("div", "hint", "部署里没有发现 skill。"));
     return;
   }
+  const base = "/platform/v1/catalog/skills/";
   state.skills.forEach((item) => {
+    const review = item.review;
+    const url = base + encodeURIComponent(item.name);
     const panel = el("div", "panel");
     const top = el("div", "panel-top");
     top.appendChild(el("div", "panel-icon", initials(item.name)));
     const names = el("div");
     names.appendChild(el("div", "panel-name", item.name));
-    names.appendChild(el("div", "panel-sub", item.enabled ? "enabled" : "disabled"));
+    names.appendChild(el("div", "panel-sub", (item.enabled ? "enabled" : "disabled") + (item.enabled && !skillUsable(item) ? " · 本租户不可用" : "")));
     top.appendChild(names);
     panel.appendChild(top);
     if (item.description) panel.appendChild(el("div", "panel-detail", item.description));
+
+    const meta = el("div", "panel-foot");
+    if (review) {
+      meta.appendChild(el("span", "badge " + SKILL_STATE_BADGE[review.state], SKILL_STATE_LABEL[review.state] || review.state));
+      if (review.state === "approved") meta.appendChild(el("span", "hint", "灰度：" + rolloutText(review.rollout)));
+    } else {
+      meta.appendChild(el("span", "badge archived", "未登记"));
+    }
+    panel.appendChild(meta);
+    if (review) {
+      let line = "";
+      if (review.state === "pending") line = "提交人 " + (review.submitted_by || "-") + "，等待 owner 审批";
+      else if (review.state === "rejected") line = "拒绝人 " + (review.reviewed_by || "-") + "：" + (review.reason || "未记录原因");
+      else if (review.state === "approved") line = review.legacy ? "存量 skill（审核功能上线前已启用，按已批准处理）" : "批准人 " + (review.reviewed_by || "-");
+      else line = "草稿，提交审核后才能启用";
+      panel.appendChild(el("div", "panel-detail", line));
+    } else {
+      panel.appendChild(el("div", "panel-detail", "部署自带，尚未纳入平台审核；提交审核后由 owner 批准。"));
+    }
+    if (item.blocked_reason && review && review.state === "approved") {
+      panel.appendChild(el("div", "panel-detail", item.blocked_reason));
+    }
+
+    const history = el("div");
     const foot = el("div", "panel-foot");
+    const state_ = review ? review.state : "none";
+    if (canWriteCatalog() && ["none", "draft", "rejected"].includes(state_)) {
+      const b = el("button", "link-btn", "提交审核");
+      b.onclick = () => {
+        if (item.enabled && !confirm("提交审核后，批准之前 " + item.name + " 会在部署里被停用，所有 Agent 暂时用不了它。继续？")) return;
+        skillAction(item.name + " 已提交审核（批准前已在部署里停用）", () => api("POST", url + "/submit", {}));
+      };
+      foot.appendChild(b);
+    }
+    if (canReviewSkills() && state_ === "pending") {
+      const ok = el("button", "link-btn", "批准");
+      ok.onclick = () => {
+        const text = prompt("灰度范围：填 all 表示全部租户；填租户 slug（逗号分隔）表示本租户 + 这些租户；留空表示仅本租户。", "");
+        if (text === null) return;
+        skillAction(item.name + " 已批准", () => api("POST", url + "/approve", { rollout: parseRollout(text) }));
+      };
+      foot.appendChild(ok);
+      const no = el("button", "link-btn danger", "拒绝");
+      no.onclick = () => {
+        const reason = prompt("拒绝原因（必填，提交人会看到）：");
+        if (reason === null) return;
+        if (!reason.trim()) { toast("拒绝必须写原因", true); return; }
+        skillAction(item.name + " 已拒绝", () => api("POST", url + "/reject", { reason: reason }));
+      };
+      foot.appendChild(no);
+    }
+    if (canReviewSkills() && state_ === "approved") {
+      const gray = el("button", "link-btn", "调整灰度");
+      gray.onclick = () => {
+        const text = prompt("灰度范围：填 all 表示全部租户；填租户 slug（逗号分隔）表示本租户 + 这些租户；留空表示仅本租户。", review.rollout.mode === "all" ? "all" : review.rollout.tenants.join(","));
+        if (text === null) return;
+        skillAction(item.name + " 灰度已更新（已发布的 Agent 重新发布后生效）", () => api("PUT", url + "/rollout", parseRollout(text)));
+      };
+      foot.appendChild(gray);
+      const revoke = el("button", "link-btn danger", "撤销批准");
+      revoke.onclick = () => {
+        const reason = prompt("撤销原因（必填，会写进审计）：");
+        if (reason === null) return;
+        if (!reason.trim()) { toast("撤销必须写原因", true); return; }
+        skillAction(item.name + " 已撤销批准", () => api("POST", url + "/reject", { reason: reason }));
+      };
+      foot.appendChild(revoke);
+    }
+    if (review) {
+      const h = el("button", "link-btn", "审核记录");
+      h.onclick = () => showSkillHistory(item, history);
+      foot.appendChild(h);
+    }
     const spacer = el("span");
     spacer.style.flex = "1";
     foot.appendChild(spacer);
-    const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
-    toggle.onclick = async () => {
-      try {
-        await api("PUT", "/platform/v1/catalog/skills/" + encodeURIComponent(item.name), { enabled: !item.enabled });
-        toast(item.name + " 已" + (item.enabled ? "停用" : "启用"));
-        await loadCatalogs(); renderSkills();
-      } catch (e) { toast("切换失败: " + e.message, true); }
-    };
-    foot.appendChild(toggle);
+    if (review && review.state === "approved") {
+      const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
+      toggle.onclick = () => skillAction(item.name + " 已" + (item.enabled ? "停用" : "启用"), () => api("PUT", url, { enabled: !item.enabled }));
+      foot.appendChild(toggle);
+    }
     panel.appendChild(foot);
+    panel.appendChild(history);
     grid.appendChild(panel);
   });
 }
@@ -853,6 +974,182 @@ function addKnowledgeForm() {
     toast("已登记: " + out.knowledge_base.name);
     await loadCatalogs(); renderKnowledge();
   });
+}
+
+/* ------------------------------ alerts (R-5.6) ------------------------------ */
+
+const ALERT_STATE_LABEL = { ok: "正常", warning: "警告", critical: "严重", no_data: "样本不足", disabled: "未启用" };
+const ALERT_STATE_BADGE = { ok: "ok", warning: "warn", critical: "err", no_data: "mute", disabled: "mute" };
+
+function alertValueText(item) {
+  if (item.value === null || item.value === undefined) return "—";
+  return item.unit === "ratio" ? (item.value * 100).toFixed(1) + "%" : String(item.value);
+}
+
+function alertThresholdText(item) {
+  const fmt = (n) => (item.unit === "ratio" ? (n * 100).toFixed(0) + "%" : String(n));
+  return "警告 ≥ " + fmt(item.thresholds.warning) + " · 严重 ≥ " + fmt(item.thresholds.critical);
+}
+
+function windowText(seconds) {
+  return seconds % 3600 === 0 ? seconds / 3600 + " 小时" : Math.round(seconds / 60) + " 分钟";
+}
+
+function renderAlertRules(alerts) {
+  const grid = $("alerts-rules");
+  grid.innerHTML = "";
+  alerts.forEach((item) => {
+    const panel = el("div", "panel alert-card " + (item.firing ? "firing " + item.state : ""));
+    const top = el("div", "panel-top");
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.title));
+    names.appendChild(el("div", "alert-thresholds", alertThresholdText(item)));
+    top.appendChild(names);
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    top.appendChild(spacer);
+    top.appendChild(el("span", "badge " + ALERT_STATE_BADGE[item.state], ALERT_STATE_LABEL[item.state] || item.state));
+    panel.appendChild(top);
+    panel.appendChild(el("div", "alert-value", alertValueText(item)));
+    panel.appendChild(el("div", "alert-msg", item.message));
+    if (item.examples && item.examples.length) {
+      const list = el("ul", "alert-examples");
+      item.examples.forEach((example) => {
+        const who = example.agent + (example.tool ? " · " + example.tool : "");
+        list.appendChild(el("li", "", who + "：" + example.reason));
+      });
+      panel.appendChild(list);
+    }
+    grid.appendChild(panel);
+  });
+}
+
+function renderAlertTimeline(runs, windowSeconds) {
+  const box = $("alerts-timeline");
+  box.innerHTML = "";
+  const buckets = runs.timeline || [];
+  const peak = Math.max(1, ...buckets.map((b) => b.succeeded + b.failed + b.interrupted));
+  const chart = el("div", "timeline");
+  const axis = el("div", "timeline-x");
+  buckets.forEach((bucket) => {
+    const total = bucket.succeeded + bucket.failed + bucket.interrupted;
+    const col = el("div", "timeline-col");
+    col.title = new Date(bucket.start).toLocaleTimeString() + "：成功 " + bucket.succeeded
+      + " / 失败 " + bucket.failed + " / interrupted " + bucket.interrupted;
+    const bar = el("div", "timeline-bar");
+    bar.style.height = (total / peak) * 100 + "%";
+    ["succeeded", "failed", "interrupted"].forEach((key) => {
+      if (!bucket[key]) return;
+      const seg = el("span", key);
+      seg.style.height = (bucket[key] / total) * 100 + "%";
+      bar.appendChild(seg);
+    });
+    col.appendChild(bar);
+    chart.appendChild(col);
+    axis.appendChild(el("span", "", new Date(bucket.start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
+  });
+  box.appendChild(chart);
+  box.appendChild(axis);
+  const legend = el("div", "timeline-legend");
+  [["succeeded", "#2fbf8f", "成功"], ["failed", "var(--danger)", "失败"], ["interrupted", "#e0a02b", "interrupted"]].forEach(([, color, label]) => {
+    const item = el("span", "", label);
+    const dot = el("i");
+    dot.style.background = color;
+    item.prepend(dot);
+    legend.appendChild(item);
+  });
+  legend.appendChild(el("span", "", "统计窗口 " + windowText(windowSeconds)
+    + (runs.timeline_truncated ? "（行数过多，图表为近似）" : "")));
+  box.appendChild(legend);
+}
+
+function kvRow(label, value) {
+  const row = el("div", "kv-row");
+  row.appendChild(el("span", "", label));
+  row.appendChild(el("b", "", value));
+  return row;
+}
+
+function renderAlertSide(board) {
+  const agents = $("alerts-agents");
+  agents.innerHTML = "";
+  const top = board.runs.top_failing_agents || [];
+  if (!top.length) agents.appendChild(el("div", "hint", "窗口内没有失败或 interrupted 的 run。"));
+  top.forEach((a) => {
+    agents.appendChild(kvRow(a.agent, "失败 " + a.failed + " · interrupted " + a.interrupted + " / 共 " + a.total));
+  });
+
+  const side = $("alerts-budget");
+  side.innerHTML = "";
+  const budget = board.budget || {};
+  if (budget.enabled) {
+    const state = board.alerts.find((a) => a.rule === "budget_usage");
+    const meter = el("div", "meter");
+    const fill = el("div", "meter-fill " + (state ? state.state : ""));
+    fill.style.width = Math.min(100, budget.ratio * 100) + "%";
+    meter.appendChild(fill);
+    side.appendChild(meter);
+    side.appendChild(kvRow("已结算 / 在途预留 / 额度",
+      formatTokens(budget.charged) + " / " + formatTokens(budget.reserved) + " / " + formatTokens(budget.limit)));
+    side.appendChild(kvRow("还能预留", formatTokens(budget.available)));
+  } else {
+    side.appendChild(el("div", "hint", "预算账本未启用（PLATFORM_DAILY_TOKEN_QUOTA=0）。"));
+  }
+  const conf = board.confirmations || {};
+  side.appendChild(kvRow("确认请求 / 超时 / 发送失败", conf.total + " / " + conf.timed_out + " / " + conf.send_failed));
+}
+
+async function loadAlerts() {
+  let board = null;
+  try {
+    board = await api("GET", "/platform/v1/alerts/dashboard");
+  } catch (e) {
+    toast("加载告警看板失败: " + e.message, true);
+    return;
+  }
+  state.alertBoard = board;
+  const badge = $("alerts-state");
+  badge.className = "badge " + ALERT_STATE_BADGE[board.state];
+  badge.textContent = ALERT_STATE_LABEL[board.state] || board.state;
+
+  const runs = board.runs;
+  const strip = $("alerts-stats");
+  const fragment = document.createDocumentFragment();
+  [
+    [String(board.alerts.filter((a) => a.firing).length), "触发中的告警"],
+    [String(runs.finished), "已结束 run（" + windowText(board.window_seconds) + "）"],
+    [runs.failure_rate === null ? "—" : (runs.failure_rate * 100).toFixed(1) + "%", "失败率"],
+    [String(runs.in_flight.queued + runs.in_flight.running), "在途 run"],
+    [board.budget.enabled ? (board.budget.ratio * 100).toFixed(0) + "%" : "—", "预算占用"],
+  ].forEach(([value, label]) => {
+    const box = el("div", "stat");
+    box.appendChild(el("div", "stat-value", value));
+    box.appendChild(el("div", "stat-label", label));
+    fragment.appendChild(box);
+  });
+  strip.replaceChildren(fragment);
+
+  renderAlertRules(board.alerts);
+  renderAlertTimeline(runs, board.window_seconds);
+  renderAlertSide(board);
+  renderAlertsCount(board.alerts);
+}
+
+function renderAlertsCount(alerts) {
+  const firing = alerts.filter((a) => a.firing);
+  const badge = $("alerts-count");
+  badge.hidden = firing.length === 0;
+  badge.textContent = String(firing.length);
+  badge.className = "rail-count" + (firing.some((a) => a.state === "critical") ? "" : " warn");
+}
+
+async function refreshAlertsCount() {
+  try {
+    const data = await api("GET", "/platform/v1/alerts");
+    renderAlertsCount(data.alerts);
+  } catch (e) {
+    $("alerts-count").hidden = true;
+  }
 }
 
 /* ------------------------------ traces ------------------------------ */
@@ -1185,6 +1482,7 @@ $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
 $("reload-traces").onclick = () => loadTraces();
+$("reload-alerts").onclick = () => loadAlerts();
 $("login-button") && ($("login-button").onclick = () => {
   window.location.href = "/platform/v1/auth/login";
 });
@@ -1271,7 +1569,12 @@ $("lab-file").onchange = importLab;
   const view = location.hash.slice(1);
   if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
   await Promise.all([loadCatalogs(),loadAgents()]);
-  if (!["lab","channels","logs","traces"].includes(state.view)) switchView(state.view);
+  if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);
+  refreshAlertsCount();
+  setInterval(() => {
+    if (document.hidden) return;
+    if (state.view === "alerts") loadAlerts(); else refreshAlertsCount();
+  }, 30000);
   setInterval(() => { if (state.view === "agents" && !document.hidden) renderStats(); }, 20000);
 })();
 
@@ -1287,10 +1590,10 @@ function effectiveBinding(definition) {
         return row && row.enabled !== false;
       });
   const skills = wantedSkills === null
-    ? state.skills.filter((s) => s.enabled !== false).map((s) => s.name)
+    ? state.skills.filter(skillUsable).map((s) => s.name)
     : wantedSkills.filter((name) => {
         const row = state.skills.find((s) => s.name === name);
-        return row && row.enabled !== false;
+        return row && skillUsable(row);
       });
   const wantedKnowledge = (definition.knowledge && definition.knowledge.bases) || null;
   const knowledge = wantedKnowledge === null
@@ -1351,14 +1654,14 @@ function openBindingEditor(agent) {
     const skillList = el("div", "pick-list");
     skillList.id = "edit-skill-picks";
     state.skills.forEach((item) => {
-      const usable = item.enabled !== false;
+      const usable = skillUsable(item);
       const on = chosenSkills.has(item.name);
       const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
       pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
       const text = el("div", "pick-text");
       text.appendChild(el("div", "pick-name", item.name));
       text.appendChild(el("div", "pick-desc",
-        usable ? (item.description || "") : "已在 Skill 中心停用"));
+        usable ? (item.description || "") : (item.blocked_reason || "已在 Skill 中心停用")));
       pick.appendChild(text);
       if (usable) {
         pick.onclick = () => {

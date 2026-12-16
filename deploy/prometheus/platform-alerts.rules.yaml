@@ -1,0 +1,127 @@
+# Prometheus alerting rules for the platform (R-5.6).
+#
+# The thresholds are NOT in this file. The control plane evaluates its rules
+# from persisted rows against PLATFORM_ALERT_* (defaults in docs/alerts.md) and
+# exports the result on /platform/v1/metrics as platform_alert_level
+# (0 ok, 1 warning, 2 critical). Prometheus only turns a level into a page, so
+# the console, the API and Prometheus always agree and a threshold changes in
+# one place.
+#
+# `tenant` is a target label: /platform/v1/metrics is tenant-scoped, so scrape
+# one job (or one target) per tenant and set `tenant` there. See docs/alerts.md.
+#
+# Check before deploying:  promtool check rules platform-alerts.rules.yaml
+groups:
+  - name: platform-alerts
+    rules:
+      - alert: PlatformBudgetWarning
+        expr: platform_alert_level{rule="budget_usage"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          rule: budget_usage
+        annotations:
+          summary: "预算接近 / 耗尽（warning）"
+          description: "{{ $labels.tenant }} 的 token 预算占用（已结算 + 在途预留）/ 额度已越过预警线。 先看 GET /platform/v1/usage/reservations 里每笔的 outcome / reason；再决定是否调 PLATFORM_DAILY_TOKEN_QUOTA。"
+          runbook: docs/alerts.md
+      - alert: PlatformBudgetCritical
+        expr: platform_alert_level{rule="budget_usage"} == 2
+        for: 2m
+        labels:
+          severity: critical
+          rule: budget_usage
+        annotations:
+          summary: "预算接近 / 耗尽（critical）"
+          description: "新 run 将被 429 拒绝：{{ $labels.tenant }} 的 token 预算已用尽（已结算 + 在途预留 ≥ 额度）。 先看 GET /platform/v1/usage/reservations 里每笔的 outcome / reason；再决定是否调 PLATFORM_DAILY_TOKEN_QUOTA。"
+          runbook: docs/alerts.md
+      - alert: PlatformRunFailureRateWarning
+        expr: platform_alert_level{rule="run_failure_rate"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          rule: run_failure_rate
+        annotations:
+          summary: "run 失败率（warning）"
+          description: "{{ $labels.tenant }} 最近窗口内 run 失败率偏高。 GET /platform/v1/alerts 的 examples 里有最近几个失败 run 的原因；控制台「告警看板」同源。"
+          runbook: docs/alerts.md
+      - alert: PlatformRunFailureRateCritical
+        expr: platform_alert_level{rule="run_failure_rate"} == 2
+        for: 2m
+        labels:
+          severity: critical
+          rule: run_failure_rate
+        annotations:
+          summary: "run 失败率（critical）"
+          description: "{{ $labels.tenant }} 最近窗口内一半以上的 run 失败。 GET /platform/v1/alerts 的 examples 里有最近几个失败 run 的原因；控制台「告警看板」同源。"
+          runbook: docs/alerts.md
+      - alert: PlatformRunInterruptedWarning
+        expr: platform_alert_level{rule="run_interrupted"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          rule: run_interrupted
+        annotations:
+          summary: "租约过期 interrupted（warning）"
+          description: "{{ $labels.tenant }} 有 run 因 worker 租约过期被标记 interrupted。 interrupted 的 run 不会自动重放（副作用可能已发生），需要人确认后手动重跑；先查控制面 Pod 是否在重启。"
+          runbook: docs/alerts.md
+      - alert: PlatformRunInterruptedCritical
+        expr: platform_alert_level{rule="run_interrupted"} == 2
+        for: 2m
+        labels:
+          severity: critical
+          rule: run_interrupted
+        annotations:
+          summary: "租约过期 interrupted（critical）"
+          description: "{{ $labels.tenant }} 多个 run 因租约过期 interrupted（worker 反复异常退出？）。 interrupted 的 run 不会自动重放（副作用可能已发生），需要人确认后手动重跑；先查控制面 Pod 是否在重启。"
+          runbook: docs/alerts.md
+      - alert: PlatformConfirmationTimeoutRateWarning
+        expr: platform_alert_level{rule="confirmation_timeout_rate"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          rule: confirmation_timeout_rate
+        annotations:
+          summary: "飞书确认超时率（warning）"
+          description: "{{ $labels.tenant }} 的工具确认卡片超时未答复的比例偏高。 检查卡片是否被原发言人看到；超时（默认 30s）是否对该场景过短。"
+          runbook: docs/alerts.md
+      - alert: PlatformConfirmationTimeoutRateCritical
+        expr: platform_alert_level{rule="confirmation_timeout_rate"} == 2
+        for: 2m
+        labels:
+          severity: critical
+          rule: confirmation_timeout_rate
+        annotations:
+          summary: "飞书确认超时率（critical）"
+          description: "{{ $labels.tenant }} 的大部分确认卡片超时未答复，工具调用都被拒绝了。 检查卡片是否被原发言人看到；超时（默认 30s）是否对该场景过短。"
+          runbook: docs/alerts.md
+      - alert: PlatformConfirmationCardSendFailedWarning
+        expr: platform_alert_level{rule="confirmation_card_send_failed"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          rule: confirmation_card_send_failed
+        annotations:
+          summary: "飞书确认卡片发送失败（warning）"
+          description: "{{ $labels.tenant }} 有确认卡片没能送达，对应工具调用已被拒绝。 原因在 GET /platform/v1/alerts 的 examples（渠道未配置 / 飞书拒绝 / 超过 PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS）。"
+          runbook: docs/alerts.md
+      - alert: PlatformConfirmationCardSendFailedCritical
+        expr: platform_alert_level{rule="confirmation_card_send_failed"} == 2
+        for: 2m
+        labels:
+          severity: critical
+          rule: confirmation_card_send_failed
+        annotations:
+          summary: "飞书确认卡片发送失败（critical）"
+          description: "{{ $labels.tenant }} 反复出现确认卡片发送失败。 原因在 GET /platform/v1/alerts 的 examples（渠道未配置 / 飞书拒绝 / 超过 PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS）。"
+          runbook: docs/alerts.md
+      # The alert metrics disappear when the scrape fails or the identity the
+      # scraper uses is refused, which would otherwise look like "all quiet".
+      - alert: PlatformAlertMetricsMissing
+        expr: absent(platform_alert_level)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "平台告警指标缺失"
+          description: "10 分钟内没有抓到 platform_alert_level：检查抓取目标、鉴权（401/403）与控制面是否存活。"
+          runbook: docs/alerts.md

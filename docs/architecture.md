@@ -164,7 +164,7 @@ stateDiagram-v2
 **路径 B**：中间件 `interrupt()`，run 进入 `paused`（释放 worker 与租约、预留保留）；原发言人点击或超时后
 run 回到队列，用 `command.resume` 在**同一线程的检查点**继续，工具在原位置执行或带着拒绝原因返回。
 **路径 A**（`mode: refuse`，或中间件不能 interrupt 时的自动退回）：本轮 ToolMessage 拒绝，点完另开一轮。
-详见 [§7.3](#73-工具二次确认飞书路径-a--路径-b) 与 [adr/0011](adr/0011-飞书确认路径B暂停恢复.md)。
+详见 [§7.3](#73-工具二次确认飞书路径-a--路径-b) 与 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md)。
 
 ```mermaid
 stateDiagram-v2
@@ -480,6 +480,27 @@ sequenceDiagram
   `contracts/skill_review/*` 可参考），发布后写入 `extensions_config.json` 的 `skills`。
 - Agent 维度用 `AgentConfig.skills` 白名单收敛。
 
+**审核态与灰度（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）**
+
+```mermaid
+flowchart LR
+  D["draft"] -->|submit| P["pending"]
+  P -->|"approve（owner ≠ 提交人）"| A["approved"]
+  P -->|"reject + 原因"| R["rejected"]
+  A -->|"reject = 撤销"| R
+  R -->|submit| P
+  A --> G{"灰度：all / 所属租户 + 名单"}
+  G -->|"覆盖本租户 且 enabled"| Open["部署开关 on · 可进白名单与投影"]
+  G -->|否| Hidden["对该租户阻止（可读原因）"]
+```
+
+- 未批准的 skill 过三道门：部署开关（`sync_skills` 只对「已批准且 enabled」推 on）、
+  发布校验（`check_bindings`，409）、投影（`_project_skills`，最后一道）。判定全部从
+  `skill_catalog` 落库数据现算，多副本一致。
+- 部署开关是全局的，租户差异靠白名单；「继承默认」的 Agent 在存在对本租户隐藏的已开 skill 时，
+  投影会写成显式列表。
+- 审计：每个动作一条 `audit_logs`（`resource_type=skill`），`GET /catalog/skills/{name}/reviews` 读回。
+
 ### 6.3 内置工具
 
 用 `AgentConfig.tool_groups` 白名单选择。平台需暴露「有哪些工具组」给用户选——
@@ -724,7 +745,7 @@ sequenceDiagram
 `/platform/v1/confirmations*`（路径 B 没有新增对外路径：check / 点击回调 / 控制台读写都沿用现有路径，
 `roles.py` 无新权限）。
 
-已知限制（详见 [adr/0011](adr/0011-飞书确认路径B暂停恢复.md)）：多副本 Gateway 且检查点不共享时 resume 未验证；
+已知限制（详见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md)）：多副本 Gateway 且检查点不共享时 resume 未验证；
 子 Agent 内的工具走路径 A；暂停期间 Gateway 重启取决于上游 checkpointer 是否持久化。
 
 需求编号 [R-8.12](requirements.md)；交接备注见 [handover.md](handover.md) §5。
@@ -936,6 +957,9 @@ platform_tokens_total{direction}    token 汇总
 platform_usage_records_total        用量记录数
 platform_usage_cost_total           累计成本
 ```
+
+另有 R-5.6 的告警指标 `platform_alert_level{rule}` / `platform_alert_value{rule}` /
+`platform_alert_threshold{rule,level}`（规则、阈值与默认值见 [alerts.md](alerts.md)）。
 
 指标**全部从落库的 span 与用量记录算出来**，不依赖进程内的计数器：
 多副本口径一致，重启后不丢。指标按租户统计，抓取时带上

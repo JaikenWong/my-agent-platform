@@ -29,6 +29,7 @@
       <button class="rail-item" data-view="knowledge">知识库</button>
       <button class="rail-item" data-view="channels">渠道</button>
       <div class="rail-group">监控与运维</div>
+      <button class="rail-item" data-view="alerts">告警看板<span class="rail-count" id="alerts-count" hidden></span></button>
       <button class="rail-item" data-view="traces">可观测性</button>
       <button class="rail-item" data-view="logs">日志</button>
     </nav>
@@ -125,7 +126,7 @@
       <!-- Skill 中心 -->
       <section class="view hidden" id="view-skills">
         <div class="filter-bar">
-          <span class="hint">Skill 内容由部署提供，平台管理启用状态。</span>
+          <span class="hint">Skill 内容由部署提供；平台管理审核（草稿 → 待审 → 已批准 / 已拒绝）、灰度范围与启用状态，未批准的 skill 不会进入 Agent。</span>
           <span class="spacer"></span>
           <button class="btn" id="sync-skills">同步到 DeerFlow</button>
         </div>
@@ -172,6 +173,25 @@
         </div>
         <div class="stat-strip" id="log-stats"></div>
         <div class="panel-grid" id="log-list"></div>
+      </section>
+
+      <!-- 告警看板 -->
+      <section class="view hidden" id="view-alerts">
+        <div class="filter-bar">
+          <span class="hint" id="alerts-hint">规则全部从落库数据实时计算（run、确认记录、预算账本），多副本结果一致。</span>
+          <span class="spacer"></span>
+          <span class="badge ok" id="alerts-state">-</span>
+          <button class="btn" id="reload-alerts">刷新</button>
+        </div>
+        <div class="stat-strip" id="alerts-stats"></div>
+        <h3 class="board-title">告警规则</h3>
+        <div class="panel-grid" id="alerts-rules"></div>
+        <h3 class="board-title">run 结果（按时间）</h3>
+        <div class="panel board-panel" id="alerts-timeline"></div>
+        <div class="panel-grid board-split">
+          <div class="panel board-panel"><h3 class="board-title">失败最多的 Agent</h3><div id="alerts-agents"></div></div>
+          <div class="panel board-panel"><h3 class="board-title">预算与确认</h3><div id="alerts-budget"></div></div>
+        </div>
       </section>
 
       <!-- 可观测性 -->

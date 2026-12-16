@@ -8,6 +8,7 @@
 | 你想知道 | 看这篇 |
 | --- | --- |
 | **整体长什么样** | [architecture.html](architecture.html)（图文版，浏览器直接打开） |
+| **告警规则、默认阈值、怎么对接 Prometheus** | [alerts.md](alerts.md) |
 | **要做哪些功能、做到没有** | [requirements.md](requirements.md)（含能力状态图） |
 | **为什么这么设计** | [architecture.md](architecture.md)（含 Mermaid 拓扑 / 链路 / 二次确认） |
 | **飞书工具二次确认** | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp) · [handover.md §5](handover.md) |
@@ -90,7 +91,7 @@ scripts/                构建 / 下发 / 验证脚本
 - 渠道：飞书事件 -> 平台验签 -> 绑定路由 -> DeerFlow 真实运行 -> 回包，全程实测；
   无签名/错签名 401、重复事件不重复回包、未绑定给提示
 - 二次确认：路径 A（`confirmation` + `PlatformConfirmMiddleware` + 飞书卡片 + digest 锁定另开一轮，后备）与
-  路径 B（同一个 run 暂停 / 恢复，默认，[ADR-0011](adr/0011-飞书确认路径B暂停恢复.md)）已实现，控制台可编辑；集群实测未做
+  路径 B（同一个 run 暂停 / 恢复，默认，[ADR-0012](adr/0012-飞书确认路径B暂停恢复.md)）已实现，控制台可编辑；集群实测未做
 - 灰度：canary 切流 100-0 / 90-10 / 0-100 / 回滚四档实测
 - 执行面：run 的时限与 CRUD 分开（30s / 600s），长任务不再"平台先放弃、网关继续烧"
 - 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）
@@ -102,4 +103,4 @@ scripts/                构建 / 下发 / 验证脚本
 - 执行面：`run_events` 按 run 连续编号，`GET /runs/{id}/events?after=<seq>` 按水位续拉；
   集群实测 seq 1→2→3、`after=1` 得 [2,3]、`limit=1` 逐页翻完
 - 目录生效：`GET /catalog/verify` 读回三个目录比对，集群实测「干净→注入不一致→`enabled_mismatch`→还原」
-- 单测：控制面 291 个（另有 4 个需要 Postgres 的并发用例，设 `PLATFORM_TEST_DATABASE_URL` 后跑，合计 295）；中间件 13 个
+- 单测：控制面 376 个（另有 4 个需要 Postgres 的并发用例，设 `PLATFORM_TEST_DATABASE_URL` 后跑，合计 380）；中间件 13 个

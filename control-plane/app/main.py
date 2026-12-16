@@ -17,6 +17,7 @@ from app.config import settings
 from app.middleware import TraceMiddleware
 from app.services.budget import BudgetError, BudgetExceeded
 from app.routers import agents as agents_router
+from app.routers import alerts as alerts_router
 from app.routers import auth as auth_router
 from app.routers import audit as audit_router
 from app.routers import catalog as catalog_router
@@ -161,6 +162,7 @@ async def _budget_refusal(_: Request, exc: BudgetError) -> JSONResponse:
 
 
 app.include_router(agents_router.router)
+app.include_router(alerts_router.router)
 app.include_router(auth_router.router)
 app.include_router(audit_router.router)
 app.include_router(catalog_router.router)

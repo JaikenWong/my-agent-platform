@@ -99,6 +99,7 @@ want console-lab && shoot console-lab "view=lab"
 want console-agent-drawer && shoot console-agent-drawer "view=agents&open=${SHOT_OPEN:-}"
 want console-channels && shoot console-channels "view=channels"
 want console-traces && shoot console-traces "view=traces"
+want console-alerts && shoot console-alerts "view=alerts"
 want console-knowledge && shoot console-knowledge "view=knowledge"
 want console-models && shoot console-models "view=models"
 
