@@ -64,9 +64,9 @@ flowchart TB
     R812["R-8.12 二次确认路径 A"]
     R45["R-4.5 沙箱网络"]
     R97["R-9.7 digest 固定"]
+    R94["R-9.4 预算预留（run 级）"]
   end
   subgraph planned["规划中"]
-    R94["R-9.4/9.5 预算预留"]
     R72["R-7.2 A2A"]
     R29["R-2.9 Skill 审批"]
     R102["R-10.2/10.3 真评测"]
@@ -167,7 +167,7 @@ flowchart TB
 | R-8.9 | 控制台能管理渠道 | 「渠道」页：状态、绑定 CRUD、已发现的会话 | 已完成 |
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
-| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py`；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去（渠道未配 / 超时 / 被拒）时该次工具调用直接 `deny`，行落 `send_failed` + `card_error` 可在确认记录里查 | 部分（MVP + 控制台编辑 + 发送失败即拒绝已实现；路径 B 未做） |
+| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py`；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去（渠道未配 / 超时 / 被拒）时该次工具调用直接 `deny`，行落 `send_failed` + `card_error` 可在确认记录里查。与预算兼容（R-9.4）：路径 A 的后续一轮是独立 run，自己预留自己结算；预算拒绝只拦后续一轮，决定照记，并在会话里说明原因；路径 B 暂停态调 `budget.hold`，不写用量、不结算，终态时才结算一次（`test_budget.py::test_a_paused_run_keeps_its_reservation_and_records_no_usage`） | 部分（MVP + 控制台编辑 + 发送失败即拒绝已实现；路径 B 未做） |
 
 R-8.12 路径 A（已合 PR #1）对照图；设计细节见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)：
 
@@ -194,8 +194,8 @@ flowchart TD
 | R-9.1 | run 的时限与 CRUD 的时限分开 | `deerflow_run_timeout_seconds`（默认 600s）+ `test_deerflow_client.py` | 已完成 |
 | R-9.2 | 长任务不绑 HTTP 生命周期（接收 / 执行 / 订阅三段分离） | 请求只写 run 就返回，worker 领取执行；`run_events` 按 run 连续编号，`GET /agents/{name}/runs/{id}/events?after=<seq>` 按水位续拉（集群实测：seq 1→2→3、after=1 得 [2,3]、limit=1 逐页翻完）（[adr/0008](adr/0008-执行面三段分离.md)） | 已完成 |
 | R-9.3 | 未知结果不自动重放副作用 | 租约过期 → `interrupted`，不自动重跑；实测记录见 runbook 第 15 节 | 已完成 |
-| R-9.4 | 预算先预留后结算，数据库提交成功才下发 cap | 预留 → 结算模型 + 三态结算矩阵 | 规划中（[adr/0009](adr/0009-预算预留结算.md)） |
-| R-9.5 | `charged` 与 `reserved` 分列统计 | 两列分开，对外透出两个数 | 规划中（随 R-9.4） |
+| R-9.4 | 预算先预留后结算：run 提交前预留额度，终态按实际结算并返还差额；失败 / 中断 / 超时回补预留；控制面不可达有明确策略 | `services/budget.py` + `budget_reservations`：预留与 run 行同一事务（无额度 → 429、不落 run；账本不可用 → 503，准入 fail-closed）；结算矩阵 released / settled / forfeited，幂等、租户级 advisory lock；`reap` 兜底漏网预留；暂停态（R-8.12 路径 B）`hold` 不记用量；网关中间件 429 带 reason、`fail_open` 策略可读。验收：`tests/test_budget.py`（51 项，含结算矩阵 / 幂等 / worker 与 reaper 路径）、`tests/test_budget_postgres.py`（真并发，需 `PLATFORM_TEST_DATABASE_URL`）、`extensions/platform-middlewares/tests/test_quota.py` | 部分（run 级已实现；cap 下发 SDK、模型调用层占用未做，见 [adr/0009](adr/0009-预算预留结算.md)「实现状态」） |
+| R-9.5 | `charged` 与 `reserved` 分列统计 | `GET /usage`、`GET /quota/{user}`、`/metrics` 的 `platform_budget_tokens{kind}` 都分开给出 `charged` / `reserved` / `available`；`GET /usage/reservations` 列出每笔预留及结算原因；全部从落库行算，多副本一致 | 已完成 |
 | R-9.6 | 发布物有不可变身份 | 镜像带 `v<日期>-<sha>` 版本 tag | 已完成 |
 | R-9.7 | 清单按 digest 固定，回滚拿得回旧版本 | `scripts/k8s-pin-digests.py --check/--write` | 部分（机制就绪，等镜像进仓库） |
 | R-9.8 | 发布以成功回执为准 | `make k8s-up` + `make k8s-verify` 的矩阵 | 已完成 |

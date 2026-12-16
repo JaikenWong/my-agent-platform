@@ -26,12 +26,12 @@ from app.config import settings
 from app.deerflow.client import DeerFlowClient
 from app.logs import event, log_context
 from app.models import PlatformRun
+from app.services import budget
 from app.services import runs as run_service
 from app.services.channels import update_binding_thread
 from app.services.tenants import resolve_tenant_slug
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tracing import collect_run_trace
-from app.services.usage import record_run_usage
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,13 @@ async def execute_run(
             await run_service.append_event(
                 session, run, run_service.EVENT_STARTED, lease_owner=run.lease_owner
             )
+            budget_key = budget.run_key(run.id)
+            await budget.begin_dispatch(
+                session,
+                tenant_id=run.tenant_id,
+                key=budget_key,
+                thread_id=run.thread_id,
+            )
             try:
                 outcome = await run_conversation(
                     client,
@@ -91,17 +98,33 @@ async def execute_run(
             except ConversationError as exc:
                 logger.warning("run %s failed: %s", run.id, exc)
                 event(logger, "run.failed", run=str(run.id), error=str(exc), level=logging.WARNING)
+                # Settled in the transaction that marks the run failed: an
+                # undispatched failure returns the cap, a dispatched one is
+                # charged what it used (or the whole cap when unreadable).
+                await budget.settle_conversation(
+                    session,
+                    client=client,
+                    tenant_id=run.tenant_id,
+                    agent_id=run.agent_id,
+                    key=budget_key,
+                    thread_id=exc.thread_id or run.thread_id,
+                    dispatched=exc.dispatched,
+                    failed=True,
+                    reason=str(exc)[:500],
+                )
                 await run_service.mark_failed(session, run, error=str(exc))
                 return
 
             thread_id = outcome.get("thread_id")
-            await record_run_usage(
+            await budget.settle_conversation(
                 session,
                 client=client,
                 tenant_id=run.tenant_id,
                 agent_id=run.agent_id,
+                key=budget_key,
                 thread_id=thread_id,
             )
+            await session.commit()
             if run.trace_id:
                 await collect_run_trace(
                     session,
@@ -200,6 +223,9 @@ async def worker_loop(
                     reaped = await run_service.reap_expired(session)
                     if reaped:
                         logger.warning("%d run(s) were interrupted because their lease expired", reaped)
+                    healed = await budget.reap(session)
+                    if healed:
+                        logger.warning("%d budget reservation(s) outlived their run and were settled", healed)
                 await asyncio.sleep(poll)
         except asyncio.CancelledError:
             logger.info("the run worker %s stopped", name)

@@ -416,23 +416,42 @@ DeerFlow 通过 LangChain 类路径接厂商，`use` 字段格式为 `module.pat
   `hard_stop_threshold`）在 harness 层熔断；平台另在租户中间件里做**集群级**计量与拒流。
 - 两者分工：DeerFlow 管「单次运行别烧穿」，平台管「租户别把集群烧穿」。
 
-### 5.4 配额的两段式与它的软限制
+### 5.4 配额：预留 → 结算（run 级，2026-12-16 起）
 
-平台的配额现在是**两截**的，中间没有"占住额度"这一步：
+配额分**准入**与**在途**两道，中间用预留账本连起来（[adr/0009](adr/0009-预算预留结算.md)）：
 
-| 时机 | 做什么 | 谁做 |
+```mermaid
+sequenceDiagram
+  participant C as 调用方（API / 渠道 / 确认后续）
+  participant CP as 控制面（Postgres 账本）
+  participant W as worker
+  participant GW as 网关 + quota 中间件
+  C->>CP: 提交 run
+  CP->>CP: 租户锁 → 算 available → 预留 cap（与 run 行同一事务）
+  alt 无额度 / 账本不可用
+    CP-->>C: 429 / 503（写明谁拒绝、为什么），不落 run
+  else 预留成功
+    CP-->>C: 202 run_id
+    W->>CP: 领取 → 标记已派发（记 thread 基线）
+    W->>GW: 跑 run
+    GW->>CP: 每次模型调用前 GET /quota（已确认消耗用尽 → 429 + reason）
+    W->>CP: 终态：用量快照 + 结算（同一事务）
+  end
+```
+
+| 数 | 含义 | 来源 |
 | --- | --- | --- |
-| 调用前 | 判定租户还有没有余量 | 网关里的平台中间件（`platform_middlewares/quota.py`） |
-| 调用后 | 回读 `get_thread_token_usage`，落一条按 thread 累计的快照 | 控制面 |
+| `charged` | 已确认消耗 | 窗口内 `usage_records` + 窗口内 `forfeited` 预留的整笔 cap |
+| `reserved` | 已占未结算 | `budget_reservations` 里 `state = reserved` 的 cap |
+| `available` | 新 run 还能预留多少 | `limit - charged - reserved` |
 
-所以今天它是**软限制**：判定通过之后，一次长任务仍可能把配额跑穿；
-中间件默认 **fail-open**（控制面不可达时放行，避免控制面故障拖垮所有租户），
-故障期间也就没有保护。
+全部从落库行一条语句读出，多副本一致；`GET /usage` / `GET /quota/{user}` / `/metrics` 分列透出。
+结算矩阵：派发前失败 → 释放；终态且用量可读（失败 / 超时也算）→ 按实际，差额返还；
+派发后结果未知（用量不可读、worker 死亡）→ 扣满 cap；暂停态（R-8.12 路径 B）→ 保持预留、不记用量。
 
-目标形态是**预留 → 结算**：`Reserve` 在事务里锁账本、算出可用额度、
-**数据库提交成功后**才把 cap 下发给 SDK；`Settle` 用实际用量替换 cap 并返还差额，
-派发后结果未知的按满额扣除；`charged`（已确认消耗）与 `reserved`（已占未结算）分列统计。
-详见 [adr/0009](adr/0009-预算预留结算.md)。
+控制面不可达时：**准入 fail-closed**（没有预留就没有 run，503），**在途**由中间件 `fail_open` 决定，
+默认放行（run 已持有预留，抖动不该腰斩在途任务）；两者的提示都写明「谁拒绝 / 策略是什么」。
+尚未做：cap 下发 DeerFlow（上游「按 run 覆盖 cap」契约未核验）、模型调用层占用。
 
 ## 6. MCP / Skill / 工具接入
 
@@ -1003,8 +1022,8 @@ Loki 单机模式（filesystem storage），保留 7 天，压缩与保留策略
 - **Token 用量**：`token_usage.enabled` 打开后 DeerFlow 记录每次调用的
   in/out/total；配合 `pricing`（每百万 token 单价、统一币种）算真实成本。
   平台按租户聚合。
-- **配额熔断**：平台中间件在模型调用前检查租户配额，超限直接拒绝并给出可读原因，
-  而不是等 DeerFlow 的 `hard_stop_threshold` 在运行中途掐断。
+- **配额**：run 提交前预留、终态按实际结算（见 §5.4）；平台中间件在模型调用前再检查一次已确认消耗，
+  用尽直接拒绝并给出可读原因，而不是等 DeerFlow 的 `hard_stop_threshold` 在运行中途掐断。
 - **审计**：Agent 定义变更、发布、MCP 注册变更、模型目录变更、凭据读取，全部留痕。
 
 ## 11. 安全基线
@@ -1048,5 +1067,5 @@ DeerFlow 官方安全声明的核心是「默认按本机可信环境设计」�
 | 上游 API 变更（DeerFlow 迭代快） | 中 | control-plane 侧封一个 DeerFlow client 适配层，变更只落在这一层；契约测试锁住关键接口 |
 | 平台自研部分膨胀 | 中 | 严守「不自建编排引擎」边界；新增能力优先找 DeerFlow 现有扩展点 |
 | 执行与 HTTP 生命周期绑定 | 高 | 长任务会丢结果、丢用量；浏览器关掉就没了。目标形态见 [adr/0008](adr/0008-执行面三段分离.md) |
-| 配额是软限制（判定与记账之间没有预留） | 中 | 一次长任务可能跑穿配额；控制面故障期间 fail-open 无保护。目标形态见 [adr/0009](adr/0009-预算预留结算.md) |
+| 配额 cap 只是占位，未下发到 DeerFlow 做硬熔断 | 低 | 单个 run 可以超出自己的 cap（按实际结算、预留行留痕），但新 run 的准入已按 `reserved` 扣减，不会被并发放大。见 [adr/0009](adr/0009-预算预留结算.md)「实现状态」 |
 | 镜像用可变 tag，回滚拿不回旧版本 | 中 | 版本 tag 已经就位；digest 固定等镜像进仓库。见 [adr/0010](adr/0010-不可变镜像与回滚分面.md) |

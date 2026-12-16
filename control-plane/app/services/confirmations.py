@@ -31,6 +31,7 @@ from app.schemas import (
     ConfirmationConfig,
     ConfirmationPolicy,
 )
+from app.services import budget
 from app.services import runs as run_service
 
 logger = logging.getLogger(__name__)
@@ -279,7 +280,22 @@ async def decide_from_card(
     pending.decided_by = operator_user_id
     await session.commit()
 
-    follow_up = await _queue_follow_up(session, pending=pending, decision=normalised)
+    refused: str | None = None
+    try:
+        follow_up = await _queue_follow_up(session, pending=pending, decision=normalised)
+    except budget.BudgetError as exc:
+        # The decision stands; only the extra turn is refused, and the notice
+        # below says so instead of promising a run that will not happen.
+        follow_up = None
+        refused = str(exc)
+        logger.warning("confirmation %s: the follow-up run was refused: %s", pending.id, exc)
+        event(
+            logger,
+            "confirmation.follow_up_refused",
+            level=logging.WARNING,
+            confirmation=str(pending.id),
+            reason=refused,
+        )
     if follow_up is not None:
         pending.follow_up_run_id = follow_up.id
         await session.commit()
@@ -294,6 +310,7 @@ async def decide_from_card(
             "args_digest": pending.args_digest,
             "operator": operator_user_id,
             "follow_up_run_id": str(follow_up.id) if follow_up else None,
+            "follow_up_refused": refused,
         },
     )
     event(
@@ -306,11 +323,12 @@ async def decide_from_card(
 
     # Best-effort notice in the chat when we have an adapter (card toast is primary).
     if adapter is not None and pending.source_message_id:
-        notice = (
-            f"已批准执行工具 {pending.tool_name}（参数已锁定，将再跑一轮）。"
-            if normalised == "approve"
-            else f"已拒绝执行工具 {pending.tool_name}。Agent 会继续说明原因。"
-        )
+        if refused:
+            notice = f"已记录你对工具 {pending.tool_name} 的决定，但后续一轮没有被执行：{refused}"
+        elif normalised == "approve":
+            notice = f"已批准执行工具 {pending.tool_name}（参数已锁定，将再跑一轮）。"
+        else:
+            notice = f"已拒绝执行工具 {pending.tool_name}。Agent 会继续说明原因。"
         try:
             message = InboundMessage(
                 channel=pending.channel,
@@ -326,7 +344,14 @@ async def decide_from_card(
             logger.warning("confirmation notice reply failed", exc_info=True)
 
     toast = "已批准，将再跑一轮" if normalised == "approve" else "已拒绝"
-    return {"ok": True, "toast": toast, "toast_type": "success", "status": pending.status}
+    if refused:
+        toast = "已记录决定，但预算检查未通过，后续一轮未执行"
+    return {
+        "ok": True,
+        "toast": toast,
+        "toast_type": "warning" if refused else "success",
+        "status": pending.status,
+    }
 
 
 async def _queue_follow_up(

@@ -70,6 +70,8 @@ spec:
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
+              # Also covers /platform/v1/usage/reservations (the budget
+              # ledger the console can show next to charged / reserved).
               - "/platform/v1/usage*"
               # The log lane is a second surface next to the traces, and
               # the console shows it beside them. Its prefix has to be

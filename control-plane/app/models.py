@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -109,6 +109,48 @@ class UsageRecord(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost: Mapped[float | None] = mapped_column(Float)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+class BudgetReservation(Base):
+    """One reservation of token budget against a tenant (ADR-0009).
+
+    A run reserves a cap before it is queued; the terminal state of the run
+    settles it. The row is the single source of truth for ``reserved``
+    (state ``reserved``) and for the part of ``charged`` that has no usage
+    snapshot behind it (state ``forfeited``). Both numbers are summed from
+    these rows, never kept in process memory, so every replica agrees.
+
+    ``idempotency_key`` makes a reserve and a settle safe to repeat:
+    the key of a run is ``run:<run id>``.
+    """
+
+    __tablename__ = "budget_reservations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_budget_tenant_key"),
+        Index("ix_budget_tenant_state", "tenant_id", "state"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{SCHEMA}.tenants.id"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    thread_id: Mapped[str | None] = mapped_column(String(64))
+    # reserved | settled | released | forfeited
+    state: Mapped[str] = mapped_column(String(16), default="reserved")
+    reserved_tokens: Mapped[int] = mapped_column(BigInteger)
+    # settled: the actual tokens of the run; forfeited: the whole cap;
+    # released: zero.
+    charged_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    # The thread's cumulative total when the run was dispatched, so the run's
+    # own share is the difference to the snapshot afterwards.
+    baseline_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    reason: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -23,11 +24,11 @@ from app.schemas import (
     ConfirmationUpdate,
 )
 from app.security import PlatformPrincipal, get_principal, require_permission
+from app.services import budget
 from app.services import confirmations as confirm_service
 from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tenants import resolve_tenant_id
-from app.services.usage import record_thread_usage
 
 router = APIRouter(prefix="/platform/v1", tags=["agents"])
 
@@ -87,31 +88,6 @@ def _require_confirmation_write(principal: PlatformPrincipal) -> None:
             ),
         )
 
-
-async def _record_usage(
-    session: AsyncSession,
-    client: DeerFlowClient,
-    principal: PlatformPrincipal,
-    agent: Agent,
-    thread_id: str,
-) -> None:
-    # Store the cumulative usage snapshot of the thread so the tenant
-    # quota can be computed without double counting multi-turn chats.
-    try:
-        usage = await client.get_thread_token_usage(thread_id)
-    except Exception:  # noqa: BLE001 - accounting must not break a chat
-        return
-    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    by_model = usage.get("by_model") or {}
-    await record_thread_usage(
-        session,
-        tenant_id=tenant_id,
-        agent_id=agent.id,
-        thread_id=thread_id,
-        input_tokens=int(usage.get("total_input_tokens") or 0),
-        output_tokens=int(usage.get("total_output_tokens") or 0),
-        model=next(iter(by_model), None),
-    )
 
 @router.post("/agents", response_model=AgentRecord, status_code=status.HTTP_201_CREATED)
 async def create_agent(
@@ -279,22 +255,52 @@ async def chat_with_agent(
             detail=f"agent {name!r} is not published; publish it before starting a conversation",
         )
 
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    # The synchronous chat spends budget like a queued run does, so it
+    # reserves first. No run row backs it: the key is its own, and a
+    # reservation whose process dies is settled by the reaper after its expiry.
+    budget_key = f"chat:{uuid.uuid4()}"
+    await budget.reserve(session, tenant_id=tenant_id, key=budget_key, thread_id=body.thread_id)
+    await session.commit()
+
     client = _client(principal)
     # Pass our trace id down so the run, its runtime events and the audit spans
     # all land on the same chain as this request.
     client.trace_id = getattr(request.state, "trace_id", None)
     try:
+        await budget.begin_dispatch(session, tenant_id=tenant_id, key=budget_key, thread_id=body.thread_id)
+        await session.commit()
         outcome = await run_conversation(
             client,
             agent_name=agent.deerflow_agent_name,
             message=body.message,
             thread_id=body.thread_id,
         )
-        await _record_usage(session, client, principal, agent, outcome["thread_id"])
+        await budget.settle_conversation(
+            session,
+            client=client,
+            tenant_id=tenant_id,
+            agent_id=agent.id,
+            key=budget_key,
+            thread_id=outcome["thread_id"],
+        )
+        await session.commit()
         await _collect_trace(session, client, request, principal, agent, outcome["thread_id"])
     except ConversationError as exc:
         # A failed run still has runtime events worth keeping, so the trace is
         # collected before the error is reported.
+        await budget.settle_conversation(
+            session,
+            client=client,
+            tenant_id=tenant_id,
+            agent_id=agent.id,
+            key=budget_key,
+            thread_id=exc.thread_id or body.thread_id,
+            dispatched=exc.dispatched,
+            failed=True,
+            reason=str(exc)[:500],
+        )
+        await session.commit()
         if exc.thread_id:
             await _collect_trace(session, client, request, principal, agent, exc.thread_id)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc

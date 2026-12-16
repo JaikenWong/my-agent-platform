@@ -102,4 +102,4 @@ scripts/                构建 / 下发 / 验证脚本
 - 执行面：`run_events` 按 run 连续编号，`GET /runs/{id}/events?after=<seq>` 按水位续拉；
   集群实测 seq 1→2→3、`after=1` 得 [2,3]、`limit=1` 逐页翻完
 - 目录生效：`GET /catalog/verify` 读回三个目录比对，集群实测「干净→注入不一致→`enabled_mismatch`→还原」
-- 单测：240 个
+- 单测：控制面 291 个（另有 4 个需要 Postgres 的并发用例，设 `PLATFORM_TEST_DATABASE_URL` 后跑，合计 295）；中间件 13 个

@@ -11,17 +11,28 @@ from typing import Any
 
 from app.deerflow.client import DeerFlowClient, DeerFlowError
 
+# A refusal at the HTTP stage: the gateway answered before it worked for the
+# run, so nothing was spent and the reservation can be returned in full. A
+# 5xx, 408/409, a timeout or a connection that broke mid-way is *not* here:
+# the runtime may have been working.
+REJECTED_BEFORE_DISPATCH = frozenset({400, 401, 403, 404, 405, 413, 415, 422, 429})
+
 
 class ConversationError(RuntimeError):
     """A conversation could not be completed.
 
     ``thread_id`` is kept on the error when the thread already existed, so a
     failed run can still be traced back to its runtime events.
+
+    ``dispatched`` says whether the runtime may have worked for the run. It
+    decides the budget settlement: an undispatched run costs nothing, a
+    dispatched one is settled at its actual (or, unreadable, full) usage.
     """
 
-    def __init__(self, message: str, *, thread_id: str | None = None) -> None:
+    def __init__(self, message: str, *, thread_id: str | None = None, dispatched: bool = True) -> None:
         super().__init__(message)
         self.thread_id = thread_id
+        self.dispatched = dispatched
 
 
 def extract_text(content: Any) -> str:
@@ -90,17 +101,17 @@ async def run_conversation(
     custom agent is named on a run.
     """
     if not message.strip():
-        raise ConversationError("message must not be empty")
+        raise ConversationError("message must not be empty", dispatched=False)
 
     resolved_thread_id = thread_id
     if not resolved_thread_id:
         try:
             thread = await client.create_thread({"metadata": {"platform_agent": agent_name}})
         except DeerFlowError as exc:
-            raise ConversationError(f"could not create a thread: {exc}") from exc
+            raise ConversationError(f"could not create a thread: {exc}", dispatched=False) from exc
         resolved_thread_id = thread.get("thread_id") or thread.get("id")
         if not resolved_thread_id:
-            raise ConversationError("DeerFlow did not return a thread id")
+            raise ConversationError("DeerFlow did not return a thread id", dispatched=False)
 
     payload = {
         "assistant_id": agent_name,
@@ -111,7 +122,11 @@ async def run_conversation(
     try:
         state = await client.run_wait(resolved_thread_id, payload)
     except DeerFlowError as exc:
-        raise ConversationError(f"run failed: {exc}", thread_id=resolved_thread_id) from exc
+        raise ConversationError(
+            f"run failed: {exc}",
+            thread_id=resolved_thread_id,
+            dispatched=exc.status_code not in REJECTED_BEFORE_DISPATCH,
+        ) from exc
 
     status = state.get("status") or "completed"
     error = state.get("error")

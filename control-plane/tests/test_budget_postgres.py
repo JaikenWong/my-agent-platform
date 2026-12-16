@@ -1,0 +1,133 @@
+"""The budget ledger under real concurrency (needs Postgres).
+
+SQLite serialises writers, so it cannot show whether two replicas reading
+"100 tokens left" at the same time both get them. The tenant advisory lock is
+what prevents that, and only Postgres has it. Set ``PLATFORM_TEST_DATABASE_URL``
+to run these (the CI of this repository has no database service, so they are
+skipped by default)::
+
+    PLATFORM_TEST_DATABASE_URL=postgresql+asyncpg://platform@localhost:5432/platform_test \\
+        ./.venv/bin/python -m pytest tests/test_budget_postgres.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.config import settings
+from app.models import SCHEMA, Base, BudgetReservation, Tenant
+from app.services import budget
+
+URL = os.environ.get("PLATFORM_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="PLATFORM_TEST_DATABASE_URL is not set")
+
+LIMIT = 1_000
+RESERVE = 100
+
+
+@pytest.fixture
+async def pg():
+    engine = create_async_engine(URL, pool_size=20)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}"))
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    yield factory
+    await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _budget_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "daily_token_quota", LIMIT)
+    monkeypatch.setattr(settings, "run_token_reserve", RESERVE)
+
+
+async def _tenant(factory) -> uuid.UUID:
+    async with factory() as session:
+        tenant = Tenant(slug=f"t-{uuid.uuid4().hex[:8]}", name="t")
+        session.add(tenant)
+        await session.commit()
+        return tenant.id
+
+
+async def _try_reserve(factory, tenant_id, key: str) -> str:
+    async with factory() as session:
+        try:
+            await budget.reserve(session, tenant_id=tenant_id, key=key)
+            await session.commit()
+            return "reserved"
+        except budget.BudgetExceeded:
+            return "refused"
+
+
+async def test_concurrent_reserves_never_hand_out_more_than_the_limit(pg) -> None:
+    tenant = await _tenant(pg)
+
+    results = await asyncio.gather(*[_try_reserve(pg, tenant, f"run:{index}") for index in range(40)])
+
+    # 1000 / 100 = exactly ten caps exist, however the forty races interleave.
+    assert results.count("reserved") == LIMIT // RESERVE
+    assert results.count("refused") == 40 - LIMIT // RESERVE
+    async with pg() as session:
+        snap = await budget.snapshot(session, tenant)
+    assert (snap.reserved, snap.available) == (LIMIT, 0)
+
+
+async def test_concurrent_reserves_of_one_key_take_a_single_cap(pg) -> None:
+    tenant = await _tenant(pg)
+
+    await asyncio.gather(*[_try_reserve(pg, tenant, "run:same") for _ in range(20)])
+
+    async with pg() as session:
+        rows = list(
+            await session.scalars(
+                BudgetReservation.__table__.select().where(BudgetReservation.tenant_id == tenant)
+            )
+        )
+        snap = await budget.snapshot(session, tenant)
+    assert len(rows) == 1
+    assert snap.reserved == RESERVE
+
+
+async def test_concurrent_settlements_of_one_reservation_charge_once(pg) -> None:
+    tenant = await _tenant(pg)
+    await _try_reserve(pg, tenant, "run:1")
+
+    async def _settle(kind: str) -> None:
+        async with pg() as session:
+            if kind == "forfeit":
+                await budget.forfeit(session, tenant_id=tenant, key="run:1", outcome="expired")
+            elif kind == "release":
+                await budget.release(session, tenant_id=tenant, key="run:1")
+            else:
+                await budget.settle_actual(session, tenant_id=tenant, key="run:1", actual_tokens=7)
+            await session.commit()
+
+    await asyncio.gather(*[_settle(kind) for kind in ("forfeit", "release", "actual") * 6])
+
+    async with pg() as session:
+        row = await budget._by_key(session, tenant, "run:1")
+        snap = await budget.snapshot(session, tenant)
+    assert row.state in (budget.FORFEITED, budget.RELEASED, budget.SETTLED)
+    assert snap.reserved == 0
+    # Whichever settlement won, the others changed nothing.
+    assert row.charged_tokens in (0, 7, RESERVE)
+    assert snap.charged == (RESERVE if row.state == budget.FORFEITED else 0)
+
+
+async def test_two_tenants_do_not_wait_for_each_other(pg) -> None:
+    first, second = await _tenant(pg), await _tenant(pg)
+
+    results = await asyncio.gather(
+        *[_try_reserve(pg, first, f"a:{index}") for index in range(12)],
+        *[_try_reserve(pg, second, f"b:{index}") for index in range(12)],
+    )
+
+    assert results[:12].count("reserved") == 10
+    assert results[12:].count("reserved") == 10

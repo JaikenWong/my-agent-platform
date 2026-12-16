@@ -12,7 +12,8 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.security import PlatformPrincipal, get_principal, require_permission
+from app.security import PlatformPrincipal, require_permission
+from app.services import budget
 from app.services.observability import (
     load_spans,
     overview,
@@ -48,6 +49,7 @@ async def metrics(
             "overview": overview(traces),
             "usage": await usage_totals(session, tenant_id),
             "run_statuses": run_statuses,
+            "budget": (await budget.snapshot(session, tenant_id)).as_dict() if budget.enabled() else None,
         }
     )
     return Response(content=body, media_type=PROMETHEUS_MEDIA_TYPE)
