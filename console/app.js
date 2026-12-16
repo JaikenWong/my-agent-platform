@@ -80,6 +80,19 @@ function renderIdentity() {
   }
 }
 
+function describeApiError(detail) {
+  if (typeof detail === "string") return detail;
+  // FastAPI validation errors are a list of {loc, msg}; show them as sentences.
+  if (Array.isArray(detail)) {
+    return detail.map((item) => {
+      if (!item || typeof item !== "object") return String(item);
+      const where = Array.isArray(item.loc) ? item.loc.filter((p) => p !== "body").join(".") : "";
+      return (where ? where + ": " : "") + (item.msg || JSON.stringify(item));
+    }).join("；");
+  }
+  return JSON.stringify(detail);
+}
+
 async function api(method, path, body) {
   const opts = { method: method, headers: headers({ "Content-Type": "application/json" }) };
   if (body !== undefined) opts.body = JSON.stringify(body);
@@ -89,7 +102,7 @@ async function api(method, path, body) {
   try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
   if (!res.ok) {
     const detail = data && data.detail ? data.detail : text;
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new Error(describeApiError(detail));
   }
   return data;
 }
@@ -508,6 +521,7 @@ async function openAgent(name) {
     ["描述", def.description || "-"],
     ["白名单 MCP", (def.mcp && def.mcp.installations || []).join(", ") || "继承全部"],
     ["白名单 Skill", (def.skills && def.skills.enabled || []).join(", ") || "继承全部"],
+    ["二次确认", describeConfirmation(def.confirmation)],
   ];
   info.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -542,6 +556,10 @@ async function openAgent(name) {
   const editBind = el("button", "btn sm", "编辑绑定");
   editBind.onclick = () => openBindingEditor(agent);
   actions.appendChild(editBind);
+  const editConfirm = el("button", "btn sm", "二次确认");
+  editConfirm.id = "edit-confirmation";
+  editConfirm.onclick = () => openConfirmationEditor(agent);
+  actions.appendChild(editConfirm);
   if (agent.status !== "published") {
     const pub = el("button", "btn primary sm", "发布到 DeerFlow");
     pub.onclick = async () => {
@@ -1405,6 +1423,232 @@ function openBindingEditor(agent) {
       openAgent(agent.name);
     } catch (e) {
       toast(e.message, true);
+    }
+  };
+  foot.appendChild(save);
+  box.appendChild(foot);
+
+  overlay.appendChild(box);
+  overlay.classList.remove("hidden");
+}
+
+/* --------------------------- tool confirmation --------------------------- */
+
+const CONFIRM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.:\/-]*$/;
+const CONFIRM_STATUS_LABEL = {
+  pending: "待确认", approved: "已批准", rejected: "已拒绝", expired: "已超时",
+  consumed: "已执行", send_failed: "卡片未送达（已拒绝）",
+};
+
+function describeConfirmation(policy) {
+  if (!policy || (!(policy.tools || []).length && !(policy.tool_prefixes || []).length)) return "未启用";
+  const parts = [];
+  if ((policy.tools || []).length) parts.push("工具 " + policy.tools.join(", "));
+  if ((policy.tool_prefixes || []).length) parts.push("前缀 " + policy.tool_prefixes.join(", "));
+  return parts.join("；") + " · " + (policy.timeout_seconds || 30) + "s 超时";
+}
+
+function splitNames(text) {
+  return String(text || "").split(/[\n,，;；]+/).map((part) => part.trim()).filter(Boolean);
+}
+
+// Mirrors ConfirmationPolicy in control-plane/app/schemas.py; the server
+// stays the authority, this only saves a round trip and names the field.
+function validateConfirmationForm(form) {
+  const problems = [];
+  const checkNames = (label, names, limit) => {
+    if (names.length > limit) problems.push(label + "最多 " + limit + " 个，现在有 " + names.length + " 个");
+    names.forEach((name) => {
+      if (name.length > 128) problems.push(label + " “" + name.slice(0, 20) + "…” 超过 128 个字符");
+      else if (!CONFIRM_NAME_RE.test(name)) {
+        problems.push(label + " “" + name + "” 不合法：只能用字母、数字和 _ . : / -，不支持空格与通配符（前缀按“开头匹配”）");
+      }
+    });
+  };
+  const tools = Array.from(new Set(form.tools));
+  const prefixes = Array.from(new Set(form.prefixes));
+  checkNames("工具名", tools, 64);
+  checkNames("前缀", prefixes, 32);
+  if (!tools.length && !prefixes.length) problems.push("至少填一个工具名或前缀；要关闭二次确认请取消勾选“启用”");
+  const seconds = Number(form.timeout);
+  if (!Number.isInteger(seconds) || seconds < 5 || seconds > 300) problems.push("超时秒数必须是 5–300 的整数");
+  if (form.prompt.trim().length > 500) problems.push("卡片文案最多 500 个字符，现在 " + form.prompt.trim().length + " 个");
+  return { problems: problems, tools: tools, prefixes: prefixes, seconds: seconds };
+}
+
+async function openConfirmationEditor(agent) {
+  let config = null;
+  try {
+    config = await api("GET", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation");
+  } catch (e) {
+    toast("读取二次确认配置失败: " + e.message, true);
+    return;
+  }
+  const policy = config.confirmation;
+  const writable = canWriteCatalog();
+
+  const overlay = $("wizard");
+  overlay.innerHTML = "";
+  const box = el("div", "wizard");
+
+  const head = el("div", "wizard-head");
+  head.appendChild(el("h2", "wizard-title", "工具二次确认 · " + agent.name));
+  head.appendChild(el("p", "wizard-sub",
+    "命中的工具在飞书渠道的对话里被拦下，先发卡片给发言人；批准后用锁定的参数再跑一轮，拒绝或超时则不执行。"
+    + "控制台里的测试对话没有飞书会话，不会被拦截。保存后立即生效，不需要重新发布。"));
+  box.appendChild(head);
+
+  const body = el("div", "wizard-body");
+
+  const enableRow = el("label", "field");
+  const enable = el("input");
+  enable.type = "checkbox";
+  enable.id = "confirm-enabled";
+  enable.checked = !!policy;
+  enable.style.width = "auto";
+  const enableText = el("span", null, "启用二次确认");
+  const enableWrap = el("div", "panel-foot");
+  enableWrap.append(enable, enableText);
+  enableRow.appendChild(enableWrap);
+  body.appendChild(enableRow);
+
+  const fields = el("div", "field");
+  fields.style.gap = "14px";
+  fields.style.display = "flex";
+  fields.style.flexDirection = "column";
+
+  function field(labelText, hint, control) {
+    const wrap = el("label", "field");
+    const label = el("span", null, labelText);
+    if (hint) label.appendChild(el("em", null, hint));
+    wrap.append(label, control);
+    return wrap;
+  }
+
+  const tools = el("textarea");
+  tools.id = "confirm-tools";
+  tools.rows = 3;
+  tools.placeholder = "每行一个，例如\nbash\nwrite_file";
+  tools.value = ((policy && policy.tools) || []).join("\n");
+  fields.appendChild(field("工具名", "精确匹配，每行一个", tools));
+
+  const prefixes = el("textarea");
+  prefixes.id = "confirm-prefixes";
+  prefixes.rows = 3;
+  prefixes.placeholder = "每行一个，例如 MCP 安装前缀\nmcp_danger_";
+  prefixes.value = ((policy && policy.tool_prefixes) || []).join("\n");
+  fields.appendChild(field("工具名前缀", "开头匹配，不支持 *", prefixes));
+
+  const timeout = el("input");
+  timeout.id = "confirm-timeout";
+  timeout.type = "number";
+  timeout.min = "5";
+  timeout.max = "300";
+  timeout.step = "1";
+  timeout.value = String((policy && policy.timeout_seconds) || config.default_timeout_seconds);
+  fields.appendChild(field("等待点击的秒数", "5–300，超时自动拒绝", timeout));
+
+  const prompt = el("textarea");
+  prompt.id = "confirm-prompt";
+  prompt.rows = 3;
+  prompt.maxLength = 500;
+  prompt.placeholder = config.default_prompt;
+  prompt.value = (policy && policy.prompt) || "";
+  fields.appendChild(field("卡片文案", "留空用默认文案，最多 500 字", prompt));
+  body.appendChild(fields);
+
+  const errors = el("div", "panel-detail");
+  errors.id = "confirm-errors";
+  errors.style.color = "var(--danger)";
+  errors.style.whiteSpace = "pre-wrap";
+  errors.hidden = true;
+  body.appendChild(errors);
+
+  function syncEnabled() {
+    [tools, prefixes, timeout, prompt].forEach((node) => { node.disabled = !enable.checked || !writable; });
+  }
+  enable.disabled = !writable;
+  enable.onchange = syncEnabled;
+  syncEnabled();
+  if (!writable) {
+    body.appendChild(el("div", "hint", "当前角色没有修改二次确认的权限（需要 owner 或 admin），这里只读。"));
+  }
+
+  body.appendChild(el("div", "field", "最近的确认记录"));
+  const history = el("div", "pick-list");
+  history.id = "confirm-history";
+  history.appendChild(el("div", "hint", "加载中…"));
+  body.appendChild(history);
+  box.appendChild(body);
+
+  api("GET", "/platform/v1/confirmations?agent=" + encodeURIComponent(agent.name)).then((rows) => {
+    history.innerHTML = "";
+    if (!rows || !rows.length) {
+      history.appendChild(el("div", "hint", "还没有确认记录"));
+      return;
+    }
+    rows.slice(0, 10).forEach((row) => {
+      const item = el("div", "pick");
+      const text = el("div", "pick-text");
+      text.appendChild(el("div", "pick-name",
+        row.tool_name + " · " + (CONFIRM_STATUS_LABEL[row.status] || row.status)));
+      text.appendChild(el("div", "pick-desc",
+        (row.created_at || "").replace("T", " ").slice(0, 19) + " · " + row.channel
+        + (row.external_user_id ? " · " + row.external_user_id : "")));
+      if (row.error) {
+        const why = el("div", "pick-desc", "原因：" + row.error);
+        why.style.color = "var(--danger)";
+        text.appendChild(why);
+      }
+      item.appendChild(text);
+      history.appendChild(item);
+    });
+  }).catch((e) => {
+    history.innerHTML = "";
+    history.appendChild(el("div", "hint", "读取确认记录失败：" + e.message));
+  });
+
+  const foot = el("div", "wizard-foot");
+  const cancel = el("button", "btn ghost", "取消");
+  cancel.onclick = closeWizard;
+  foot.appendChild(cancel);
+  foot.appendChild(el("span", "spacer"));
+  const save = el("button", "btn primary", "保存");
+  save.id = "confirm-save";
+  save.disabled = !writable;
+  save.onclick = async () => {
+    let payload;
+    if (!enable.checked) {
+      payload = { confirmation: null };
+    } else {
+      const form = {
+        tools: splitNames(tools.value),
+        prefixes: splitNames(prefixes.value),
+        timeout: timeout.value,
+        prompt: prompt.value,
+      };
+      const checked = validateConfirmationForm(form);
+      if (checked.problems.length) {
+        errors.textContent = checked.problems.join("\n");
+        errors.hidden = false;
+        return;
+      }
+      const next = { tools: checked.tools, tool_prefixes: checked.prefixes, timeout_seconds: checked.seconds };
+      if (form.prompt.trim()) next.prompt = form.prompt.trim();
+      payload = { confirmation: next };
+    }
+    errors.hidden = true;
+    save.disabled = true;
+    try {
+      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation", payload);
+      closeWizard();
+      toast(enable.checked ? "二次确认已保存，立即生效" : "二次确认已关闭");
+      await loadAgents();
+      openAgent(agent.name);
+    } catch (e) {
+      save.disabled = false;
+      errors.textContent = "保存失败：" + e.message;
+      errors.hidden = false;
     }
   };
   foot.appendChild(save);
