@@ -6,9 +6,10 @@ contract). tests/test_schema_contract.py asserts the two stay in sync.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SchemaVersion = Literal["1.0"]
 
@@ -99,6 +100,29 @@ class Limits(BaseModel):
     recursion_limit: int | None = Field(default=None, ge=1)
 
 
+CONFIRMATION_TOOL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:/-]*$"
+_CONFIRMATION_TOOL_RE = re.compile(CONFIRMATION_TOOL_PATTERN)
+
+
+def _clean_tool_names(values: list[str], *, label: str) -> list[str]:
+    """Trim, drop duplicates (keeping order) and reject names that cannot match a tool."""
+    cleaned: list[str] = []
+    for raw in values:
+        name = raw.strip() if isinstance(raw, str) else raw
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{label} must not contain an empty name")
+        if len(name) > 128:
+            raise ValueError(f"{label} {name[:20]!r}... is longer than 128 characters")
+        if not _CONFIRMATION_TOOL_RE.match(name):
+            raise ValueError(
+                f"{label} {name!r} is not a valid tool name: use letters, digits and _ . : / - "
+                "only (no spaces, no wildcards; a prefix matches by startswith)"
+            )
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
 class ConfirmationPolicy(BaseModel):
     """Which tools need a Feishu click before they may run (path A)."""
 
@@ -108,6 +132,59 @@ class ConfirmationPolicy(BaseModel):
     tool_prefixes: list[str] = Field(default_factory=list, max_length=32)
     timeout_seconds: int = Field(default=30, ge=5, le=300)
     prompt: str | None = Field(default=None, max_length=500)
+
+    @field_validator("tools")
+    @classmethod
+    def _check_tools(cls, value: list[str]) -> list[str]:
+        return _clean_tool_names(value, label="tools entry")
+
+    @field_validator("tool_prefixes")
+    @classmethod
+    def _check_prefixes(cls, value: list[str]) -> list[str]:
+        return _clean_tool_names(value, label="tool_prefixes entry")
+
+    @field_validator("prompt")
+    @classmethod
+    def _blank_prompt_is_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+
+class ConfirmationUpdate(BaseModel):
+    """Body of ``PUT /agents/{name}/confirmation``.
+
+    ``confirmation: null`` switches the confirmation off. A policy that
+    names no tool and no prefix would silently confirm nothing, so it is
+    refused instead of stored.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation: ConfirmationPolicy | None = None
+
+    @model_validator(mode="after")
+    def _needs_a_rule(self) -> ConfirmationUpdate:
+        policy = self.confirmation
+        if policy is not None and not policy.tools and not policy.tool_prefixes:
+            raise ValueError(
+                "a confirmation policy needs at least one tool or tool prefix; "
+                "send confirmation: null to switch confirmation off"
+            )
+        return self
+
+
+class ConfirmationConfig(BaseModel):
+    """The confirmation policy of one agent plus the defaults the console shows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str
+    version: int
+    confirmation: ConfirmationPolicy | None = None
+    default_timeout_seconds: int
+    default_prompt: str
 
 
 class AgentDefinition(BaseModel):
@@ -484,4 +561,5 @@ class ConfirmationRecord(BaseModel):
     chat_id: str
     expires_at: str
     decided_at: str | None = None
+    error: str | None = None
     created_at: str

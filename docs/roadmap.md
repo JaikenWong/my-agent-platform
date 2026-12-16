@@ -43,6 +43,7 @@
 - [x] 多租户隔离修复：同步下发全量目录，靠白名单收窄 + 发布时校验归属
 - [x] 可观测性：调用链按 trace 聚合（耗时/失败/token）+ 筛选 + Prometheus 指标端点
 - [x] skill 审核态与灰度（MVP：状态机 + 按租户灰度 + 审计，见 [ADR-0011](adr/0011-skill-审核态与灰度.md)；产品形态待定、未做集群实测）
+- [x] 告警与看板（R-5.6）：5 条基于落库数据的规则 + 控制台「告警看板」+ Prometheus 规则文件，见 [alerts.md](alerts.md)
 
 验收已通过：在控制台改 MCP 启用状态、加入模型、切换 skill，Gateway 无需重启即生效。
 三条链路各自的实测记录见 [local-runbook.md](local-runbook.md)。
@@ -89,7 +90,7 @@
       （[adr/0008](adr/0008-执行面三段分离.md)）
 - [x] 镜像带不可变版本 tag（`v<日期>-<git 短 sha>`）
 - [x] digest 固定机制就绪（`scripts/k8s-pin-digests.py --check/--write`），等镜像进仓库后启用
-- [ ] 预算预留 -> 结算，`charged` 与 `reserved` 分列（[adr/0009](adr/0009-预算预留结算.md)）
+- [x] 预算预留 -> 结算（run 级），`charged` 与 `reserved` 分列；cap 下发 SDK 与模型调用层占用待做（[adr/0009](adr/0009-预算预留结算.md)「实现状态」）
 - [x] 目录同步的消费证据链：`GET /platform/v1/catalog/verify` 读回三个目录逐条比对
       （missing / enabled_mismatch / model_mismatch / unexpected），
       `POST /catalog/sync?verify=true` 在同一次调用里给出结论；某个目录读不到时

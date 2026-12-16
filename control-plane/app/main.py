@@ -8,13 +8,16 @@ import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.middleware import TraceMiddleware
+from app.services.budget import BudgetError, BudgetExceeded
 from app.routers import agents as agents_router
+from app.routers import alerts as alerts_router
 from app.routers import auth as auth_router
 from app.routers import audit as audit_router
 from app.routers import catalog as catalog_router
@@ -143,7 +146,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+
+@app.exception_handler(BudgetError)
+async def _budget_refusal(_: Request, exc: BudgetError) -> JSONResponse:
+    """A refused reservation is a readable 429/503, never a bare 500."""
+    body: dict[str, object] = {"detail": str(exc)}
+    if isinstance(exc, BudgetExceeded):
+        body["budget"] = exc.snapshot.as_dict()
+    return JSONResponse(status_code=exc.status_code, content=body)
+
+
 app.include_router(agents_router.router)
+app.include_router(alerts_router.router)
 app.include_router(auth_router.router)
 app.include_router(audit_router.router)
 app.include_router(catalog_router.router)

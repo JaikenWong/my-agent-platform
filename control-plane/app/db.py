@@ -71,6 +71,7 @@ async def _apply_column_migrations() -> None:
         f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS rollout_mode VARCHAR(16) NOT NULL DEFAULT 'all'",
         f"ALTER TABLE {SCHEMA}.skill_catalog ALTER COLUMN rollout_mode DROP DEFAULT",
         f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS rollout_tenants JSONB NOT NULL DEFAULT '[]'::jsonb",
+        f"ALTER TABLE {SCHEMA}.pending_confirmations ADD COLUMN IF NOT EXISTS card_error TEXT",
     ]
     async with engine.begin() as conn:
         for statement in statements:

@@ -6,7 +6,7 @@ PLATFORM_ prefix, e.g. PLATFORM_DEERFLOW_BASE_URL.
 
 from __future__ import annotations
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -115,6 +115,15 @@ class Settings(BaseSettings):
         description="How long a channel run may take before the answer is abandoned.",
     )
 
+    confirmation_card_timeout_seconds: float = Field(
+        default=3.0,
+        description=(
+            "How long the control plane waits for the channel to accept a confirmation "
+            "card. Keep it below the gateway middleware's own timeout (5s), otherwise a "
+            "slow channel makes the middleware give up first and let the tool through."
+        ),
+    )
+
     # --- Logs ---------------------------------------------------------------
     # The log store. It is separate from the trace store on purpose: the two
     # lanes must not depend on each other.
@@ -146,10 +155,61 @@ class Settings(BaseSettings):
     # --- Quota --------------------------------------------------------------
     # Daily token budget per tenant. Zero disables the limit.
     daily_token_quota: int = Field(default=10_000_000)
+    # What one run reserves before it is queued (ADR-0009). The reservation
+    # is clipped to what is still available, so the last runs of a window get
+    # a smaller cap instead of a refusal. It is a placeholder for the run's
+    # worst case, not a measurement: the settlement returns the difference.
+    run_token_reserve: int = Field(default=100_000, ge=1)
+    # How long a reservation that never reached a worker (a synchronous chat
+    # whose process died) may stay open before it is forfeited.
+    budget_reservation_ttl_seconds: int = Field(default=1800, ge=60)
+
+    # --- Alerts (R-5.6) -----------------------------------------------------
+    # Every rule has a warning and a critical threshold, evaluated over the
+    # persisted rows of the last ``alert_window_seconds``. Defaults and the
+    # reasoning are in docs/alerts.md.
+    alert_window_seconds: int = Field(default=3600, ge=300, le=7 * 86400)
+    # (charged + reserved) / limit. At 1.0 a new run is refused.
+    alert_budget_warn_ratio: float = Field(default=0.8, gt=0, le=1)
+    alert_budget_critical_ratio: float = Field(default=1.0, gt=0, le=1)
+    # failed / (succeeded + failed + interrupted); ignored below the minimum
+    # sample so one failure out of two runs does not page anybody.
+    alert_run_failure_warn_ratio: float = Field(default=0.2, gt=0, le=1)
+    alert_run_failure_critical_ratio: float = Field(default=0.5, gt=0, le=1)
+    alert_run_failure_min_runs: int = Field(default=5, ge=1)
+    # Runs whose worker lease expired. They are never replayed, so each one
+    # is a run somebody has to look at.
+    alert_run_interrupted_warn: int = Field(default=1, ge=1)
+    alert_run_interrupted_critical: int = Field(default=3, ge=1)
+    # Confirmation cards nobody answered in time / all cards of the window.
+    alert_confirmation_timeout_warn_ratio: float = Field(default=0.3, gt=0, le=1)
+    alert_confirmation_timeout_critical_ratio: float = Field(default=0.6, gt=0, le=1)
+    alert_confirmation_min_requests: int = Field(default=3, ge=1)
+    # Cards that never reached the user (the tool was denied instead).
+    alert_card_send_failed_warn: int = Field(default=1, ge=1)
+    alert_card_send_failed_critical: int = Field(default=5, ge=1)
 
     # --- Runtime ------------------------------------------------------------
     log_level: str = Field(default="info")
     environment: str = Field(default="development")
+
+    @model_validator(mode="after")
+    def _alert_thresholds_are_ordered(self) -> Settings:
+        pairs = (
+            ("alert_budget_warn_ratio", "alert_budget_critical_ratio"),
+            ("alert_run_failure_warn_ratio", "alert_run_failure_critical_ratio"),
+            ("alert_run_interrupted_warn", "alert_run_interrupted_critical"),
+            ("alert_confirmation_timeout_warn_ratio", "alert_confirmation_timeout_critical_ratio"),
+            ("alert_card_send_failed_warn", "alert_card_send_failed_critical"),
+        )
+        for warn, critical in pairs:
+            if getattr(self, warn) > getattr(self, critical):
+                raise ValueError(
+                    f"PLATFORM_{warn.upper()} ({getattr(self, warn)}) must not exceed "
+                    f"PLATFORM_{critical.upper()} ({getattr(self, critical)}): "
+                    "a warning that fires later than the critical one would never be seen"
+                )
+        return self
 
     @property
     def is_production(self) -> bool:

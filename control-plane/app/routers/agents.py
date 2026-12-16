@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -13,12 +14,21 @@ from app.config import settings
 from app.db import get_session
 from app.deerflow.client import DeerFlowClient, DeerFlowError
 from app.models import Agent, AgentVersion
-from app.schemas import AgentDefinition, AgentRecord, ChatRequest, ChatResponse
+from app.auth.roles import can
+from app.schemas import (
+    AgentDefinition,
+    AgentRecord,
+    ChatRequest,
+    ChatResponse,
+    ConfirmationConfig,
+    ConfirmationUpdate,
+)
 from app.security import PlatformPrincipal, get_principal, require_permission
+from app.services import budget
+from app.services import confirmations as confirm_service
 from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tenants import resolve_tenant_id
-from app.services.usage import record_thread_usage
 
 router = APIRouter(prefix="/platform/v1", tags=["agents"])
 
@@ -67,30 +77,17 @@ async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name:
     return agent
 
 
-async def _record_usage(
-    session: AsyncSession,
-    client: DeerFlowClient,
-    principal: PlatformPrincipal,
-    agent: Agent,
-    thread_id: str,
-) -> None:
-    # Store the cumulative usage snapshot of the thread so the tenant
-    # quota can be computed without double counting multi-turn chats.
-    try:
-        usage = await client.get_thread_token_usage(thread_id)
-    except Exception:  # noqa: BLE001 - accounting must not break a chat
-        return
-    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    by_model = usage.get("by_model") or {}
-    await record_thread_usage(
-        session,
-        tenant_id=tenant_id,
-        agent_id=agent.id,
-        thread_id=thread_id,
-        input_tokens=int(usage.get("total_input_tokens") or 0),
-        output_tokens=int(usage.get("total_output_tokens") or 0),
-        model=next(iter(by_model), None),
-    )
+def _require_confirmation_write(principal: PlatformPrincipal) -> None:
+    """Changing which tools need a human click is a governance act, not an edit."""
+    if not can(principal.role, "confirmations:write"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"the role {principal.role!r} is not allowed to confirmations:write, "
+                "so it cannot change an agent's tool confirmation policy"
+            ),
+        )
+
 
 @router.post("/agents", response_model=AgentRecord, status_code=status.HTTP_201_CREATED)
 async def create_agent(
@@ -99,6 +96,8 @@ async def create_agent(
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     """Create a draft agent. Publishing is a separate, explicit step."""
+    if definition.confirmation is not None:
+        _require_confirmation_write(principal)
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     try:
         agent = await create_draft(
@@ -154,6 +153,9 @@ async def update_agent(
             status_code=status.HTTP_409_CONFLICT,
             detail="the agent name cannot be changed",
         )
+
+    if definition.confirmation != confirm_service.read_config(agent).confirmation:
+        _require_confirmation_write(principal)
 
     payload = definition.model_dump(mode="json")
     agent.definition = payload
@@ -253,22 +255,52 @@ async def chat_with_agent(
             detail=f"agent {name!r} is not published; publish it before starting a conversation",
         )
 
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    # The synchronous chat spends budget like a queued run does, so it
+    # reserves first. No run row backs it: the key is its own, and a
+    # reservation whose process dies is settled by the reaper after its expiry.
+    budget_key = f"chat:{uuid.uuid4()}"
+    await budget.reserve(session, tenant_id=tenant_id, key=budget_key, thread_id=body.thread_id)
+    await session.commit()
+
     client = _client(principal)
     # Pass our trace id down so the run, its runtime events and the audit spans
     # all land on the same chain as this request.
     client.trace_id = getattr(request.state, "trace_id", None)
     try:
+        await budget.begin_dispatch(session, tenant_id=tenant_id, key=budget_key, thread_id=body.thread_id)
+        await session.commit()
         outcome = await run_conversation(
             client,
             agent_name=agent.deerflow_agent_name,
             message=body.message,
             thread_id=body.thread_id,
         )
-        await _record_usage(session, client, principal, agent, outcome["thread_id"])
+        await budget.settle_conversation(
+            session,
+            client=client,
+            tenant_id=tenant_id,
+            agent_id=agent.id,
+            key=budget_key,
+            thread_id=outcome["thread_id"],
+        )
+        await session.commit()
         await _collect_trace(session, client, request, principal, agent, outcome["thread_id"])
     except ConversationError as exc:
         # A failed run still has runtime events worth keeping, so the trace is
         # collected before the error is reported.
+        await budget.settle_conversation(
+            session,
+            client=client,
+            tenant_id=tenant_id,
+            agent_id=agent.id,
+            key=budget_key,
+            thread_id=exc.thread_id or body.thread_id,
+            dispatched=exc.dispatched,
+            failed=True,
+            reason=str(exc)[:500],
+        )
+        await session.commit()
         if exc.thread_id:
             await _collect_trace(session, client, request, principal, agent, exc.thread_id)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
@@ -332,6 +364,40 @@ async def list_models(
     finally:
         await client.aclose()
     return {"models": models}
+
+
+@router.get("/agents/{name}/confirmation", response_model=ConfirmationConfig)
+async def get_confirmation(
+    name: str,
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
+    session: AsyncSession = Depends(get_session),
+) -> ConfirmationConfig:
+    """The tool-confirmation policy of one agent, with the platform defaults."""
+    return confirm_service.read_config(await _find_agent(session, principal, name))
+
+
+@router.put("/agents/{name}/confirmation", response_model=ConfirmationConfig)
+async def put_confirmation(
+    name: str,
+    body: ConfirmationUpdate,
+    principal: PlatformPrincipal = Depends(require_permission("confirmations:write")),
+    session: AsyncSession = Depends(get_session),
+) -> ConfirmationConfig:
+    """Replace the tool-confirmation policy (``confirmation: null`` switches it off).
+
+    The policy is platform-owned and is read from the database by every
+    check, so it takes effect without republishing the agent to DeerFlow.
+    """
+    agent = await _find_agent(session, principal, name)
+    if agent.status == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"agent {name!r} is archived; its confirmation policy can no longer be changed",
+        )
+    agent = await confirm_service.update_policy(
+        session, agent=agent, policy=body.confirmation, actor_id=None
+    )
+    return confirm_service.read_config(agent)
 
 
 @router.get("/agents/{name}/versions")

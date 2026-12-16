@@ -8,6 +8,7 @@
 | 你想知道 | 看这篇 |
 | --- | --- |
 | **整体长什么样** | [architecture.html](architecture.html)（图文版，浏览器直接打开） |
+| **告警规则、默认阈值、怎么对接 Prometheus** | [alerts.md](alerts.md) |
 | **要做哪些功能、做到没有** | [requirements.md](requirements.md)（含能力状态图） |
 | **为什么这么设计** | [architecture.md](architecture.md)（含 Mermaid 拓扑 / 链路 / 二次确认） |
 | **飞书工具二次确认** | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp) · [handover.md §5](handover.md) |
@@ -102,4 +103,4 @@ scripts/                构建 / 下发 / 验证脚本
 - 执行面：`run_events` 按 run 连续编号，`GET /runs/{id}/events?after=<seq>` 按水位续拉；
   集群实测 seq 1→2→3、`after=1` 得 [2,3]、`limit=1` 逐页翻完
 - 目录生效：`GET /catalog/verify` 读回三个目录比对，集群实测「干净→注入不一致→`enabled_mismatch`→还原」
-- 单测：248 个
+- 单测：控制面 376 个（另有 4 个需要 Postgres 的并发用例，设 `PLATFORM_TEST_DATABASE_URL` 后跑，合计 380）；中间件 13 个

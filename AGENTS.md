@@ -24,7 +24,7 @@
 ## 3. 怎么验证（这些命令真的跑过）
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q     # 248 passed
+cd control-plane && ./.venv/bin/python -m pytest -q     # 376 passed, 4 skipped（4 个并发用例需 PLATFORM_TEST_DATABASE_URL）
 make harness-test        # DeerFlow / DSH / Pi × 4 用例，12 项
 make sandbox-test        # 3 沙箱 × 3 框架矩阵 + 8 个单测
 ./scripts/k8s-verify.sh  # mTLS + 鉴权矩阵（探针缺失时会自动重建）

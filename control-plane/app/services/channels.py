@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.channels.base import ChannelAdapter, InboundMessage
 from app.logs import event, log_context
 from app.models import Agent, AuditLog, ChannelBinding, ChannelChat, ChannelEvent, User
+from app.services import budget
 from app.services import runs as run_service
 from app.services.tenants import resolve_tenant_slug
 
@@ -41,6 +42,8 @@ UNBOUND_REPLY = (
 )
 
 AGENT_UNAVAILABLE_REPLY = "绑定的 Agent 已经不可用（可能已归档或没有发布），请在控制台重新绑定。"
+
+BUDGET_REFUSED_REPLY = "这条消息没有被执行：{reason}"
 
 RUN_FAILED_REPLY = "这次对话没有跑完：{error}\n可以在控制台的可观测性里查看这次调用链。"
 
@@ -191,16 +194,33 @@ async def handle_inbound(
         "text": message.text,
         "binding_id": str(binding.id),
     }
-    run = await run_service.submit(
-        session,
-        tenant_id=binding.tenant_id,
-        agent=agent,
-        deerflow_user_id=identity,
-        message=message.text,
-        thread_id=binding.thread_id,
-        trace_id=trace_id,
-        channel_context=context,
-    )
+    agent_name = agent.name
+    try:
+        run = await run_service.submit(
+            session,
+            tenant_id=binding.tenant_id,
+            agent=agent,
+            deerflow_user_id=identity,
+            message=message.text,
+            thread_id=binding.thread_id,
+            trace_id=trace_id,
+            channel_context=context,
+        )
+    except budget.BudgetError as exc:
+        # The run was refused before it was queued. Say who refused and why in
+        # the chat, so the person is not left waiting for an answer that will
+        # never come.
+        delivered = await _safe_reply(adapter, message, BUDGET_REFUSED_REPLY.format(reason=exc))
+        event(
+            logger,
+            "channel.budget_refused",
+            level=logging.WARNING,
+            channel=message.channel,
+            chat_id=message.chat_id,
+            agent=agent_name,
+            reason=str(exc),
+        )
+        return {"status": "budget_refused", "reason": str(exc), "replied": delivered}
     binding.last_seen_at = datetime.now(UTC)
     await session.commit()
 

@@ -99,6 +99,19 @@ function renderIdentity() {
   }
 }
 
+function describeApiError(detail) {
+  if (typeof detail === "string") return detail;
+  // FastAPI validation errors are a list of {loc, msg}; show them as sentences.
+  if (Array.isArray(detail)) {
+    return detail.map((item) => {
+      if (!item || typeof item !== "object") return String(item);
+      const where = Array.isArray(item.loc) ? item.loc.filter((p) => p !== "body").join(".") : "";
+      return (where ? where + ": " : "") + (item.msg || JSON.stringify(item));
+    }).join("；");
+  }
+  return JSON.stringify(detail);
+}
+
 async function api(method, path, body) {
   const opts = { method: method, headers: headers({ "Content-Type": "application/json" }) };
   if (body !== undefined) opts.body = JSON.stringify(body);
@@ -108,7 +121,7 @@ async function api(method, path, body) {
   try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
   if (!res.ok) {
     const detail = data && data.detail ? data.detail : text;
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new Error(describeApiError(detail));
   }
   return data;
 }
@@ -152,6 +165,7 @@ const VIEW_META = {
   skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
+  alerts: ["告警看板", "预算、run 失败、飞书确认与租约过期的告警规则和看板"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
   logs: ["日志", "独立于调用链的日志通道"],
 };
@@ -178,6 +192,7 @@ function switchView(view) {
   if (view === "skills") renderSkills();
   if (view === "knowledge") renderKnowledge();
   if (view === "channels") loadChannels();
+  if (view === "alerts") loadAlerts();
   if (view === "traces") loadTraces();
   if (view === "logs") loadLogs();
 }
@@ -527,6 +542,7 @@ async function openAgent(name) {
     ["描述", def.description || "-"],
     ["白名单 MCP", (def.mcp && def.mcp.installations || []).join(", ") || "继承全部"],
     ["白名单 Skill", (def.skills && def.skills.enabled || []).join(", ") || "继承全部"],
+    ["二次确认", describeConfirmation(def.confirmation)],
   ];
   info.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -561,6 +577,10 @@ async function openAgent(name) {
   const editBind = el("button", "btn sm", "编辑绑定");
   editBind.onclick = () => openBindingEditor(agent);
   actions.appendChild(editBind);
+  const editConfirm = el("button", "btn sm", "二次确认");
+  editConfirm.id = "edit-confirmation";
+  editConfirm.onclick = () => openConfirmationEditor(agent);
+  actions.appendChild(editConfirm);
   if (agent.status !== "published") {
     const pub = el("button", "btn primary sm", "发布到 DeerFlow");
     pub.onclick = async () => {
@@ -956,6 +976,182 @@ function addKnowledgeForm() {
   });
 }
 
+/* ------------------------------ alerts (R-5.6) ------------------------------ */
+
+const ALERT_STATE_LABEL = { ok: "正常", warning: "警告", critical: "严重", no_data: "样本不足", disabled: "未启用" };
+const ALERT_STATE_BADGE = { ok: "ok", warning: "warn", critical: "err", no_data: "mute", disabled: "mute" };
+
+function alertValueText(item) {
+  if (item.value === null || item.value === undefined) return "—";
+  return item.unit === "ratio" ? (item.value * 100).toFixed(1) + "%" : String(item.value);
+}
+
+function alertThresholdText(item) {
+  const fmt = (n) => (item.unit === "ratio" ? (n * 100).toFixed(0) + "%" : String(n));
+  return "警告 ≥ " + fmt(item.thresholds.warning) + " · 严重 ≥ " + fmt(item.thresholds.critical);
+}
+
+function windowText(seconds) {
+  return seconds % 3600 === 0 ? seconds / 3600 + " 小时" : Math.round(seconds / 60) + " 分钟";
+}
+
+function renderAlertRules(alerts) {
+  const grid = $("alerts-rules");
+  grid.innerHTML = "";
+  alerts.forEach((item) => {
+    const panel = el("div", "panel alert-card " + (item.firing ? "firing " + item.state : ""));
+    const top = el("div", "panel-top");
+    const names = el("div");
+    names.appendChild(el("div", "panel-name", item.title));
+    names.appendChild(el("div", "alert-thresholds", alertThresholdText(item)));
+    top.appendChild(names);
+    const spacer = el("span");
+    spacer.style.flex = "1";
+    top.appendChild(spacer);
+    top.appendChild(el("span", "badge " + ALERT_STATE_BADGE[item.state], ALERT_STATE_LABEL[item.state] || item.state));
+    panel.appendChild(top);
+    panel.appendChild(el("div", "alert-value", alertValueText(item)));
+    panel.appendChild(el("div", "alert-msg", item.message));
+    if (item.examples && item.examples.length) {
+      const list = el("ul", "alert-examples");
+      item.examples.forEach((example) => {
+        const who = example.agent + (example.tool ? " · " + example.tool : "");
+        list.appendChild(el("li", "", who + "：" + example.reason));
+      });
+      panel.appendChild(list);
+    }
+    grid.appendChild(panel);
+  });
+}
+
+function renderAlertTimeline(runs, windowSeconds) {
+  const box = $("alerts-timeline");
+  box.innerHTML = "";
+  const buckets = runs.timeline || [];
+  const peak = Math.max(1, ...buckets.map((b) => b.succeeded + b.failed + b.interrupted));
+  const chart = el("div", "timeline");
+  const axis = el("div", "timeline-x");
+  buckets.forEach((bucket) => {
+    const total = bucket.succeeded + bucket.failed + bucket.interrupted;
+    const col = el("div", "timeline-col");
+    col.title = new Date(bucket.start).toLocaleTimeString() + "：成功 " + bucket.succeeded
+      + " / 失败 " + bucket.failed + " / interrupted " + bucket.interrupted;
+    const bar = el("div", "timeline-bar");
+    bar.style.height = (total / peak) * 100 + "%";
+    ["succeeded", "failed", "interrupted"].forEach((key) => {
+      if (!bucket[key]) return;
+      const seg = el("span", key);
+      seg.style.height = (bucket[key] / total) * 100 + "%";
+      bar.appendChild(seg);
+    });
+    col.appendChild(bar);
+    chart.appendChild(col);
+    axis.appendChild(el("span", "", new Date(bucket.start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
+  });
+  box.appendChild(chart);
+  box.appendChild(axis);
+  const legend = el("div", "timeline-legend");
+  [["succeeded", "#2fbf8f", "成功"], ["failed", "var(--danger)", "失败"], ["interrupted", "#e0a02b", "interrupted"]].forEach(([, color, label]) => {
+    const item = el("span", "", label);
+    const dot = el("i");
+    dot.style.background = color;
+    item.prepend(dot);
+    legend.appendChild(item);
+  });
+  legend.appendChild(el("span", "", "统计窗口 " + windowText(windowSeconds)
+    + (runs.timeline_truncated ? "（行数过多，图表为近似）" : "")));
+  box.appendChild(legend);
+}
+
+function kvRow(label, value) {
+  const row = el("div", "kv-row");
+  row.appendChild(el("span", "", label));
+  row.appendChild(el("b", "", value));
+  return row;
+}
+
+function renderAlertSide(board) {
+  const agents = $("alerts-agents");
+  agents.innerHTML = "";
+  const top = board.runs.top_failing_agents || [];
+  if (!top.length) agents.appendChild(el("div", "hint", "窗口内没有失败或 interrupted 的 run。"));
+  top.forEach((a) => {
+    agents.appendChild(kvRow(a.agent, "失败 " + a.failed + " · interrupted " + a.interrupted + " / 共 " + a.total));
+  });
+
+  const side = $("alerts-budget");
+  side.innerHTML = "";
+  const budget = board.budget || {};
+  if (budget.enabled) {
+    const state = board.alerts.find((a) => a.rule === "budget_usage");
+    const meter = el("div", "meter");
+    const fill = el("div", "meter-fill " + (state ? state.state : ""));
+    fill.style.width = Math.min(100, budget.ratio * 100) + "%";
+    meter.appendChild(fill);
+    side.appendChild(meter);
+    side.appendChild(kvRow("已结算 / 在途预留 / 额度",
+      formatTokens(budget.charged) + " / " + formatTokens(budget.reserved) + " / " + formatTokens(budget.limit)));
+    side.appendChild(kvRow("还能预留", formatTokens(budget.available)));
+  } else {
+    side.appendChild(el("div", "hint", "预算账本未启用（PLATFORM_DAILY_TOKEN_QUOTA=0）。"));
+  }
+  const conf = board.confirmations || {};
+  side.appendChild(kvRow("确认请求 / 超时 / 发送失败", conf.total + " / " + conf.timed_out + " / " + conf.send_failed));
+}
+
+async function loadAlerts() {
+  let board = null;
+  try {
+    board = await api("GET", "/platform/v1/alerts/dashboard");
+  } catch (e) {
+    toast("加载告警看板失败: " + e.message, true);
+    return;
+  }
+  state.alertBoard = board;
+  const badge = $("alerts-state");
+  badge.className = "badge " + ALERT_STATE_BADGE[board.state];
+  badge.textContent = ALERT_STATE_LABEL[board.state] || board.state;
+
+  const runs = board.runs;
+  const strip = $("alerts-stats");
+  const fragment = document.createDocumentFragment();
+  [
+    [String(board.alerts.filter((a) => a.firing).length), "触发中的告警"],
+    [String(runs.finished), "已结束 run（" + windowText(board.window_seconds) + "）"],
+    [runs.failure_rate === null ? "—" : (runs.failure_rate * 100).toFixed(1) + "%", "失败率"],
+    [String(runs.in_flight.queued + runs.in_flight.running), "在途 run"],
+    [board.budget.enabled ? (board.budget.ratio * 100).toFixed(0) + "%" : "—", "预算占用"],
+  ].forEach(([value, label]) => {
+    const box = el("div", "stat");
+    box.appendChild(el("div", "stat-value", value));
+    box.appendChild(el("div", "stat-label", label));
+    fragment.appendChild(box);
+  });
+  strip.replaceChildren(fragment);
+
+  renderAlertRules(board.alerts);
+  renderAlertTimeline(runs, board.window_seconds);
+  renderAlertSide(board);
+  renderAlertsCount(board.alerts);
+}
+
+function renderAlertsCount(alerts) {
+  const firing = alerts.filter((a) => a.firing);
+  const badge = $("alerts-count");
+  badge.hidden = firing.length === 0;
+  badge.textContent = String(firing.length);
+  badge.className = "rail-count" + (firing.some((a) => a.state === "critical") ? "" : " warn");
+}
+
+async function refreshAlertsCount() {
+  try {
+    const data = await api("GET", "/platform/v1/alerts");
+    renderAlertsCount(data.alerts);
+  } catch (e) {
+    $("alerts-count").hidden = true;
+  }
+}
+
 /* ------------------------------ traces ------------------------------ */
 
 function traceQuery() {
@@ -1286,6 +1482,7 @@ $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
 $("reload-traces").onclick = () => loadTraces();
+$("reload-alerts").onclick = () => loadAlerts();
 $("login-button") && ($("login-button").onclick = () => {
   window.location.href = "/platform/v1/auth/login";
 });
@@ -1372,7 +1569,12 @@ $("lab-file").onchange = importLab;
   const view = location.hash.slice(1);
   if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
   await Promise.all([loadCatalogs(),loadAgents()]);
-  if (!["lab","channels","logs","traces"].includes(state.view)) switchView(state.view);
+  if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);
+  refreshAlertsCount();
+  setInterval(() => {
+    if (document.hidden) return;
+    if (state.view === "alerts") loadAlerts(); else refreshAlertsCount();
+  }, 30000);
   setInterval(() => { if (state.view === "agents" && !document.hidden) renderStats(); }, 20000);
 })();
 
@@ -1524,6 +1726,232 @@ function openBindingEditor(agent) {
       openAgent(agent.name);
     } catch (e) {
       toast(e.message, true);
+    }
+  };
+  foot.appendChild(save);
+  box.appendChild(foot);
+
+  overlay.appendChild(box);
+  overlay.classList.remove("hidden");
+}
+
+/* --------------------------- tool confirmation --------------------------- */
+
+const CONFIRM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.:\/-]*$/;
+const CONFIRM_STATUS_LABEL = {
+  pending: "待确认", approved: "已批准", rejected: "已拒绝", expired: "已超时",
+  consumed: "已执行", send_failed: "卡片未送达（已拒绝）",
+};
+
+function describeConfirmation(policy) {
+  if (!policy || (!(policy.tools || []).length && !(policy.tool_prefixes || []).length)) return "未启用";
+  const parts = [];
+  if ((policy.tools || []).length) parts.push("工具 " + policy.tools.join(", "));
+  if ((policy.tool_prefixes || []).length) parts.push("前缀 " + policy.tool_prefixes.join(", "));
+  return parts.join("；") + " · " + (policy.timeout_seconds || 30) + "s 超时";
+}
+
+function splitNames(text) {
+  return String(text || "").split(/[\n,，;；]+/).map((part) => part.trim()).filter(Boolean);
+}
+
+// Mirrors ConfirmationPolicy in control-plane/app/schemas.py; the server
+// stays the authority, this only saves a round trip and names the field.
+function validateConfirmationForm(form) {
+  const problems = [];
+  const checkNames = (label, names, limit) => {
+    if (names.length > limit) problems.push(label + "最多 " + limit + " 个，现在有 " + names.length + " 个");
+    names.forEach((name) => {
+      if (name.length > 128) problems.push(label + " “" + name.slice(0, 20) + "…” 超过 128 个字符");
+      else if (!CONFIRM_NAME_RE.test(name)) {
+        problems.push(label + " “" + name + "” 不合法：只能用字母、数字和 _ . : / -，不支持空格与通配符（前缀按“开头匹配”）");
+      }
+    });
+  };
+  const tools = Array.from(new Set(form.tools));
+  const prefixes = Array.from(new Set(form.prefixes));
+  checkNames("工具名", tools, 64);
+  checkNames("前缀", prefixes, 32);
+  if (!tools.length && !prefixes.length) problems.push("至少填一个工具名或前缀；要关闭二次确认请取消勾选“启用”");
+  const seconds = Number(form.timeout);
+  if (!Number.isInteger(seconds) || seconds < 5 || seconds > 300) problems.push("超时秒数必须是 5–300 的整数");
+  if (form.prompt.trim().length > 500) problems.push("卡片文案最多 500 个字符，现在 " + form.prompt.trim().length + " 个");
+  return { problems: problems, tools: tools, prefixes: prefixes, seconds: seconds };
+}
+
+async function openConfirmationEditor(agent) {
+  let config = null;
+  try {
+    config = await api("GET", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation");
+  } catch (e) {
+    toast("读取二次确认配置失败: " + e.message, true);
+    return;
+  }
+  const policy = config.confirmation;
+  const writable = canWriteCatalog();
+
+  const overlay = $("wizard");
+  overlay.innerHTML = "";
+  const box = el("div", "wizard");
+
+  const head = el("div", "wizard-head");
+  head.appendChild(el("h2", "wizard-title", "工具二次确认 · " + agent.name));
+  head.appendChild(el("p", "wizard-sub",
+    "命中的工具在飞书渠道的对话里被拦下，先发卡片给发言人；批准后用锁定的参数再跑一轮，拒绝或超时则不执行。"
+    + "控制台里的测试对话没有飞书会话，不会被拦截。保存后立即生效，不需要重新发布。"));
+  box.appendChild(head);
+
+  const body = el("div", "wizard-body");
+
+  const enableRow = el("label", "field");
+  const enable = el("input");
+  enable.type = "checkbox";
+  enable.id = "confirm-enabled";
+  enable.checked = !!policy;
+  enable.style.width = "auto";
+  const enableText = el("span", null, "启用二次确认");
+  const enableWrap = el("div", "panel-foot");
+  enableWrap.append(enable, enableText);
+  enableRow.appendChild(enableWrap);
+  body.appendChild(enableRow);
+
+  const fields = el("div", "field");
+  fields.style.gap = "14px";
+  fields.style.display = "flex";
+  fields.style.flexDirection = "column";
+
+  function field(labelText, hint, control) {
+    const wrap = el("label", "field");
+    const label = el("span", null, labelText);
+    if (hint) label.appendChild(el("em", null, hint));
+    wrap.append(label, control);
+    return wrap;
+  }
+
+  const tools = el("textarea");
+  tools.id = "confirm-tools";
+  tools.rows = 3;
+  tools.placeholder = "每行一个，例如\nbash\nwrite_file";
+  tools.value = ((policy && policy.tools) || []).join("\n");
+  fields.appendChild(field("工具名", "精确匹配，每行一个", tools));
+
+  const prefixes = el("textarea");
+  prefixes.id = "confirm-prefixes";
+  prefixes.rows = 3;
+  prefixes.placeholder = "每行一个，例如 MCP 安装前缀\nmcp_danger_";
+  prefixes.value = ((policy && policy.tool_prefixes) || []).join("\n");
+  fields.appendChild(field("工具名前缀", "开头匹配，不支持 *", prefixes));
+
+  const timeout = el("input");
+  timeout.id = "confirm-timeout";
+  timeout.type = "number";
+  timeout.min = "5";
+  timeout.max = "300";
+  timeout.step = "1";
+  timeout.value = String((policy && policy.timeout_seconds) || config.default_timeout_seconds);
+  fields.appendChild(field("等待点击的秒数", "5–300，超时自动拒绝", timeout));
+
+  const prompt = el("textarea");
+  prompt.id = "confirm-prompt";
+  prompt.rows = 3;
+  prompt.maxLength = 500;
+  prompt.placeholder = config.default_prompt;
+  prompt.value = (policy && policy.prompt) || "";
+  fields.appendChild(field("卡片文案", "留空用默认文案，最多 500 字", prompt));
+  body.appendChild(fields);
+
+  const errors = el("div", "panel-detail");
+  errors.id = "confirm-errors";
+  errors.style.color = "var(--danger)";
+  errors.style.whiteSpace = "pre-wrap";
+  errors.hidden = true;
+  body.appendChild(errors);
+
+  function syncEnabled() {
+    [tools, prefixes, timeout, prompt].forEach((node) => { node.disabled = !enable.checked || !writable; });
+  }
+  enable.disabled = !writable;
+  enable.onchange = syncEnabled;
+  syncEnabled();
+  if (!writable) {
+    body.appendChild(el("div", "hint", "当前角色没有修改二次确认的权限（需要 owner 或 admin），这里只读。"));
+  }
+
+  body.appendChild(el("div", "field", "最近的确认记录"));
+  const history = el("div", "pick-list");
+  history.id = "confirm-history";
+  history.appendChild(el("div", "hint", "加载中…"));
+  body.appendChild(history);
+  box.appendChild(body);
+
+  api("GET", "/platform/v1/confirmations?agent=" + encodeURIComponent(agent.name)).then((rows) => {
+    history.innerHTML = "";
+    if (!rows || !rows.length) {
+      history.appendChild(el("div", "hint", "还没有确认记录"));
+      return;
+    }
+    rows.slice(0, 10).forEach((row) => {
+      const item = el("div", "pick");
+      const text = el("div", "pick-text");
+      text.appendChild(el("div", "pick-name",
+        row.tool_name + " · " + (CONFIRM_STATUS_LABEL[row.status] || row.status)));
+      text.appendChild(el("div", "pick-desc",
+        (row.created_at || "").replace("T", " ").slice(0, 19) + " · " + row.channel
+        + (row.external_user_id ? " · " + row.external_user_id : "")));
+      if (row.error) {
+        const why = el("div", "pick-desc", "原因：" + row.error);
+        why.style.color = "var(--danger)";
+        text.appendChild(why);
+      }
+      item.appendChild(text);
+      history.appendChild(item);
+    });
+  }).catch((e) => {
+    history.innerHTML = "";
+    history.appendChild(el("div", "hint", "读取确认记录失败：" + e.message));
+  });
+
+  const foot = el("div", "wizard-foot");
+  const cancel = el("button", "btn ghost", "取消");
+  cancel.onclick = closeWizard;
+  foot.appendChild(cancel);
+  foot.appendChild(el("span", "spacer"));
+  const save = el("button", "btn primary", "保存");
+  save.id = "confirm-save";
+  save.disabled = !writable;
+  save.onclick = async () => {
+    let payload;
+    if (!enable.checked) {
+      payload = { confirmation: null };
+    } else {
+      const form = {
+        tools: splitNames(tools.value),
+        prefixes: splitNames(prefixes.value),
+        timeout: timeout.value,
+        prompt: prompt.value,
+      };
+      const checked = validateConfirmationForm(form);
+      if (checked.problems.length) {
+        errors.textContent = checked.problems.join("\n");
+        errors.hidden = false;
+        return;
+      }
+      const next = { tools: checked.tools, tool_prefixes: checked.prefixes, timeout_seconds: checked.seconds };
+      if (form.prompt.trim()) next.prompt = form.prompt.trim();
+      payload = { confirmation: next };
+    }
+    errors.hidden = true;
+    save.disabled = true;
+    try {
+      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation", payload);
+      closeWizard();
+      toast(enable.checked ? "二次确认已保存，立即生效" : "二次确认已关闭");
+      await loadAgents();
+      openAgent(agent.name);
+    } catch (e) {
+      save.disabled = false;
+      errors.textContent = "保存失败：" + e.message;
+      errors.hidden = false;
     }
   };
   foot.appendChild(save);

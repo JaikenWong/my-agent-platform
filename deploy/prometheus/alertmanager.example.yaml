@@ -1,0 +1,23 @@
+# Example Alertmanager routing for the platform alerts (R-5.6). Not applied by
+# any manifest in this repository -- copy what you need.
+#
+# No secret value belongs here. The receiver URL is read from a file the
+# deployment mounts from a Secret (the key name is the only thing committed).
+route:
+  receiver: platform-oncall
+  group_by: [tenant, rule]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: platform-oncall
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/platform-alert-webhook-url
+        send_resolved: true
+
+inhibit_rules:
+  # A critical alert on a rule silences its own warning.
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [tenant, rule]

@@ -261,6 +261,51 @@ def render_metrics(data: dict[str, Any]) -> str:
         [f"platform_usage_cost_total {usage.get('cost', 0)}"],
     )
 
+    budget_data = data.get("budget")
+    if budget_data:
+        emit(
+            "platform_budget_tokens",
+            "gauge",
+            "The tenant's token budget in the last window: charged (confirmed), "
+            "reserved (set aside by runs in flight), available (what a new run may reserve), limit.",
+            [
+                f'platform_budget_tokens{{kind="{kind}"}} {budget_data.get(kind, 0)}'
+                for kind in ("limit", "charged", "reserved", "available")
+            ],
+        )
+
+    alerts = data.get("alerts")
+    if alerts:
+        levels = {"ok": 0, "no_data": 0, "disabled": 0, "warning": 1, "critical": 2}
+        emit(
+            "platform_alert_level",
+            "gauge",
+            "The state of an alert rule: 0 ok (or no data), 1 warning, 2 critical. "
+            "Evaluated from persisted rows, so every replica reports the same.",
+            [f'platform_alert_level{{rule="{item["rule"]}"}} {levels.get(item["state"], 0)}' for item in alerts],
+        )
+        emit(
+            "platform_alert_value",
+            "gauge",
+            "The value an alert rule compares to its thresholds (a ratio or a count). "
+            "Absent while the rule has too few samples or is disabled.",
+            [
+                f'platform_alert_value{{rule="{item["rule"]}"}} {item["value"]}'
+                for item in alerts
+                if item.get("value") is not None
+            ],
+        )
+        emit(
+            "platform_alert_threshold",
+            "gauge",
+            "The configured thresholds of an alert rule (PLATFORM_ALERT_*).",
+            [
+                f'platform_alert_threshold{{rule="{item["rule"]}",level="{level}"}} {value}'
+                for item in alerts
+                for level, value in item["thresholds"].items()
+            ],
+        )
+
     return "\n".join(lines) + "\n"
 
 
