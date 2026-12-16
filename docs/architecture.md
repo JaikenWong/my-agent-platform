@@ -613,6 +613,8 @@ GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界—�
 | 待确认表 | `platform_data.pending_confirmations` | 默认 30s 超时；批准锁定 `args_digest` 后单次消费 |
 | 飞书卡片 | `channels/feishu.py` | interactive 卡片；仅 `external_user_id` 原发言人可点 |
 | 非渠道 run | 控制台对话等 | 无卡片目标 → check 直接 `allow`，不拦 |
+| 控制台编辑 | Agent 抽屉「二次确认」 | `GET/PUT /platform/v1/agents/{name}/confirmation`（写需 `confirmations:write`）；不重新发布，每次 check 读库，多副本一致 |
+| 发送失败 | `confirmations.check_tool_call` | 卡片发不出（渠道未配 / 超过 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS` / 飞书拒绝）→ 行记 `send_failed` + `card_error`、审计 `confirmation.send_failed`，返回 `deny`；不等待、不留 pending |
 
 ```mermaid
 sequenceDiagram
@@ -625,8 +627,13 @@ sequenceDiagram
   Note over GW,MW: 渠道 run 执行中，工具命中策略
   MW->>CP: POST /confirmations/check
   CP->>CP: 写 pending（digest + token + 超时）
-  CP->>FS: 发交互卡片
-  CP-->>MW: await_confirmation
+  alt 卡片送达
+    CP->>FS: 发交互卡片
+    CP-->>MW: await_confirmation
+  else 发送失败 / 超时（≤3s）
+    CP->>CP: status=send_failed + card_error
+    CP-->>MW: deny（说明谁拒绝、为什么）
+  end
   MW-->>GW: ToolMessage（本轮不执行工具）
 
   User->>FS: 点批准 / 拒绝

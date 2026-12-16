@@ -102,4 +102,4 @@ scripts/                构建 / 下发 / 验证脚本
 - 执行面：`run_events` 按 run 连续编号，`GET /runs/{id}/events?after=<seq>` 按水位续拉；
   集群实测 seq 1→2→3、`after=1` 得 [2,3]、`limit=1` 逐页翻完
 - 目录生效：`GET /catalog/verify` 读回三个目录比对，集群实测「干净→注入不一致→`enabled_mismatch`→还原」
-- 单测：191 个
+- 单测：240 个

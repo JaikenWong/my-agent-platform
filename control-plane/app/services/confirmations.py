@@ -9,6 +9,7 @@ args digest and consumed once.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -21,9 +22,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.channels.base import ChannelAdapter, InboundMessage
+from app.config import settings
 from app.logs import event
-from app.models import Agent, AuditLog, PendingConfirmation, PlatformRun
-from app.schemas import AgentDefinition, ConfirmationCheckResponse, ConfirmationPolicy
+from app.models import Agent, AgentVersion, AuditLog, PendingConfirmation, PlatformRun
+from app.schemas import (
+    AgentDefinition,
+    ConfirmationCheckResponse,
+    ConfirmationConfig,
+    ConfirmationPolicy,
+)
 from app.services import runs as run_service
 
 logger = logging.getLogger(__name__)
@@ -36,6 +43,9 @@ STATUS_APPROVED = "approved"
 STATUS_REJECTED = "rejected"
 STATUS_EXPIRED = "expired"
 STATUS_CONSUMED = "consumed"
+STATUS_SEND_FAILED = "send_failed"
+
+MAX_CARD_ERROR_CHARS = 500
 
 
 def args_digest(args: Any) -> str:
@@ -183,9 +193,11 @@ async def check_tool_call(
     await session.commit()
     await session.refresh(pending)
 
-    card_id = await _send_confirm_card(adapter, pending=pending, timeout_seconds=timeout)
-    if card_id:
-        pending.card_message_id = card_id
+    delivery = await _send_confirm_card(adapter, pending=pending, timeout_seconds=timeout)
+    if not delivery.ok:
+        return await _deny_undeliverable(session, pending=pending, tool=tool, run=run, reason=delivery.error)
+    if delivery.card_id:
+        pending.card_message_id = delivery.card_id
         await session.commit()
 
     await _audit(
@@ -418,45 +430,126 @@ async def _resolve_run(
     return await session.scalar(query.order_by(PlatformRun.created_at.desc()).limit(1))
 
 
+class _CardDelivery:
+    """Outcome of trying to put the card in front of the user."""
+
+    __slots__ = ("card_id", "error")
+
+    def __init__(self, card_id: str | None = None, error: str | None = None) -> None:
+        self.card_id = card_id
+        self.error = error
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
+def _clip_error(reason: str) -> str:
+    text = " ".join(reason.split())
+    if len(text) > MAX_CARD_ERROR_CHARS:
+        return text[: MAX_CARD_ERROR_CHARS - 1] + "…"
+    return text
+
+
+async def _deny_undeliverable(
+    session: AsyncSession,
+    *,
+    pending: PendingConfirmation,
+    tool: str,
+    run: PlatformRun,
+    reason: str | None,
+) -> ConfirmationCheckResponse:
+    """The card never reached the user: nobody can approve, so the tool is denied.
+
+    The row is kept (status ``send_failed`` + ``card_error``) so an operator
+    can see why from the confirmation history, and a click on a card that
+    arrives late finds a decided row instead of a live one.
+    """
+    detail = _clip_error(reason or "unknown delivery error")
+    now = datetime.now(UTC)
+    pending.status = STATUS_SEND_FAILED
+    pending.card_error = detail
+    pending.decided_at = now
+    await session.commit()
+
+    await _audit(
+        session,
+        tenant_id=run.tenant_id,
+        action="confirmation.send_failed",
+        resource_id=str(pending.id),
+        detail={"tool": tool, "args_digest": pending.args_digest, "run_id": str(run.id), "error": detail},
+    )
+    event(
+        logger,
+        "confirmation.send_failed",
+        confirmation=str(pending.id),
+        tool=tool,
+        run=str(run.id),
+        error=detail,
+    )
+    logger.warning("confirmation %s: card not delivered, tool %r denied: %s", pending.id, tool, detail)
+
+    return ConfirmationCheckResponse(
+        action="deny",
+        confirmation_id=str(pending.id),
+        args_digest=pending.args_digest,
+        message=(
+            f"Tool {tool!r} was refused by the platform: it needs the user's confirmation in "
+            f"{pending.channel}, but the confirmation card could not be delivered ({detail}), "
+            "so the user had no way to approve it. Nothing was executed. "
+            "Tell the user the confirmation could not be sent; do not retry this tool call."
+        ),
+    )
+
+
 async def _send_confirm_card(
     adapter: ChannelAdapter | None,
     *,
     pending: PendingConfirmation,
     timeout_seconds: int,
-) -> str | None:
+) -> _CardDelivery:
+    """Send the card without ever raising or waiting longer than the card timeout."""
     if adapter is None:
         try:
             from app.channels.registry import build_channel
 
             adapter = build_channel(pending.channel)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             logger.warning("confirmation card: channel %s unavailable", pending.channel, exc_info=True)
-            return None
+            return _CardDelivery(error=f"channel {pending.channel!r} is not available: {exc}")
 
     send = getattr(adapter, "send_confirmation_card", None)
     if send is None:
         logger.warning("confirmation card: adapter %s cannot send interactive cards", pending.channel)
-        return None
+        return _CardDelivery(error=f"channel {pending.channel!r} cannot send interactive cards")
 
     args_preview = json.dumps(pending.tool_args, ensure_ascii=False, default=str)
     if len(args_preview) > 500:
         args_preview = args_preview[:500] + "…"
 
+    limit = float(settings.confirmation_card_timeout_seconds)
     try:
-        return await send(
-            chat_id=pending.chat_id,
-            reply_to_message_id=pending.source_message_id or None,
-            confirmation_id=str(pending.id),
-            action_token=pending.action_token,
-            tool_name=pending.tool_name,
-            args_preview=args_preview,
-            args_digest=pending.args_digest,
-            prompt=pending.prompt,
-            timeout_seconds=timeout_seconds,
+        card_id = await asyncio.wait_for(
+            send(
+                chat_id=pending.chat_id,
+                reply_to_message_id=pending.source_message_id or None,
+                confirmation_id=str(pending.id),
+                action_token=pending.action_token,
+                tool_name=pending.tool_name,
+                args_preview=args_preview,
+                args_digest=pending.args_digest,
+                prompt=pending.prompt,
+                timeout_seconds=timeout_seconds,
+            ),
+            timeout=limit,
         )
-    except Exception:  # noqa: BLE001
+    except TimeoutError:
+        logger.warning("confirmation card send timed out for %s after %ss", pending.id, limit)
+        return _CardDelivery(error=f"the {pending.channel} API did not accept the card within {limit:g}s")
+    except Exception as exc:  # noqa: BLE001
         logger.warning("confirmation card send failed for %s", pending.id, exc_info=True)
-        return None
+        return _CardDelivery(error=str(exc) or type(exc).__name__)
+    return _CardDelivery(card_id=card_id or None)
 
 
 def _as_uuid(value: Any) -> uuid.UUID | None:
@@ -487,3 +580,68 @@ async def _audit(
         )
     )
     await session.commit()
+
+
+def default_config() -> tuple[int, str]:
+    return DEFAULT_TIMEOUT_SECONDS, DEFAULT_PROMPT
+
+
+def read_config(agent: Agent) -> ConfirmationConfig:
+    """The stored policy of *agent* plus the defaults the console shows next to it."""
+    policy = _parse_policy(agent.definition if isinstance(agent.definition, dict) else None)
+    return ConfirmationConfig(
+        agent=agent.name,
+        version=agent.version or 1,
+        confirmation=policy,
+        default_timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+        default_prompt=DEFAULT_PROMPT,
+    )
+
+
+async def update_policy(
+    session: AsyncSession,
+    *,
+    agent: Agent,
+    policy: ConfirmationPolicy | None,
+    actor_id: str | None = None,
+) -> Agent:
+    """Store a new confirmation policy on the agent (``None`` switches it off).
+
+    The policy is platform-owned and never projected to DeerFlow; the check
+    endpoint reads it from the database on every call, so no republish is
+    needed and every control-plane replica sees the change at once. The
+    change still gets its own version row so the history shows who-changed-what.
+    """
+    definition = dict(agent.definition or {})
+    if policy is None:
+        definition.pop("confirmation", None)
+    else:
+        definition["confirmation"] = policy.model_dump(mode="json")
+    # Reject a definition that no longer validates before writing anything.
+    AgentDefinition.model_validate(definition)
+
+    agent.definition = definition
+    agent.version = (agent.version or 1) + 1
+    session.add(
+        AgentVersion(agent_id=agent.id, version=agent.version, definition=definition, created_by=None)
+    )
+    session.add(
+        AuditLog(
+            tenant_id=str(agent.tenant_id),
+            actor_id=actor_id,
+            action="agent.confirmation_updated",
+            resource_type="agent",
+            resource_id=str(agent.id),
+            detail={
+                "name": agent.name,
+                "version": agent.version,
+                "enabled": policy is not None,
+                "tools": list(policy.tools) if policy else [],
+                "tool_prefixes": list(policy.tool_prefixes) if policy else [],
+                "timeout_seconds": policy.timeout_seconds if policy else None,
+            },
+        )
+    )
+    await session.commit()
+    await session.refresh(agent)
+    return agent

@@ -13,8 +13,17 @@ from app.config import settings
 from app.db import get_session
 from app.deerflow.client import DeerFlowClient, DeerFlowError
 from app.models import Agent, AgentVersion
-from app.schemas import AgentDefinition, AgentRecord, ChatRequest, ChatResponse
+from app.auth.roles import can
+from app.schemas import (
+    AgentDefinition,
+    AgentRecord,
+    ChatRequest,
+    ChatResponse,
+    ConfirmationConfig,
+    ConfirmationUpdate,
+)
 from app.security import PlatformPrincipal, get_principal, require_permission
+from app.services import confirmations as confirm_service
 from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
 from app.services.conversation import ConversationError, run_conversation
 from app.services.tenants import resolve_tenant_id
@@ -67,6 +76,18 @@ async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name:
     return agent
 
 
+def _require_confirmation_write(principal: PlatformPrincipal) -> None:
+    """Changing which tools need a human click is a governance act, not an edit."""
+    if not can(principal.role, "confirmations:write"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"the role {principal.role!r} is not allowed to confirmations:write, "
+                "so it cannot change an agent's tool confirmation policy"
+            ),
+        )
+
+
 async def _record_usage(
     session: AsyncSession,
     client: DeerFlowClient,
@@ -99,6 +120,8 @@ async def create_agent(
     session: AsyncSession = Depends(get_session),
 ) -> AgentRecord:
     """Create a draft agent. Publishing is a separate, explicit step."""
+    if definition.confirmation is not None:
+        _require_confirmation_write(principal)
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     try:
         agent = await create_draft(
@@ -154,6 +177,9 @@ async def update_agent(
             status_code=status.HTTP_409_CONFLICT,
             detail="the agent name cannot be changed",
         )
+
+    if definition.confirmation != confirm_service.read_config(agent).confirmation:
+        _require_confirmation_write(principal)
 
     payload = definition.model_dump(mode="json")
     agent.definition = payload
@@ -332,6 +358,40 @@ async def list_models(
     finally:
         await client.aclose()
     return {"models": models}
+
+
+@router.get("/agents/{name}/confirmation", response_model=ConfirmationConfig)
+async def get_confirmation(
+    name: str,
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
+    session: AsyncSession = Depends(get_session),
+) -> ConfirmationConfig:
+    """The tool-confirmation policy of one agent, with the platform defaults."""
+    return confirm_service.read_config(await _find_agent(session, principal, name))
+
+
+@router.put("/agents/{name}/confirmation", response_model=ConfirmationConfig)
+async def put_confirmation(
+    name: str,
+    body: ConfirmationUpdate,
+    principal: PlatformPrincipal = Depends(require_permission("confirmations:write")),
+    session: AsyncSession = Depends(get_session),
+) -> ConfirmationConfig:
+    """Replace the tool-confirmation policy (``confirmation: null`` switches it off).
+
+    The policy is platform-owned and is read from the database by every
+    check, so it takes effect without republishing the agent to DeerFlow.
+    """
+    agent = await _find_agent(session, principal, name)
+    if agent.status == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"agent {name!r} is archived; its confirmation policy can no longer be changed",
+        )
+    agent = await confirm_service.update_policy(
+        session, agent=agent, policy=body.confirmation, actor_id=None
+    )
+    return confirm_service.read_config(agent)
 
 
 @router.get("/agents/{name}/versions")
