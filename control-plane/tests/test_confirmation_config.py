@@ -170,6 +170,7 @@ async def test_put_stores_policy_versions_it_and_does_not_republish(monkeypatch:
         "tool_prefixes": ["mcp_danger_"],
         "timeout_seconds": 45,
         "prompt": "确认？",
+        "mode": None,
     }
     assert agent.definition["confirmation"]["timeout_seconds"] == 45
     kinds = [type(row).__name__ for row in session.added]

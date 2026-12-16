@@ -346,6 +346,20 @@ class _FakeClient:
     async def create_thread(self, payload):  # noqa: ARG002
         return {"thread_id": "th-1"}
 
+    async def create_run(self, thread_id, payload):  # noqa: ARG002
+        return {"run_id": "gr-1"}
+
+    async def get_run(self, thread_id, run_id):  # noqa: ARG002
+        return {"run_id": "gr-1", "status": "success"}
+
+    async def get_thread(self, thread_id):  # noqa: ARG002
+        return {
+            "thread_id": "th-1",
+            "status": "idle",
+            "interrupts": {},
+            "values": {"messages": [{"type": "ai", "content": "答案"}]},
+        }
+
     async def get_thread_token_usage(self, thread_id):  # noqa: ARG002
         return {"total_input_tokens": 10, "total_output_tokens": 5, "by_model": {"deepseek": {}}}
 

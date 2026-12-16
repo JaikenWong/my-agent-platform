@@ -132,6 +132,10 @@ class ConfirmationPolicy(BaseModel):
     tool_prefixes: list[str] = Field(default_factory=list, max_length=32)
     timeout_seconds: int = Field(default=30, ge=5, le=300)
     prompt: str | None = Field(default=None, max_length=500)
+    # ``resume`` pauses the run and continues the same checkpoint after the
+    # click (path B); ``refuse`` refuses the tool and queues a new turn (path
+    # A). ``None`` follows the platform default (``PLATFORM_CONFIRMATION_DEFAULT_MODE``).
+    mode: Literal["resume", "refuse"] | None = None
 
     @field_validator("tools")
     @classmethod
@@ -185,6 +189,8 @@ class ConfirmationConfig(BaseModel):
     confirmation: ConfirmationPolicy | None = None
     default_timeout_seconds: int
     default_prompt: str
+    # What an agent without ``confirmation.mode`` gets (the platform default).
+    default_mode: str = "resume"
 
 
 class AgentDefinition(BaseModel):
@@ -358,6 +364,7 @@ class RunState(BaseModel):
     reply: str | None = None
     error: str | None = None
     trace_id: str | None = None
+    paused_at: str | None = None
     created_at: str
     updated_at: str
 
@@ -501,15 +508,23 @@ class ConfirmationCheckRequest(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
     trace_id: str | None = Field(default=None, max_length=64)
     thread_id: str | None = Field(default=None, max_length=64)
+    # The model's id of this tool call: with the run it is the idempotency key
+    # of a path B confirmation (a resumed run replays the check).
+    tool_call_id: str | None = Field(default=None, max_length=128)
+    # What the calling middleware can do. Only a middleware that says
+    # ``interrupt`` is given the pause-and-resume answer; everything else gets
+    # the path A refusal, so an old gateway image cannot lose an approval.
+    capabilities: list[str] = Field(default_factory=list, max_length=8)
 
 
 class ConfirmationCheckResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["allow", "await_confirmation", "deny"]
+    action: Literal["allow", "await_confirmation", "interrupt", "deny"]
     confirmation_id: str | None = None
     message: str | None = None
     args_digest: str | None = None
+    expires_at: str | None = None
 
 
 class ConfirmationRecord(BaseModel):
@@ -528,4 +543,6 @@ class ConfirmationRecord(BaseModel):
     expires_at: str
     decided_at: str | None = None
     error: str | None = None
+    mode: str = "refuse"
+    run_id: str | None = None
     created_at: str

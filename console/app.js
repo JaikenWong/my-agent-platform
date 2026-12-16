@@ -1445,7 +1445,8 @@ function describeConfirmation(policy) {
   const parts = [];
   if ((policy.tools || []).length) parts.push("工具 " + policy.tools.join(", "));
   if ((policy.tool_prefixes || []).length) parts.push("前缀 " + policy.tool_prefixes.join(", "));
-  return parts.join("；") + " · " + (policy.timeout_seconds || 30) + "s 超时";
+  const modeText = policy.mode === "refuse" ? " · 拒绝后重开" : policy.mode === "resume" ? " · 暂停恢复" : "";
+  return parts.join("；") + " · " + (policy.timeout_seconds || 30) + "s 超时" + modeText;
 }
 
 function splitNames(text) {
@@ -1494,7 +1495,8 @@ async function openConfirmationEditor(agent) {
   const head = el("div", "wizard-head");
   head.appendChild(el("h2", "wizard-title", "工具二次确认 · " + agent.name));
   head.appendChild(el("p", "wizard-sub",
-    "命中的工具在飞书渠道的对话里被拦下，先发卡片给发言人；批准后用锁定的参数再跑一轮，拒绝或超时则不执行。"
+    "命中的工具在飞书渠道的对话里被拦下，先发卡片给发言人。恢复模式：同一个 run 暂停等待，批准后用锁定的参数接着执行，拒绝或超时则不执行；"
+    + "拒绝模式：先拒绝这一轮，批准后再开一轮。"
     + "控制台里的测试对话没有飞书会话，不会被拦截。保存后立即生效，不需要重新发布。"));
   box.appendChild(head);
 
@@ -1548,6 +1550,19 @@ async function openConfirmationEditor(agent) {
   timeout.value = String((policy && policy.timeout_seconds) || config.default_timeout_seconds);
   fields.appendChild(field("等待点击的秒数", "5–300，超时自动拒绝", timeout));
 
+  const modeLabels = { resume: "恢复（同一个 run 暂停并继续）", refuse: "拒绝后重开一轮（旧行为）" };
+  const mode = el("select");
+  mode.id = "confirm-mode";
+  const inherited = config.default_mode || "resume";
+  [["", "跟随平台默认（" + (modeLabels[inherited] || inherited) + "）"], ["resume", modeLabels.resume],
+    ["refuse", modeLabels.refuse]].forEach((pair) => {
+    const option = el("option", null, pair[1]);
+    option.value = pair[0];
+    mode.appendChild(option);
+  });
+  mode.value = (policy && policy.mode) || "";
+  fields.appendChild(field("确认方式", "中间件不支持暂停时自动退回“拒绝后重开”", mode));
+
   const prompt = el("textarea");
   prompt.id = "confirm-prompt";
   prompt.rows = 3;
@@ -1565,7 +1580,7 @@ async function openConfirmationEditor(agent) {
   body.appendChild(errors);
 
   function syncEnabled() {
-    [tools, prefixes, timeout, prompt].forEach((node) => { node.disabled = !enable.checked || !writable; });
+    [tools, prefixes, timeout, mode, prompt].forEach((node) => { node.disabled = !enable.checked || !writable; });
   }
   enable.disabled = !writable;
   enable.onchange = syncEnabled;
@@ -1634,6 +1649,7 @@ async function openConfirmationEditor(agent) {
         return;
       }
       const next = { tools: checked.tools, tool_prefixes: checked.prefixes, timeout_seconds: checked.seconds };
+      if (mode.value) next.mode = mode.value;
       if (form.prompt.trim()) next.prompt = form.prompt.trim();
       payload = { confirmation: next };
     }

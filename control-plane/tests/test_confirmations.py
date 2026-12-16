@@ -47,6 +47,14 @@ def test_args_digest_is_stable() -> None:
     assert args_digest({"a": 1}) != args_digest({"a": 2})
 
 
+def test_args_digest_golden_vectors_match_the_middleware() -> None:
+    """The middleware computes the same digest in another process; these vectors are
+    pinned in ``extensions/platform-middlewares/tests/test_confirm_interrupt.py`` too."""
+    assert args_digest({"path": "/a", "n": 1, "u": "中文"}) == "299747433626b5568c6b553ad4258ebe"
+    assert args_digest({}) == "44136fa355b3678a1146ad16f7e8649e"
+    assert args_digest({"b": [1, 2], "a": None}) == "c5f84d13a25f42c915a0a02ab8e5d18a"
+
+
 def test_confirmation_is_not_projected_to_deerflow() -> None:
     definition = AgentDefinition.model_validate(
         {

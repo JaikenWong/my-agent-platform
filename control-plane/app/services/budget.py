@@ -433,6 +433,25 @@ async def hold(
     return row
 
 
+async def unhold(session: AsyncSession, *, tenant_id: uuid.UUID, key: str) -> BudgetReservation | None:
+    """A paused run is going again: it is no longer ``paused`` in the ledger.
+
+    The baseline stays (the thread total at the first dispatch), so the final
+    settlement counts everything the run used across the pause, once.
+    """
+    if not enabled():
+        return None
+    row = await _by_key(session, tenant_id, key, for_update=True)
+    if row is None or row.state != RESERVED:
+        return row
+    if row.outcome == OUTCOME_PAUSED:
+        row.outcome = None
+        row.reason = None
+        row.expires_at = datetime.now(UTC) + timedelta(seconds=settings.budget_reservation_ttl_seconds)
+        await session.flush()
+    return row
+
+
 async def settle_unknown(
     session: AsyncSession,
     *,

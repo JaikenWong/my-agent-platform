@@ -3,8 +3,8 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-16，含预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）、
-> 控制台编辑二次确认与「卡片发送失败即拒绝」；
+> 最后更新 2026-12-16，含预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A（后备）与**路径 B（同 run 暂停 / 恢复，默认）**
+> （`confirmation` + `PlatformConfirmMiddleware` + run 状态 `paused`）、控制台编辑二次确认与「卡片发送失败即拒绝」；
 > 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
 ---
@@ -18,7 +18,7 @@
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 A2A 和 Skill 审批流仍待实现；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
 
-控制面测试现为 291 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 295）、中间件 13 项；
+控制面测试现为 311 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 26 项；
 评测工具单测 8 项、`make harness-test` 12 项、3 沙箱 × 3 框架矩阵（9 格）为上一轮维护的结果，本轮未复跑。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -31,7 +31,7 @@ flowchart LR
     Obs["Trace + Loki"]
     Ch["飞书渠道"]
     Run["异步 run 队列"]
-    CF["二次确认路径 A"]
+    CF["二次确认路径 A / B"]
     Bud["预算预留结算（run 级）"]
   end
   subgraph todo["仍待做"]
@@ -146,7 +146,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 291 passed, 4 skipped
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 311 passed, 11 skipped（4 个需 Postgres，7 个需 DEERFLOW_SRC）
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
 curl -s http://127.0.0.1:18081/healthz                    # 期望 200
@@ -180,7 +180,7 @@ control-plane/app/
     observability.py 从落库 span 聚合调用链与 metrics
     logs.py          Loki 查询：build_query / parse_lines / LogStore
     channels.py      渠道路由：绑定解析、事件去重、跑 run、回包
-    confirmations.py 工具二次确认（路径 A：登记 pending、发卡片、批准消费 digest）
+    confirmations.py 工具二次确认（路径 A / B：登记 pending、发卡片、pause→resume 命令、超时清扫、批准消费 digest）
     tracing.py       控制面 span 落库
     usage.py         token 用量快照（可 commit=False，与结算同事务）
     budget.py        预算预留 → 结算账本（reserve / release / settle_actual / forfeit / hold / reap）
@@ -192,7 +192,7 @@ control-plane/app/
 extensions/platform-middlewares/platform_middlewares/
   tenant_guard.py    越权守卫（注入 DeerFlow 进程）
   quota.py           在途配额检查（读 429 + reason；不可达按 fail_open，准入在控制面 services/budget.py）
-  confirm.py         工具二次确认（路径 A：拦截 + 飞书卡片 + 再开一轮）
+  confirm.py         工具二次确认（路径 B：interrupt() 暂停；路径 A：拦截 + 飞书卡片 + 再开一轮）
   audit.py           工具调用回传平台
 
 console/             无构建步骤的单页应用（app.js / index.html / styles.css）
@@ -215,25 +215,32 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
 | 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
-| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮；控制台可编辑 `confirmation`（Agent 抽屉「二次确认」）；卡片发送失败即拒绝并落库（`send_failed`） | 上游 DeerFlow interrupt/resume 契约未核验；中间件 `fail_open: true` 时控制面不可达仍会放行（见下） |
+| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **已实现（2026-12-16），默认 `resume`，真实 Gateway E2E 7 场景通过，尚未在集群实测**：run 新增非终态 `paused`；worker 改"提交 → 轮询 → 暂停 → 恢复"；`PlatformConfirmMiddleware` 自己 `interrupt()`；超时清扫、同会话串行、预算 `hold`；路径 A 保留为后备（`PLATFORM_CONFIRMATION_DEFAULT_MODE=refuse` 或 Agent 的 `confirmation.mode: refuse`）；控制台「二次确认」可选确认方式。设计见 [adr/0011](adr/0011-飞书确认路径B暂停恢复.md) | **待决策**：集群实测前默认值是否先发 `refuse`；多副本 Gateway 的 resume 未验证；子 Agent 里的工具走路径 A；`fail_open: true` 时控制面不可达仍会放行（见坑 9） |
 | 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
 
-**路径 A 一眼图**（对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)、需求 R-8.12）：
+**路径 B 一眼图**（默认；对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b)、需求 R-8.12）：
 
 ```mermaid
 sequenceDiagram
   participant U as 飞书用户
   participant CP as control-plane
+  participant W as worker
   participant MW as ConfirmMiddleware
   participant GW as 网关
-  U->>CP: 渠道消息 → 起 run
+  W->>GW: POST /runs（不阻塞）
   GW->>MW: 工具调用前
-  MW->>CP: /confirmations/check
+  MW->>CP: /confirmations/check（tool_call_id）
   CP-->>U: 交互卡片（仅原发言人）
-  CP-->>MW: await → 本轮拒工具
-  U->>CP: 批准 / 拒绝（≤30s）
-  CP->>GW: 另开一轮（批准则 digest 放行一次）
+  CP-->>MW: interrupt
+  MW->>GW: interrupt() → waiting_for_input
+  W->>CP: run → paused（释放 worker，预算 hold）
+  U->>CP: 批准 / 拒绝（≤30s，超时由清扫写拒绝）
+  CP->>CP: paused → queued（resume_command）
+  W->>GW: POST /runs {command.resume}（同线程检查点）
+  GW->>MW: 批准且 digest 一致 → 执行原工具；否则带原因返回
 ```
+
+路径 A（`mode: refuse` / 自动退回）：本轮拒工具，点完另开一轮，对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b)。
 
 相关代码：`services/confirmations.py`、`routers/confirmations.py`、`platform_middlewares/confirm.py`、`channels/feishu.py`。
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
@@ -324,7 +331,18 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    (b) 控制面整个不可达时中间件仍按 `fail_open` 放行——要强制拒绝得改成 `false`，代价是控制面故障期间**所有**工具调用都会被拒，需要人决定。
    改 `confirmation` 走 `PUT /agents/{name}/confirmation`（需 `confirmations:write`，owner/admin；member 改全量 `PUT /agents/{name}` 时若动了 `confirmation` 同样 403），保存即生效、无需重新发布，因为每次 check 都从库里读。
 
-9. **预算账本上线（2026-12-16 的改动，尚未在集群上实测）**：新表 `budget_reservations` 由控制面启动时 `create_all` 建出，不需要手动迁移；
+9b. **二次确认路径 B 的坑（2026-12-16，未在集群实测）。**
+   (a) 迁移是 `db._apply_column_migrations` 里幂等的 `ADD COLUMN IF NOT EXISTS`，没有 Alembic；`runs.status` 是 `String(16)`，`paused` 放得下。
+   (b) 暂停中的 run 没有租约，`reap_expired` 不会动它；只有 `confirmations.sweep`（每个 worker 每 5s）会处理超时与超过
+   `PLATFORM_CONFIRMATION_PAUSE_MAX_SECONDS`（900s）的暂停。看到一直 `paused` 先查 worker 有没有在跑、`GET /confirmations` 里该 run 的行。
+   (c) 同一会话里 run 暂停时，新消息会带 `after_run_id` 排在它后面（上游不会拦同线程的新 run，会悄悄丢掉暂停），所以"点之前再发一句话"会等到点完才处理。
+   (d) 中间件版本必须与控制面配套：旧中间件不带 `capabilities`，控制面会自动按路径 A 处理，不会出错，只是没有暂停。
+   (e) 真实 Gateway E2E（`make gateway-confirm-e2e DEERFLOW_SRC=<上游 checkout>`）借用上游 `tests/test_hitl_approval_api.py` 的夹具，
+   升级上游版本后先跑它：夹具改名或 interrupt 契约变了会在这里先红。上游 checkout 里要 `uv sync` 并 `uv pip install -e` 本仓库的 `platform-middlewares`。
+   (f) 多副本 Gateway 的 resume 没验证过：恢复请求必须到达能读到该线程检查点的 Gateway。
+   (g) 想回到旧行为：设 `PLATFORM_CONFIRMATION_DEFAULT_MODE=refuse`（全局，立刻生效、无需发布），或给某个 Agent 设 `confirmation.mode: refuse`。
+
+10. **预算账本上线（2026-12-16 的改动，尚未在集群上实测）**：新表 `budget_reservations` 由控制面启动时 `create_all` 建出，不需要手动迁移；
    升级前已排队的 run 没有预留，结算时按「无预留」走旧路径（只记用量快照），不会报错。
    额度判定现在以 `reserved` 扣减，**突发多个 run 会被 429 拒绝**——先看 `GET /platform/v1/usage` 的 `charged` / `reserved` 与
    `GET /platform/v1/usage/reservations` 里每笔的 `outcome` / `reason`，别直接调大 `PLATFORM_DAILY_TOKEN_QUOTA`。
@@ -351,7 +369,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 | --- | --- |
 | 功能做到没有、怎么验收 | [requirements.md](requirements.md)（含能力状态图与 R-8.12 确认流） |
 | 为什么这么设计 | [architecture.md](architecture.md)（Mermaid 拓扑/链路；图文版 [architecture.html](architecture.html)） |
-| 飞书工具二次确认（路径 A） | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp) + 上文 §5 一眼图 |
+| 飞书工具二次确认（路径 A / B） | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b) + [adr/0011](adr/0011-飞书确认路径B暂停恢复.md) + 上文 §5 一眼图 |
 | 和 DeerFlow 的接口事实与限制 | [deerflow-integration.md](deerflow-integration.md) |
 | 怎么跑、怎么验、踩过什么坑 | [local-runbook.md](local-runbook.md) |
 | 控制台每页干什么 | [console.md](console.md)（真实截图在 `docs/screenshots/`） |
@@ -366,7 +384,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 291 passed, 4 skipped
+- [ ] `pytest -q` 311 passed, 11 skipped
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）

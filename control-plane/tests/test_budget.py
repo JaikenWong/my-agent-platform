@@ -564,6 +564,22 @@ class _ConversationClient(_Client):
             raise self.run_error
         return {"status": "completed", "messages": [{"role": "assistant", "content": "ok"}]}
 
+    async def create_run(self, thread_id, payload):  # noqa: ARG002
+        if self.run_error:
+            raise self.run_error
+        return {"run_id": "gr-1"}
+
+    async def get_run(self, thread_id, run_id):  # noqa: ARG002
+        return {"run_id": "gr-1", "status": "success"}
+
+    async def get_thread(self, thread_id):  # noqa: ARG002
+        return {
+            "thread_id": "th-1",
+            "status": "idle",
+            "interrupts": {},
+            "values": {"messages": [{"type": "ai", "content": "ok"}]},
+        }
+
 
 async def test_a_finished_run_settles_at_actual_and_frees_the_rest(ledger_db) -> None:
     tenant = await _tenant(ledger_db)

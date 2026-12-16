@@ -97,7 +97,7 @@
       <span class="tag ok">知识库中心已落地</span>
       <span class="tag ok">Prometheus 指标已落地</span>
       <span class="tag ok">飞书 SSO 已落地</span>
-      <span class="tag ok">飞书二次确认路径 A</span>
+      <span class="tag ok">飞书二次确认路径 A / B</span>
       <span class="tag plan">Keycloak 适配器待补</span>
     </div>
   </header>
@@ -237,11 +237,11 @@
       </div>
 
       <div class="card">
-        <h3>⑥ 工具二次确认（路径 A）</h3>
+        <h3>⑥ 工具二次确认（路径 B 默认 / 路径 A 后备）</h3>
         <ol class="timeline">
           <li><strong>策略命中</strong><p>Agent 定义 <code>confirmation</code>（不投影到 DeerFlow）；中间件 <code>POST /confirmations/check</code>。</p></li>
           <li><strong>飞书卡片</strong><p>登记 <code>pending_confirmations</code>，发 interactive 卡片；仅原发言人可点，默认 30s 超时。</p></li>
-          <li><strong>另开一轮</strong><p>批准锁定 args digest 后 follow-up run 放行一次；拒绝/超时则另开一轮说明。非同 run resume。</p></li>
+          <li><strong>暂停并恢复</strong><p>路径 B：中间件 <code>interrupt()</code>，run 进入 <code>paused</code>；点击或超时后在同一线程检查点恢复，批准锁定 args digest 且一次性消费。路径 A（<code>mode: refuse</code> / 自动退回）：本轮拒绝，批准后另开一轮。</p></li>
         </ol>
       </div>
     </div>

@@ -28,7 +28,7 @@ from app.routers import metrics as metrics_router
 from app.routers import quota as quota_router
 from app.routers import traces as traces_router
 from app.routers import usage as usage_router
-from app.workers.runner import worker_loop
+from app.workers.runner import sweep_loop, worker_loop
 
 logger = logging.getLogger(__name__)
 
@@ -117,12 +117,16 @@ async def lifespan(_: FastAPI):
         asyncio.create_task(worker_loop(SessionFactory))
         for _ in range(settings.run_workers)
     ]
+    sweeper = asyncio.create_task(sweep_loop(SessionFactory))
     try:
         yield
     finally:
         seeder.cancel()
+        sweeper.cancel()
         for worker in workers:
             worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await sweeper
         with suppress(asyncio.CancelledError):
             await seeder
         for worker in workers:

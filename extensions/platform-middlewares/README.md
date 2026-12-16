@@ -54,6 +54,20 @@ extensions:
   放行有界，配额服务抖动不拖垮在途任务），`fail_open=False` 则停掉 run。两种情况的提示与日志都写明
   「控制面不可达 + 当前策略」。设计见 [ADR-0009](../../docs/adr/0009-预算预留结算.md)。
 
+## 确认中间件（路径 B）
+
+`PlatformConfirmMiddleware` 向控制面 check，回 `interrupt` 时自己调 LangGraph `interrupt()` 让 run 暂停，
+点击或超时后在同一线程的检查点恢复。要点：
+
+- 请求里带 `tool_call_id`（重放时控制面据此幂等）与 `capabilities: ["interrupt"]`；构造参数
+  `interrupt_enabled=False` 或在子 Agent 里时能力为空，控制面按路径 A 处理。
+- check 包在 `@task` 里（结果进检查点），`interrupt()` 不在任何 `try/except` 里。
+- 只有 `confirmation_id` 对得上、`decision == approve`、且参数 digest 与批准时锁定的一致才执行工具。
+- digest 算法（`json.dumps(sort_keys, ensure_ascii=False, default=str)` → sha256 前 32 位）与控制面
+  `services/confirmations.args_digest` 必须一致，两边的单测各固定同一组向量。
+- 真实 Gateway 端到端：`make gateway-confirm-e2e DEERFLOW_SRC=/path/to/deer-flow`（需 `uv sync` 过的上游
+  `backend/.venv`，并 `uv pip install -e` 本包）。
+
 ## 注意
 
 `ClarificationMiddleware` 必须始终位于 middleware 链末尾。DeerFlow 的插入逻辑会
