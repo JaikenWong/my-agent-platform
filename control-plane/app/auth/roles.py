@@ -24,6 +24,9 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "agents:publish",
             "catalog:read",
             "catalog:write",
+            # Approving, rejecting and rolling out a skill (R-2.9). Owner only,
+            # so an admin can submit a skill but never approve it.
+            "catalog:review",
             "knowledge:read",
             "knowledge:write",
             "traces:read",

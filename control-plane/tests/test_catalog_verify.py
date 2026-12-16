@@ -69,7 +69,7 @@ def _mcp(installation_id="srv", enabled=True):
 
 
 def _skill(name="clock", enabled=True):
-    return SimpleNamespace(name=name, enabled=enabled)
+    return SimpleNamespace(name=name, enabled=enabled, review_state="approved")
 
 
 # --- models ---------------------------------------------------------------

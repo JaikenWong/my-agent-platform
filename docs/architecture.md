@@ -476,6 +476,27 @@ sequenceDiagram
   `contracts/skill_review/*` 可参考），发布后写入 `extensions_config.json` 的 `skills`。
 - Agent 维度用 `AgentConfig.skills` 白名单收敛。
 
+**审核态与灰度（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）**
+
+```mermaid
+flowchart LR
+  D["draft"] -->|submit| P["pending"]
+  P -->|"approve（owner ≠ 提交人）"| A["approved"]
+  P -->|"reject + 原因"| R["rejected"]
+  A -->|"reject = 撤销"| R
+  R -->|submit| P
+  A --> G{"灰度：all / 所属租户 + 名单"}
+  G -->|"覆盖本租户 且 enabled"| Open["部署开关 on · 可进白名单与投影"]
+  G -->|否| Hidden["对该租户阻止（可读原因）"]
+```
+
+- 未批准的 skill 过三道门：部署开关（`sync_skills` 只对「已批准且 enabled」推 on）、
+  发布校验（`check_bindings`，409）、投影（`_project_skills`，最后一道）。判定全部从
+  `skill_catalog` 落库数据现算，多副本一致。
+- 部署开关是全局的，租户差异靠白名单；「继承默认」的 Agent 在存在对本租户隐藏的已开 skill 时，
+  投影会写成显式列表。
+- 审计：每个动作一条 `audit_logs`（`resource_type=skill`），`GET /catalog/skills/{name}/reviews` 读回。
+
 ### 6.3 内置工具
 
 用 `AgentConfig.tool_groups` 白名单选择。平台需暴露「有哪些工具组」给用户选——

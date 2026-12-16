@@ -10,8 +10,9 @@ Ownership model:
             explicit delete path, so an operator profile is never lost.
 * mcp     - the platform owns the whole server map. A sync replaces it,
             because DeerFlow exposes the map as one unit.
-* skills  - the platform owns the enabled state of the skills it knows.
-            Skill content stays in the deployment skill directories.
+* skills  - the platform owns the enabled state of the skills it knows, and
+            only an approved skill may be on (R-2.9). Skill content stays in
+            the deployment skill directories.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deerflow.admin import DeerFlowAdminClient, DeerFlowAdminError
 from app.models import McpServerEntry, ModelCatalogEntry, SkillCatalogEntry
+from app.services.skill_review import deployment_enabled
 
 
 class CatalogSyncError(RuntimeError):
@@ -150,17 +152,29 @@ async def sync_skills(
     tenant_id: uuid.UUID,
     admin: DeerFlowAdminClient,
 ) -> dict[str, Any]:
-    """Apply the tenant's skill enablement to DeerFlow."""
+    """Apply the skills' deployment switch to DeerFlow.
+
+    A skill is only switched on when an approved row says so (R-2.9): the
+    review state gates the switch, whatever the ``enabled`` flag holds.
+    """
     rows = list(await session.scalars(select(SkillCatalogEntry)))
     pushed: list[str] = []
     errors: list[str] = []
-    for row in rows:
+    for name, enabled in sorted(deployment_enabled(rows).items()):
         try:
-            await admin.set_skill_enabled(row.name, bool(row.enabled))
-            pushed.append(row.name)
+            await admin.set_skill_enabled(name, enabled)
+            pushed.append(name)
         except DeerFlowAdminError as exc:
-            errors.append(f"{row.name}: {exc}")
+            errors.append(f"{name}: {exc}")
     return {"pushed": pushed, "errors": errors}
+
+
+async def sync_skill(session: AsyncSession, name: str, admin: DeerFlowAdminClient) -> bool:
+    """Push the deployment switch of one skill and return what was pushed."""
+    rows = list(await session.scalars(select(SkillCatalogEntry).where(SkillCatalogEntry.name == name)))
+    enabled = deployment_enabled(rows).get(name, False)
+    await admin.set_skill_enabled(name, enabled)
+    return enabled
 
 
 async def sync_all(
@@ -340,27 +354,27 @@ async def verify_skills(
 
     A skill the platform does not know is not drift: skill content lives in
     the deployment directories, and the platform only owns the switch of the
-    entries it has a row for.
+    entries it has a row for. The expected switch folds in the review state:
+    a skill that is not approved must be off in the deployment.
     """
     rows = list(await session.scalars(select(SkillCatalogEntry)))
+    expected = deployment_enabled(rows)
     try:
         live = _live_skills(await admin.list_skills())
     except DeerFlowAdminError as exc:
-        return {"catalog": "skills", "expected": len(rows), "drift": [], "error": str(exc)}
+        return {"catalog": "skills", "expected": len(expected), "drift": [], "error": str(exc)}
 
     drift: list[Drift] = []
-    for row in rows:
-        item = live.get(row.name)
+    for name, want in sorted(expected.items()):
+        item = live.get(name)
         if item is None:
-            drift.append(Drift("skills", row.name, "missing", expected=bool(row.enabled)))
+            drift.append(Drift("skills", name, "missing", expected=want))
             continue
-        if "enabled" in item and bool(item["enabled"]) != bool(row.enabled):
-            drift.append(
-                Drift("skills", row.name, "enabled_mismatch", bool(row.enabled), bool(item["enabled"]))
-            )
+        if "enabled" in item and bool(item["enabled"]) != want:
+            drift.append(Drift("skills", name, "enabled_mismatch", want, bool(item["enabled"])))
     return {
         "catalog": "skills",
-        "expected": len(rows),
+        "expected": len(expected),
         "drift": [item.as_dict() for item in drift],
     }
 

@@ -3,7 +3,7 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-16，含预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）、
+> 最后更新 2026-12-16，含 Skill 审核态与租户灰度 MVP（R-2.9）、预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）、
 > 控制台编辑二次确认与「卡片发送失败即拒绝」；告警与看板（R-5.6，`services/alerts.py`）；
 > 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
@@ -16,9 +16,9 @@
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
-A2A 和 Skill 审批流仍待实现；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
+A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
 
-控制面测试现为 332 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 336）、中间件 13 项；
+控制面测试现为 376 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 380）、中间件 13 项；
 评测工具单测 8 项、`make harness-test` 12 项、3 沙箱 × 3 框架矩阵（9 格）为上一轮维护的结果，本轮未复跑。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -32,12 +32,12 @@ flowchart LR
     Ch["飞书渠道"]
     Run["异步 run 队列"]
     CF["二次确认路径 A"]
+    SR["Skill 审核 + 租户灰度（MVP）"]
     Bud["预算预留结算（run 级）"]
     Alert["告警与看板"]
   end
   subgraph todo["仍待做"]
     A2A["A2A"]
-    Skill["Skill 审批"]
     Eval["真实模型评测"]
   end
   done -.-> todo
@@ -147,7 +147,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 332 passed, 4 skipped
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 376 passed, 4 skipped
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
 curl -s http://127.0.0.1:18081/healthz                    # 期望 200
@@ -182,6 +182,7 @@ control-plane/app/
     logs.py          Loki 查询：build_query / parse_lines / LogStore
     channels.py      渠道路由：绑定解析、事件去重、跑 run、回包
     confirmations.py 工具二次确认（路径 A：登记 pending、发卡片、批准消费 digest）
+    skill_review.py  Skill 审核状态机 + 租户灰度策略（决定谁能用哪个 skill）
     tracing.py       控制面 span 落库
     usage.py         token 用量快照（可 commit=False，与结算同事务）
     alerts.py        告警规则（纯函数）+ 看板：从 runs / pending_confirmations / 预算账本读事实，阈值来自 PLATFORM_ALERT_*
@@ -215,7 +216,7 @@ scripts/             构建 / 下发 / 验证脚本
 | --- | --- | --- | --- |
 | 中 | 预算：cap 下发 SDK、模型调用层占用 | **run 级预留 → 结算已落地**（R-9.4 / R-9.5）：准入预留、终态结算、`charged` / `reserved` 分列、准入 fail-closed。cap 目前只是占位，单个 run 可超 cap（按实际结算） | 上游「按 run 覆盖 token_budget」契约未核验；设计与遗留见 [adr/0009](adr/0009-预算预留结算.md)「实现状态」 |
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
-| 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
+| 中 | Skill 审核态与灰度 | **MVP 已落地**（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）：draft → pending → approved / rejected，批准后按租户灰度（all / 所属租户 + 名单），未批准不进部署开关与投影；owner 才有 `catalog:review`，默认禁止自审；控制台在「Skill 中心」。**未做集群实测**；灰度收窄不追溯已发布 Agent；审批人角色 / 灰度维度待拍板（见 §9） | 产品决策：审批人是谁、灰度除租户外还要不要别的维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
 | 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮；控制台可编辑 `confirmation`（Agent 抽屉「二次确认」）；卡片发送失败即拒绝并落库（`send_failed`） | 上游 DeerFlow interrupt/resume 契约未核验；中间件 `fail_open: true` 时控制面不可达仍会放行（见下） |
 | 低 | 告警与看板（余项） | **R-5.6 已落地**：5 条规则 + `/alerts` + `/alerts/dashboard` + 控制台「告警看板」+ `deploy/prometheus/` 规则文件，见 [alerts.md](alerts.md)。未做：控制面主动推送、按租户阈值、预算 `forfeited` 单独规则 | 见下方「待人类决策」第 4 条（Prometheus 抓取的身份） |
@@ -337,22 +338,30 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    `PLATFORM_ALERT_*` 的警告阈值大于严重阈值会让控制面**启动失败**（有意为之）。样本不足时规则是 `no_data` 而不是 `ok`。
    `/metrics` 现在每次抓取多做约 7~11 条查询（告警评估），租户多、抓取密时留意控制面库负载。
 
+11. **提交审核会把「登记前就在线」的 skill 关掉。** 部署自带、没有 `skill_catalog` 行的 skill 默认在线；
+   第一次 `submit` 会建行并把部署开关推成 off，直到 owner 批准并重新启用（R-2.9）。
+   上线前已有的行被迁移成 `approved` + 灰度 `all`，不受影响。灰度收窄不追溯已发布 Agent，要重新发布。
+
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
 
-## 9. 待人类决策的四件事（别自己定）
+## 9. 待人类决策的几件事（别自己定）
 
 1. **预算相关三个待拍板点**（预留→结算本身已做，见 ADR-0009「实现状态」）：
    ① 网关中间件 `fail_open` 现在仍默认 `true`（准入已是 fail-closed）——要不要在生产里改成 `false`？
    ② 派发后失败 / 超时：用量能读就按实际结算（回补差额），读不到才扣满——要不要改成一律扣满（星图口径）或一律返还？
    ③ 单 run 预留额 `PLATFORM_RUN_TOKEN_RESERVE` 默认 10 万 token（日额度默认 1000 万），按真实 run 体量调。
 2. **沙箱用哪个？** 容器隔离（现在）够用就到此为止；要硬件隔离必须有一台 x86_64 Linux。
-3. **A2A 与 Skill 审批流的产品形态**：先做 Server 还是 Client、审批人是谁、灰度按什么维度。
+3. **A2A 的产品形态**：先做 Server 还是 Client、鉴权怎么做。
 4. **告警的出口与阈值**（R-5.6 已落地，见 [alerts.md](alerts.md)）：
    ① Prometheus 怎么拿到身份抓 `/platform/v1/metrics`——非 dev 模式只认会话 cookie，没有机器令牌；要不要加一个只读服务令牌（密钥只存环境变量名）？
    ② 默认阈值（窗口 1 小时、失败率 20%/50%、interrupted ≥1/≥3、确认超时 30%/60%、卡片发送失败 ≥1/≥5、预算 80%/100%）是按现有流量估的，上线后按真实量调；
    ③ 要不要让控制面自己往飞书推送告警（现在只靠 Alertmanager）。
+5. **Skill 审核的产品形态**（已按最小默认实现，见 [ADR-0011](adr/0011-skill-审核态与灰度.md) 的「待定点」）：
+   审批人现在是租户内「另一位 owner」，是否该上收到平台运维角色；灰度现在只有租户一个维度；
+   单 owner 租户要不要放开自审（`PLATFORM_SKILL_REVIEW_ALLOW_SELF_APPROVAL`）；
+   未登记的部署自带 skill 是否强制纳入审核；要不要审批通知；skill 内容变更要不要重新送审。
 
 ---
 
@@ -378,7 +387,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 332 passed, 4 skipped
+- [ ] `pytest -q` 376 passed, 4 skipped
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）

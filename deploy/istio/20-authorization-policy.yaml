@@ -67,6 +67,8 @@ spec:
               # Also covers /agents/{name}/confirmation (the tool
               # confirmation editor); the permission check is in the app.
               - "/platform/v1/agents*"
+              # Also covers the skill review paths (R-2.9): .../skills/{name}/
+              # submit | approve | reject | rollout | reviews.
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"

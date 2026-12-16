@@ -15,6 +15,7 @@ from typing import Any
 
 from app.schemas import AgentDefinition
 from app.services.knowledge import KnowledgeError, validate_scope
+from app.services.skill_review import SkillPolicy
 
 
 class ProjectionError(ValueError):
@@ -25,6 +26,7 @@ def project_to_deerflow(
     definition: AgentDefinition,
     *,
     knowledge_scope: dict[str, Any] | None = None,
+    skill_policy: SkillPolicy | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Return (agent_config_document, soul_markdown).
 
@@ -45,8 +47,9 @@ def project_to_deerflow(
     if definition.mcp is not None and definition.mcp.installations is not None:
         config["mcp_plugins"] = list(definition.mcp.installations)
 
-    if definition.skills is not None and definition.skills.enabled is not None:
-        config["skills"] = list(definition.skills.enabled)
+    skills = _project_skills(definition, skill_policy)
+    if skills is not None:
+        config["skills"] = skills
 
     if definition.subagents is not None and definition.subagents.allowed is not None:
         config["allowed_subagents"] = list(definition.subagents.allowed)
@@ -83,6 +86,27 @@ def project_to_deerflow(
         raise ProjectionError("system_prompt must not be empty")
 
     return config, soul
+
+
+def _project_skills(definition: AgentDefinition, policy: SkillPolicy | None) -> list[str] | None:
+    """The skill whitelist DeerFlow receives, or None to inherit the deployment.
+
+    This is the last gate before the runtime (R-2.9): a skill that is not
+    approved, or not rolled out to the tenant, never leaves here. An agent that
+    inherits the deployment default is narrowed to an explicit list when the
+    rollout hides an enabled skill from its tenant, because the deployment
+    switch is shared by every tenant and would otherwise expose it.
+    """
+    requested = definition.skills.enabled if definition.skills is not None else None
+    if requested is None:
+        if policy is not None and policy.narrow_inherit:
+            return sorted(policy.usable)
+        return None
+    if policy is not None:
+        refused = [policy.blocked[name] for name in requested if name in policy.blocked]
+        if refused:
+            raise ProjectionError("; ".join(refused))
+    return list(requested)
 
 
 def prompt_overlay_document(definition: AgentDefinition) -> dict[str, str]:
