@@ -89,7 +89,7 @@
       （[adr/0008](adr/0008-执行面三段分离.md)）
 - [x] 镜像带不可变版本 tag（`v<日期>-<git 短 sha>`）
 - [x] digest 固定机制就绪（`scripts/k8s-pin-digests.py --check/--write`），等镜像进仓库后启用
-- [ ] 预算预留 -> 结算，`charged` 与 `reserved` 分列（[adr/0009](adr/0009-预算预留结算.md)）
+- [x] 预算预留 -> 结算（run 级），`charged` 与 `reserved` 分列；cap 下发 SDK 与模型调用层占用待做（[adr/0009](adr/0009-预算预留结算.md)「实现状态」）
 - [x] 目录同步的消费证据链：`GET /platform/v1/catalog/verify` 读回三个目录逐条比对
       （missing / enabled_mismatch / model_mismatch / unexpected），
       `POST /catalog/sync?verify=true` 在同一次调用里给出结论；某个目录读不到时

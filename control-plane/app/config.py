@@ -142,6 +142,14 @@ class Settings(BaseSettings):
     # --- Quota --------------------------------------------------------------
     # Daily token budget per tenant. Zero disables the limit.
     daily_token_quota: int = Field(default=10_000_000)
+    # What one run reserves before it is queued (ADR-0009). The reservation
+    # is clipped to what is still available, so the last runs of a window get
+    # a smaller cap instead of a refusal. It is a placeholder for the run's
+    # worst case, not a measurement: the settlement returns the difference.
+    run_token_reserve: int = Field(default=100_000, ge=1)
+    # How long a reservation that never reached a worker (a synchronous chat
+    # whose process died) may stay open before it is forfeited.
+    budget_reservation_ttl_seconds: int = Field(default=1800, ge=60)
 
     # --- Runtime ------------------------------------------------------------
     log_level: str = Field(default="info")

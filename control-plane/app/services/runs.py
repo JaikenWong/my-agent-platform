@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logs import event
 from app.models import Agent, PlatformRun, PlatformRunEvent
+from app.services import budget
 
 logger = logging.getLogger(__name__)
 
@@ -163,8 +164,24 @@ async def submit(
     trace_id: str | None = None,
     channel_context: dict[str, Any] | None = None,
 ) -> PlatformRun:
-    """Write a queued run. The caller returns to its client right after."""
+    """Write a queued run. The caller returns to its client right after.
+
+    The run reserves its budget first, in the same transaction that writes
+    it (ADR-0009): a run exists only with a cap behind it. A tenant without
+    budget left raises ``BudgetExceeded`` and nothing is written; a ledger
+    that cannot be reached raises ``BudgetUnavailable`` -- the run is refused,
+    not let through.
+    """
+    run_id = uuid.uuid4()
+    await budget.reserve(
+        session,
+        tenant_id=tenant_id,
+        key=budget.run_key(run_id),
+        run_id=run_id,
+        thread_id=thread_id,
+    )
     run = PlatformRun(
+        id=run_id,
         tenant_id=tenant_id,
         agent_id=agent.id,
         agent_name=agent.deerflow_agent_name or agent.name,
@@ -300,14 +317,20 @@ async def reap_expired(session: AsyncSession) -> int:
         )
     )
     for run in rows:
-        await mark_interrupted(
-            session,
-            run,
-            reason=(
-                "the worker lease expired; the run is not replayed automatically "
-                "because its side effects may already have happened"
-            ),
+        reason = (
+            "the worker lease expired; the run is not replayed automatically "
+            "because its side effects may already have happened"
         )
+        # Settled in the transaction that marks the run, so a run is never
+        # interrupted with its reservation still open (or the other way round).
+        await budget.settle_unknown(
+            session,
+            tenant_id=run.tenant_id,
+            key=budget.run_key(run.id),
+            outcome=budget.OUTCOME_INTERRUPTED,
+            reason=reason,
+        )
+        await mark_interrupted(session, run, reason=reason)
         event(
             logger,
             "run.interrupted",

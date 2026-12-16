@@ -261,6 +261,19 @@ def render_metrics(data: dict[str, Any]) -> str:
         [f"platform_usage_cost_total {usage.get('cost', 0)}"],
     )
 
+    budget_data = data.get("budget")
+    if budget_data:
+        emit(
+            "platform_budget_tokens",
+            "gauge",
+            "The tenant's token budget in the last window: charged (confirmed), "
+            "reserved (set aside by runs in flight), available (what a new run may reserve), limit.",
+            [
+                f'platform_budget_tokens{{kind="{kind}"}} {budget_data.get(kind, 0)}'
+                for kind in ("limit", "charged", "reserved", "available")
+            ],
+        )
+
     return "\n".join(lines) + "\n"
 
 

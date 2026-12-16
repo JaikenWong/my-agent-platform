@@ -105,6 +105,9 @@ extensions:
       apply_to: lead
       kwargs:
         control_plane_url: http://control-plane:8080
+        # In-flight calls only: admission (the reservation) is fail-closed in
+        # the control plane. true = an admitted run finishes when the control
+        # plane is unreachable; false = it is stopped. See ADR-0009.
         fail_open: true
     - class: platform_middlewares.audit:PlatformAuditMiddleware
       apply_to: both
