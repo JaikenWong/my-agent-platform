@@ -128,7 +128,7 @@ flowchart TB
 | R-5.3 | 支持按类型 / 状态 / Agent / 时间筛选 | 同上接口的查询参数 | 已完成 |
 | R-5.4 | Prometheus 指标端点 | `GET /platform/v1/metrics` | 已完成 |
 | R-5.5 | 控制台可观测性视图能直接看瀑布流 | 「可观测性」页的抽屉 | 已完成 |
-| R-5.6 | 告警与看板 | | 规划中 |
+| R-5.6 | 告警与看板 | 5 条基于落库数据的告警规则（预算接近/耗尽、run 失败率、飞书确认超时率、卡片发送失败、租约过期 interrupted），阈值走 `PLATFORM_ALERT_*`；`GET /platform/v1/alerts` + `/alerts/dashboard`、`/metrics` 增 `platform_alert_*`、控制台「告警看板」；Prometheus 规则文件 `deploy/prometheus/`。见 [alerts.md](alerts.md)、`tests/test_alerts.py`（41 项） | 已完成（主动推送、按租户阈值、机器抓取令牌未做） |
 
 ### R-6 部署与治理
 
