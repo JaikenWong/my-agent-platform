@@ -880,6 +880,9 @@ platform_usage_records_total        用量记录数
 platform_usage_cost_total           累计成本
 ```
 
+另有 R-5.6 的告警指标 `platform_alert_level{rule}` / `platform_alert_value{rule}` /
+`platform_alert_threshold{rule,level}`（规则、阈值与默认值见 [alerts.md](alerts.md)）。
+
 指标**全部从落库的 span 与用量记录算出来**，不依赖进程内的计数器：
 多副本口径一致，重启后不丢。指标按租户统计，抓取时带上
 `X-Platform-Tenant` 与 `X-Platform-User`。

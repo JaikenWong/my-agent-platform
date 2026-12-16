@@ -4,7 +4,7 @@
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
 > 最后更新 2026-12-16，含预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）、
-> 控制台编辑二次确认与「卡片发送失败即拒绝」；
+> 控制台编辑二次确认与「卡片发送失败即拒绝」；告警与看板（R-5.6，`services/alerts.py`）；
 > 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
 ---
@@ -18,7 +18,7 @@
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 A2A 和 Skill 审批流仍待实现；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
 
-控制面测试现为 291 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 295）、中间件 13 项；
+控制面测试现为 332 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 336）、中间件 13 项；
 评测工具单测 8 项、`make harness-test` 12 项、3 沙箱 × 3 框架矩阵（9 格）为上一轮维护的结果，本轮未复跑。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -33,6 +33,7 @@ flowchart LR
     Run["异步 run 队列"]
     CF["二次确认路径 A"]
     Bud["预算预留结算（run 级）"]
+    Alert["告警与看板"]
   end
   subgraph todo["仍待做"]
     A2A["A2A"]
@@ -146,7 +147,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 291 passed, 4 skipped
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 332 passed, 4 skipped
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
 curl -s http://127.0.0.1:18081/healthz                    # 期望 200
@@ -183,11 +184,12 @@ control-plane/app/
     confirmations.py 工具二次确认（路径 A：登记 pending、发卡片、批准消费 digest）
     tracing.py       控制面 span 落库
     usage.py         token 用量快照（可 commit=False，与结算同事务）
+    alerts.py        告警规则（纯函数）+ 看板：从 runs / pending_confirmations / 预算账本读事实，阈值来自 PLATFORM_ALERT_*
     budget.py        预算预留 → 结算账本（reserve / release / settle_actual / forfeit / hold / reap）
     tenants.py       slug ↔ UUID
 
   routers/           每个文件一个 API 面
-                     (agents / catalog / runs / traces / logs / channels / confirmations / auth / audit / quota / metrics / usage)
+                     (agents / catalog / runs / traces / logs / channels / confirmations / auth / audit / quota / metrics / usage / alerts)
 
 extensions/platform-middlewares/platform_middlewares/
   tenant_guard.py    越权守卫（注入 DeerFlow 进程）
@@ -216,7 +218,7 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
 | 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮；控制台可编辑 `confirmation`（Agent 抽屉「二次确认」）；卡片发送失败即拒绝并落库（`send_failed`） | 上游 DeerFlow interrupt/resume 契约未核验；中间件 `fail_open: true` 时控制面不可达仍会放行（见下） |
-| 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
+| 低 | 告警与看板（余项） | **R-5.6 已落地**：5 条规则 + `/alerts` + `/alerts/dashboard` + 控制台「告警看板」+ `deploy/prometheus/` 规则文件，见 [alerts.md](alerts.md)。未做：控制面主动推送、按租户阈值、预算 `forfeited` 单独规则 | 见下方「待人类决策」第 4 条（Prometheus 抓取的身份） |
 
 **路径 A 一眼图**（对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)、需求 R-8.12）：
 
@@ -330,11 +332,16 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    `GET /platform/v1/usage/reservations` 里每笔的 `outcome` / `reason`，别直接调大 `PLATFORM_DAILY_TOKEN_QUOTA`。
    `PLATFORM_DAILY_TOKEN_QUOTA=0` 关闭整套账本（不预留、不结算、不拒绝）。
 
+10. **告警看板的几个口径**（2026-12-16，尚未在集群上实测）：规则与默认阈值见 [alerts.md](alerts.md)，全部从落库行实时算，无新表、无迁移。
+   `/platform/v1/alerts*` 已进 Istio console 白名单；若只有「告警看板」报 `RBAC: access denied`，是策略没 apply（传播要十几秒）。
+   `PLATFORM_ALERT_*` 的警告阈值大于严重阈值会让控制面**启动失败**（有意为之）。样本不足时规则是 `no_data` 而不是 `ok`。
+   `/metrics` 现在每次抓取多做约 7~11 条查询（告警评估），租户多、抓取密时留意控制面库负载。
+
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
 
-## 9. 待人类决策的三件事（别自己定）
+## 9. 待人类决策的四件事（别自己定）
 
 1. **预算相关三个待拍板点**（预留→结算本身已做，见 ADR-0009「实现状态」）：
    ① 网关中间件 `fail_open` 现在仍默认 `true`（准入已是 fail-closed）——要不要在生产里改成 `false`？
@@ -342,6 +349,10 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    ③ 单 run 预留额 `PLATFORM_RUN_TOKEN_RESERVE` 默认 10 万 token（日额度默认 1000 万），按真实 run 体量调。
 2. **沙箱用哪个？** 容器隔离（现在）够用就到此为止；要硬件隔离必须有一台 x86_64 Linux。
 3. **A2A 与 Skill 审批流的产品形态**：先做 Server 还是 Client、审批人是谁、灰度按什么维度。
+4. **告警的出口与阈值**（R-5.6 已落地，见 [alerts.md](alerts.md)）：
+   ① Prometheus 怎么拿到身份抓 `/platform/v1/metrics`——非 dev 模式只认会话 cookie，没有机器令牌；要不要加一个只读服务令牌（密钥只存环境变量名）？
+   ② 默认阈值（窗口 1 小时、失败率 20%/50%、interrupted ≥1/≥3、确认超时 30%/60%、卡片发送失败 ≥1/≥5、预算 80%/100%）是按现有流量估的，上线后按真实量调；
+   ③ 要不要让控制面自己往飞书推送告警（现在只靠 Alertmanager）。
 
 ---
 
@@ -355,6 +366,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 | 和 DeerFlow 的接口事实与限制 | [deerflow-integration.md](deerflow-integration.md) |
 | 怎么跑、怎么验、踩过什么坑 | [local-runbook.md](local-runbook.md) |
 | 控制台每页干什么 | [console.md](console.md)（真实截图在 `docs/screenshots/`） |
+| 告警规则、阈值、Prometheus 对接 | [alerts.md](alerts.md) |
 | 做到哪一步、接下来做什么 | [roadmap.md](roadmap.md) |
 | 单个决策的理由 | [adr/](adr/) |
 | 沙箱替换的评估结论 | [cubesandbox-deployment.md](cubesandbox-deployment.md) |
@@ -366,7 +378,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 291 passed, 4 skipped
+- [ ] `pytest -q` 332 passed, 4 skipped
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）

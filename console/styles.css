@@ -502,3 +502,36 @@ td:first-child {font-weight:550}
   td:first-child {font-size:14px;color:var(--primary);font-weight:600}
   td+td::before {content:attr(data-label);flex:none;font-size:12px;color:var(--text-3)}
 }
+
+/* alerts board (R-5.6) */
+.rail-count {flex:none;margin-left:auto;min-width:18px;padding:0 6px;border-radius:9px;background:var(--danger);color:#fff;font-size:11px;line-height:18px;text-align:center}
+.rail-count.warn {background:var(--warn)}
+.badge.warn {background:#fff4df;color:#966318}
+.badge.mute {background:var(--hover);color:var(--text-3)}
+.board-title {font-size:14px;font-weight:600;margin:22px 0 10px;color:var(--text-2)}
+.board-panel .board-title {margin-top:0}
+.board-split {margin-top:16px}
+.alert-card.firing.critical {border-color:#f0b6c0;background:#fff8f9}
+.alert-card.firing.warning {border-color:#ecd3a3;background:#fffbf3}
+.alert-value {font-size:24px;font-weight:650;letter-spacing:-.5px}
+.alert-thresholds {font-size:12px;color:var(--text-3)}
+.alert-msg {font-size:13px;color:var(--text-2);line-height:1.55}
+.alert-examples {margin:0;padding:8px 0 0 16px;font-size:12px;color:var(--text-3);line-height:1.5}
+.alert-examples li {margin-bottom:3px}
+.timeline {display:flex;align-items:flex-end;gap:6px;height:120px}
+.timeline-col {flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%;min-width:0}
+.timeline-bar {display:flex;flex-direction:column-reverse;border-radius:4px 4px 0 0;overflow:hidden;min-height:2px;background:var(--panel-3)}
+.timeline-bar span.succeeded {background:#2fbf8f}
+.timeline-bar span.failed {background:var(--danger)}
+.timeline-bar span.interrupted {background:#e0a02b}
+.timeline-x {display:flex;gap:6px;margin-top:6px}
+.timeline-x span {flex:1;font-size:10.5px;color:var(--text-4);text-align:center;overflow:hidden;white-space:nowrap}
+.timeline-legend {display:flex;gap:14px;margin-top:10px;font-size:12px;color:var(--text-3)}
+.timeline-legend i {display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.meter {height:9px;border-radius:5px;background:var(--panel-3);overflow:hidden;margin:8px 0}
+.meter-fill {height:100%;background:#2fbf8f}
+.meter-fill.warning {background:#e0a02b}
+.meter-fill.critical {background:var(--danger)}
+.kv-row {display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px;border-bottom:1px solid var(--border)}
+.kv-row:last-child {border-bottom:0}
+.kv-row b {font-weight:600}

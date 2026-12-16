@@ -8,6 +8,7 @@
 | 你想知道 | 看这篇 |
 | --- | --- |
 | **整体长什么样** | [architecture.html](architecture.html)（图文版，浏览器直接打开） |
+| **告警规则、默认阈值、怎么对接 Prometheus** | [alerts.md](alerts.md) |
 | **要做哪些功能、做到没有** | [requirements.md](requirements.md)（含能力状态图） |
 | **为什么这么设计** | [architecture.md](architecture.md)（含 Mermaid 拓扑 / 链路 / 二次确认） |
 | **飞书工具二次确认** | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp) · [handover.md §5](handover.md) |
