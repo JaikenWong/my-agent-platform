@@ -3,7 +3,8 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-16，含预算预留 → 结算（run 级，`services/budget.py`）与飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）；
+> 最后更新 2026-12-16，含预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）、
+> 控制台编辑二次确认与「卡片发送失败即拒绝」；
 > 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
 ---
@@ -17,7 +18,7 @@
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 A2A 和 Skill 审批流仍待实现；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
 
-控制面测试现为 255 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 259）、中间件 13 项；
+控制面测试现为 291 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL` 后合计 295）、中间件 13 项；
 评测工具单测 8 项、`make harness-test` 12 项、3 沙箱 × 3 框架矩阵（9 格）为上一轮维护的结果，本轮未复跑。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -145,7 +146,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 255 passed, 4 skipped
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 291 passed, 4 skipped
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
 curl -s http://127.0.0.1:18081/healthz                    # 期望 200
@@ -214,7 +215,7 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
 | 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
-| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮 | 上游 DeerFlow interrupt/resume 契约未核验；控制台编辑 confirmation UI 未做 |
+| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮；控制台可编辑 `confirmation`（Agent 抽屉「二次确认」）；卡片发送失败即拒绝并落库（`send_failed`） | 上游 DeerFlow interrupt/resume 契约未核验；中间件 `fail_open: true` 时控制面不可达仍会放行（见下） |
 | 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
 
 **路径 A 一眼图**（对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)、需求 R-8.12）：
@@ -318,6 +319,10 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 6. **Istio 的 `paths` 是精确匹配，除非以 `*` 结尾。** 写 `/platform/v1/catalog` 会挡掉 `/catalog/models`。
 7. **控制面就绪探针不能用 `/readyz`**（它会探网关，而网关又等控制面写 extensions 文档 → 互等）。用 `/healthz`。
 8. **kubelet 探针会被 AuthorizationPolicy 拦**，三个 Deployment 都加了 `sidecar.istio.io/rewriteAppHTTPProbers: "true"`。
+9. **二次确认的两个“放行”口子。** (a) 中间件对控制面的请求超时是 5s，`fail_open: true`（`deploy/k8s/10-config.yaml`、`deploy/local/config.yaml`）时超时/5xx 会放行工具，所以控制面发卡片的上限 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS`（默认 3s）必须小于 5s，别调大；
+   发卡片失败（渠道没配 / 超时 / 飞书拒绝）控制面直接返回 `deny`，该行 `status=send_failed`、原因在 `card_error`，控制台「二次确认」弹窗的最近记录里能看到。
+   (b) 控制面整个不可达时中间件仍按 `fail_open` 放行——要强制拒绝得改成 `false`，代价是控制面故障期间**所有**工具调用都会被拒，需要人决定。
+   改 `confirmation` 走 `PUT /agents/{name}/confirmation`（需 `confirmations:write`，owner/admin；member 改全量 `PUT /agents/{name}` 时若动了 `confirmation` 同样 403），保存即生效、无需重新发布，因为每次 check 都从库里读。
 
 9. **预算账本上线（2026-12-16 的改动，尚未在集群上实测）**：新表 `budget_reservations` 由控制面启动时 `create_all` 建出，不需要手动迁移；
    升级前已排队的 run 没有预留，结算时按「无预留」走旧路径（只记用量快照），不会报错。
@@ -361,7 +366,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 255 passed, 4 skipped
+- [ ] `pytest -q` 291 passed, 4 skipped
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）

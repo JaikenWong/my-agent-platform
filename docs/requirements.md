@@ -167,7 +167,7 @@ flowchart TB
 | R-8.9 | 控制台能管理渠道 | 「渠道」页：状态、绑定 CRUD、已发现的会话 | 已完成 |
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
-| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py`。与预算兼容（R-9.4）：路径 A 的后续一轮是独立 run，自己预留自己结算；预算拒绝只拦后续一轮，决定照记，并在会话里说明原因；路径 B 暂停态调 `budget.hold`，不写用量、不结算，终态时才结算一次（`test_budget.py::test_a_paused_run_keeps_its_reservation_and_records_no_usage`） | 部分（MVP 已实现；控制台编辑 UI / 路径 B 未做） |
+| R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝；批准锁定 args digest 后再开一轮（路径 A，非同 run 恢复） | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；单测见 `test_confirmations.py`；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去（渠道未配 / 超时 / 被拒）时该次工具调用直接 `deny`，行落 `send_failed` + `card_error` 可在确认记录里查。与预算兼容（R-9.4）：路径 A 的后续一轮是独立 run，自己预留自己结算；预算拒绝只拦后续一轮，决定照记，并在会话里说明原因；路径 B 暂停态调 `budget.hold`，不写用量、不结算，终态时才结算一次（`test_budget.py::test_a_paused_run_keeps_its_reservation_and_records_no_usage`） | 部分（MVP + 控制台编辑 + 发送失败即拒绝已实现；路径 B 未做） |
 
 R-8.12 路径 A（已合 PR #1）对照图；设计细节见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a-mvp)：
 

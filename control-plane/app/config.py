@@ -111,6 +111,15 @@ class Settings(BaseSettings):
         description="How long a channel run may take before the answer is abandoned.",
     )
 
+    confirmation_card_timeout_seconds: float = Field(
+        default=3.0,
+        description=(
+            "How long the control plane waits for the channel to accept a confirmation "
+            "card. Keep it below the gateway middleware's own timeout (5s), otherwise a "
+            "slow channel makes the middleware give up first and let the tool through."
+        ),
+    )
+
     # --- Logs ---------------------------------------------------------------
     # The log store. It is separate from the trace store on purpose: the two
     # lanes must not depend on each other.

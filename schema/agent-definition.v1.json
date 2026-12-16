@@ -187,15 +187,15 @@
       "properties": {
         "tools": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$" },
           "maxItems": 64,
-          "description": "需要确认的工具名（精确匹配）。"
+          "description": "需要确认的工具名（精确匹配；不支持通配符，字符限字母数字与 _ . : / -）。"
         },
         "tool_prefixes": {
           "type": "array",
-          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "items": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$" },
           "maxItems": 32,
-          "description": "需要确认的工具名前缀（例如 MCP 安装前缀）。"
+          "description": "需要确认的工具名前缀（startswith 匹配，例如 MCP 安装前缀）。"
         },
         "timeout_seconds": {
           "type": "integer",

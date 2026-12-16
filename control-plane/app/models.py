@@ -516,10 +516,13 @@ class PendingConfirmation(Base):
     args_digest: Mapped[str] = mapped_column(String(64))
     # Random secret embedded in the card action value; not guessable from the id alone.
     action_token: Mapped[str] = mapped_column(String(64))
-    # pending | approved | rejected | expired | consumed
+    # pending | approved | rejected | expired | consumed | send_failed
+    # send_failed: the card never reached the user, so the tool was denied.
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     prompt: Mapped[str] = mapped_column(Text, default="")
     card_message_id: Mapped[str | None] = mapped_column(String(128))
+    # Why the card could not be delivered (status = send_failed).
+    card_error: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_by: Mapped[str | None] = mapped_column(String(128))

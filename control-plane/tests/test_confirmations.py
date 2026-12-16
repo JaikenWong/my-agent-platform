@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -10,12 +12,13 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app.channels.base import CardAction
+from app.channels.base import CardAction, ChannelError, ChannelNotConfigured
 from app.channels.feishu import FeishuBotAdapter, compute_signature
 from app.schemas import AgentDefinition, ConfirmationPolicy
 from app.services.confirmations import (
     STATUS_APPROVED,
     STATUS_PENDING,
+    STATUS_SEND_FAILED,
     args_digest,
     check_tool_call,
     decide_from_card,
@@ -379,6 +382,133 @@ async def test_expire_stale_flips_pending() -> None:
     flipped = await expire_stale(session)
     assert flipped == 1
     assert pending.status == "expired"
+
+
+# --- card delivery failure: deny, persist, never wait ----------------------
+
+
+class _FailingCardAdapter(_FakeCardAdapter):
+    def __init__(self, exc: Exception) -> None:
+        super().__init__()
+        self.exc = exc
+
+    async def send_confirmation_card(self, **kwargs):
+        self.cards.append(kwargs)
+        raise self.exc
+
+
+class _HangingCardAdapter(_FakeCardAdapter):
+    async def send_confirmation_card(self, **kwargs):
+        self.cards.append(kwargs)
+        await asyncio.sleep(30)
+        return "om_never"
+
+
+class _NoCardAdapter:
+    name = "feishu"
+
+
+def _audit_actions(session: _FakeSession) -> list[str]:
+    return [getattr(row, "action", "") for row in session.added if getattr(row, "resource_type", "") == "pending_confirmation"]
+
+
+async def _check_with(adapter) -> tuple[object, _FakeSession]:
+    agent = _agent()
+    run = _run(agent=agent)
+    session = _FakeSession(runs=[run], agents=[agent], pendings=[])
+    result = await check_tool_call(
+        session,
+        user_id=run.deerflow_user_id,
+        tool="bash",
+        args={"cmd": "ls"},
+        trace_id=run.trace_id,
+        adapter=adapter,
+    )
+    return result, session
+
+
+async def test_card_send_error_denies_and_records_why() -> None:
+    result, session = await _check_with(_FailingCardAdapter(ChannelError("the Feishu confirmation card was refused: bot not in chat")))
+
+    assert result.action == "deny"
+    assert result.confirmation_id
+    assert "could not be delivered" in result.message
+    assert "bot not in chat" in result.message
+    assert "Nothing was executed" in result.message
+
+    row = session.pendings[0]
+    assert row.status == STATUS_SEND_FAILED
+    assert "bot not in chat" in row.card_error
+    assert row.decided_at is not None
+    assert row.card_message_id is None
+    assert "confirmation.send_failed" in _audit_actions(session)
+    assert "confirmation.requested" not in _audit_actions(session)
+
+
+async def test_card_send_timeout_denies_fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.services.confirmations.settings.confirmation_card_timeout_seconds", 0.05)
+
+    started = time.monotonic()
+    result, session = await _check_with(_HangingCardAdapter())
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 2, "a stuck channel must not hold the tool call"
+    assert result.action == "deny"
+    assert "did not accept the card" in result.message
+    assert session.pendings[0].status == STATUS_SEND_FAILED
+
+
+async def test_adapter_without_card_support_denies() -> None:
+    result, session = await _check_with(_NoCardAdapter())
+    assert result.action == "deny"
+    assert "cannot send interactive cards" in result.message
+    assert session.pendings[0].status == STATUS_SEND_FAILED
+
+
+async def test_unconfigured_channel_denies(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(name: str):
+        raise ChannelNotConfigured("the Feishu channel is switched off")
+
+    monkeypatch.setattr("app.channels.registry.build_channel", _boom)
+
+    result, session = await _check_with(None)
+    assert result.action == "deny"
+    assert "switched off" in result.message
+    assert "switched off" in session.pendings[0].card_error
+
+
+async def test_long_send_error_is_clipped() -> None:
+    result, session = await _check_with(_FailingCardAdapter(ChannelError("x" * 5000)))
+    assert result.action == "deny"
+    assert len(session.pendings[0].card_error) <= 500
+
+
+async def test_late_click_on_undelivered_card_is_refused() -> None:
+    result, session = await _check_with(_FailingCardAdapter(ChannelError("boom")))
+    row = session.pendings[0]
+
+    outcome = await decide_from_card(
+        session,
+        confirmation_id=str(row.id),
+        decision="approve",
+        action_token=row.action_token,
+        operator_user_id="on_user",
+        adapter=_FakeCardAdapter(),
+    )
+    assert outcome["ok"] is False
+    assert STATUS_SEND_FAILED in outcome["toast"]
+    assert row.status == STATUS_SEND_FAILED
+    assert row.follow_up_run_id is None
+
+
+async def test_blank_message_id_from_the_channel_still_counts_as_delivered() -> None:
+    class _BlankId(_FakeCardAdapter):
+        async def send_confirmation_card(self, **kwargs):
+            return ""
+
+    result, session = await _check_with(_BlankId())
+    assert result.action == "await_confirmation"
+    assert session.pendings[0].status == STATUS_PENDING
 
 
 # --- Feishu card ----------------------------------------------------------

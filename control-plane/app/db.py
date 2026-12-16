@@ -58,6 +58,7 @@ async def _apply_column_migrations() -> None:
 
     statements = [
         f"ALTER TABLE {SCHEMA}.agents ADD COLUMN IF NOT EXISTS deerflow_owner_user_id VARCHAR(128)",
+        f"ALTER TABLE {SCHEMA}.pending_confirmations ADD COLUMN IF NOT EXISTS card_error TEXT",
     ]
     async with engine.begin() as conn:
         for statement in statements:

@@ -7,7 +7,7 @@ like quota and audit. ``GET /confirmations`` is for operators and requires
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,20 +43,17 @@ async def check_confirmation(
 
 @router.get("/confirmations", response_model=list[ConfirmationRecord])
 async def list_confirmations(
+    agent: str | None = Query(default=None, max_length=63, description="Only this agent's requests."),
     principal: PlatformPrincipal = Depends(require_permission("confirmations:read")),
     session: AsyncSession = Depends(get_session),
 ) -> list[ConfirmationRecord]:
     """Recent confirmation requests of the caller's tenant."""
     await confirm_service.expire_stale(session)
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    rows = list(
-        await session.scalars(
-            select(PendingConfirmation)
-            .where(PendingConfirmation.tenant_id == tenant_id)
-            .order_by(PendingConfirmation.created_at.desc())
-            .limit(100)
-        )
-    )
+    query = select(PendingConfirmation).where(PendingConfirmation.tenant_id == tenant_id)
+    if agent:
+        query = query.where(PendingConfirmation.agent_name == agent)
+    rows = list(await session.scalars(query.order_by(PendingConfirmation.created_at.desc()).limit(100)))
     return [
         ConfirmationRecord(
             id=str(row.id),
@@ -69,6 +66,7 @@ async def list_confirmations(
             chat_id=row.chat_id,
             expires_at=row.expires_at.isoformat(),
             decided_at=row.decided_at.isoformat() if row.decided_at else None,
+            error=row.card_error,
             created_at=row.created_at.isoformat() if row.created_at else "",
         )
         for row in rows
