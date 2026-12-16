@@ -62,6 +62,10 @@ class Settings(BaseSettings):
         default="",
         description="Comma separated external subjects that become platform owners.",
     )
+    skill_review_allow_self_approval: bool = Field(
+        default=False,
+        description="Whether the person who submitted a skill may also approve it (R-2.9). Off by default.",
+    )
     feishu_app_id: str = Field(default="", description="The Feishu application id (cli_xxx).")
     feishu_app_secret: str = Field(default="", description="The Feishu application secret.")
     feishu_authorize_endpoint: str = Field(

@@ -58,6 +58,19 @@ async def _apply_column_migrations() -> None:
 
     statements = [
         f"ALTER TABLE {SCHEMA}.agents ADD COLUMN IF NOT EXISTS deerflow_owner_user_id VARCHAR(128)",
+        # Skill review (R-2.9). Rows that exist before the review flow were
+        # already live, so they are grandfathered as approved for every
+        # tenant; the default is dropped so new rows start as drafts.
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS review_state VARCHAR(16) NOT NULL DEFAULT 'approved'",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ALTER COLUMN review_state DROP DEFAULT",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS submitted_by VARCHAR(255)",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS submitted_at TIMESTAMPTZ",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS reviewed_by VARCHAR(255)",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS review_reason TEXT",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS rollout_mode VARCHAR(16) NOT NULL DEFAULT 'all'",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ALTER COLUMN rollout_mode DROP DEFAULT",
+        f"ALTER TABLE {SCHEMA}.skill_catalog ADD COLUMN IF NOT EXISTS rollout_tenants JSONB NOT NULL DEFAULT '[]'::jsonb",
     ]
     async with engine.begin() as conn:
         for statement in statements:

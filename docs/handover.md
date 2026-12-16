@@ -3,7 +3,7 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-15，含飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）；
+> 最后更新 2026-12-16，含 Skill 审核态与租户灰度 MVP（R-2.9）、飞书二次确认路径 A MVP（`confirmation` + `PlatformConfirmMiddleware`）；
 > 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
 ---
@@ -15,9 +15,9 @@
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
-预算预留结算、A2A 和 Skill 审批流仍待实现。
+预算预留结算和 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定。
 
-本轮维护复跑控制面测试 191 项、评测工具单测 8 项、`make harness-test` 12 项，以及
+本轮维护复跑控制面测试 248 项、评测工具单测 8 项、`make harness-test` 12 项，以及
 3 沙箱 × 3 框架的完整矩阵（9 格全过），均通过。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -31,11 +31,11 @@ flowchart LR
     Ch["飞书渠道"]
     Run["异步 run 队列"]
     CF["二次确认路径 A"]
+    SR["Skill 审核 + 租户灰度（MVP）"]
   end
   subgraph todo["仍待做"]
     Bud["预算预留结算"]
     A2A["A2A"]
-    Skill["Skill 审批"]
     Eval["真实模型评测"]
   end
   done -.-> todo
@@ -145,7 +145,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 191 passed
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 248 passed
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
 curl -s http://127.0.0.1:18081/healthz                    # 期望 200
@@ -180,6 +180,7 @@ control-plane/app/
     logs.py          Loki 查询：build_query / parse_lines / LogStore
     channels.py      渠道路由：绑定解析、事件去重、跑 run、回包
     confirmations.py 工具二次确认（路径 A：登记 pending、发卡片、批准消费 digest）
+    skill_review.py  Skill 审核状态机 + 租户灰度策略（决定谁能用哪个 skill）
     tracing.py       控制面 span 落库
     usage.py         token 用量快照
     tenants.py       slug ↔ UUID
@@ -211,7 +212,7 @@ scripts/             构建 / 下发 / 验证脚本
 | --- | --- | --- | --- |
 | **高** | 预算预留 → 结算 | 现在是**软限制**：判定通过后能跑穿；控制面挂掉期间 fail-open 等于不设防 | 要同时改控制面（账本）与网关中间件 `quota.py`，跨组件；设计见 [adr/0009](adr/0009-预算预留结算.md) |
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
-| 中 | Skill 审核态与灰度 | 目录能启停，没有审批流 | 产品决策：谁审批、灰度按什么维度 |
+| 中 | Skill 审核态与灰度 | **MVP 已落地**（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）：draft → pending → approved / rejected，批准后按租户灰度（all / 所属租户 + 名单），未批准不进部署开关与投影；owner 才有 `catalog:review`，默认禁止自审；控制台在「Skill 中心」。**未做集群实测**；灰度收窄不追溯已发布 Agent；审批人角色 / 灰度维度待拍板（见 §9） | 产品决策：审批人是谁、灰度除租户外还要不要别的维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
 | 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **路径 A MVP 已落地**：`confirmation` 定义字段、`PlatformConfirmMiddleware`、飞书 interactive 卡片、`pending_confirmations`（30s 超时、仅原发言人、args digest 锁定消费）；拒绝/批准后另开一轮 | 上游 DeerFlow interrupt/resume 契约未核验；控制台编辑 confirmation UI 未做 |
 | 低 | 告警与看板 | 只有 `/metrics` 端点 | 要定告警规则 |
@@ -317,17 +318,24 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 6. **Istio 的 `paths` 是精确匹配，除非以 `*` 结尾。** 写 `/platform/v1/catalog` 会挡掉 `/catalog/models`。
 7. **控制面就绪探针不能用 `/readyz`**（它会探网关，而网关又等控制面写 extensions 文档 → 互等）。用 `/healthz`。
 8. **kubelet 探针会被 AuthorizationPolicy 拦**，三个 Deployment 都加了 `sidecar.istio.io/rewriteAppHTTPProbers: "true"`。
+9. **提交审核会把「登记前就在线」的 skill 关掉。** 部署自带、没有 `skill_catalog` 行的 skill 默认在线；
+   第一次 `submit` 会建行并把部署开关推成 off，直到 owner 批准并重新启用（R-2.9）。
+   上线前已有的行被迁移成 `approved` + 灰度 `all`，不受影响。灰度收窄不追溯已发布 Agent，要重新发布。
 
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
 
-## 9. 待人类决策的三件事（别自己定）
+## 9. 待人类决策的几件事（别自己定）
 
 1. **配额要不要从软限制改成预留→结算？** 预留会在判定时就锁额度、失败要返还，还要区分 `charged` / `reserved`，
    影响面跨控制面与网关中间件。设计已在 ADR-0009，实现未做。
 2. **沙箱用哪个？** 容器隔离（现在）够用就到此为止；要硬件隔离必须有一台 x86_64 Linux。
-3. **A2A 与 Skill 审批流的产品形态**：先做 Server 还是 Client、审批人是谁、灰度按什么维度。
+3. **A2A 的产品形态**：先做 Server 还是 Client、鉴权怎么做。
+4. **Skill 审核的产品形态**（已按最小默认实现，见 [ADR-0011](adr/0011-skill-审核态与灰度.md) 的「待定点」）：
+   审批人现在是租户内「另一位 owner」，是否该上收到平台运维角色；灰度现在只有租户一个维度；
+   单 owner 租户要不要放开自审（`PLATFORM_SKILL_REVIEW_ALLOW_SELF_APPROVAL`）；
+   未登记的部署自带 skill 是否强制纳入审核；要不要审批通知；skill 内容变更要不要重新送审。
 
 ---
 
@@ -352,7 +360,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 191 passed
+- [ ] `pytest -q` 248 passed
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）

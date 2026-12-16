@@ -61,6 +61,7 @@ flowchart TB
     R8["R-8 渠道 8.1–8.9"]
   end
   subgraph partial["部分"]
+    R29["R-2.9 Skill 审核与灰度"]
     R812["R-8.12 二次确认路径 A"]
     R45["R-4.5 沙箱网络"]
     R97["R-9.7 digest 固定"]
@@ -68,7 +69,6 @@ flowchart TB
   subgraph planned["规划中"]
     R94["R-9.4/9.5 预算预留"]
     R72["R-7.2 A2A"]
-    R29["R-2.9 Skill 审批"]
     R102["R-10.2/10.3 真评测"]
   end
 ```
@@ -95,7 +95,7 @@ flowchart TB
 | R-2.6 | 知识库是租户资源，Agent 按**名字**绑定 | `knowledge.bases` -> dataset id | 已完成 |
 | R-2.7 | 知识库 scope 按 DeerFlow 契约校验后才下发 | 平台侧复刻 `knowledge_scope` v1 并拒绝非法 scope | 已完成 |
 | R-2.8 | 检索质量与召回策略归 provider，平台不重复实现 | 平台侧只有目录与投影，没有 RAG 代码 | 已完成 |
-| R-2.9 | Skill 的审核态与灰度发布 | | 规划中 |
+| R-2.9 | Skill 的审核态与灰度发布：草稿 / 待审 / 已批准 / 已拒绝；批准后按租户灰度；未批准的 skill 不进部署开关、不进 Agent 投影；有审批人、审计记录与可读的拒绝原因 | `POST /catalog/skills/{name}/submit｜approve｜reject`、`PUT .../rollout`、`GET .../reviews`；`test_skill_review.py`（状态机、三道门、权限、网格白名单）。决策与待定点见 [adr/0011](adr/0011-skill-审核态与灰度.md) | 部分（MVP 已实现；审批人角色 / 灰度维度等产品形态待定，未做集群实测） |
 
 ### R-3 身份与会话
 

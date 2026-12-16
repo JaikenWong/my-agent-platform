@@ -42,7 +42,7 @@
 - [x] extensions 文档改为启动时生成，不入库
 - [x] 多租户隔离修复：同步下发全量目录，靠白名单收窄 + 发布时校验归属
 - [x] 可观测性：调用链按 trace 聚合（耗时/失败/token）+ 筛选 + Prometheus 指标端点
-- [ ] 剩余：skill 审核态与灰度
+- [x] skill 审核态与灰度（MVP：状态机 + 按租户灰度 + 审计，见 [ADR-0011](adr/0011-skill-审核态与灰度.md)；产品形态待定、未做集群实测）
 
 验收已通过：在控制台改 MCP 启用状态、加入模型、切换 skill，Gateway 无需重启即生效。
 三条链路各自的实测记录见 [local-runbook.md](local-runbook.md)。

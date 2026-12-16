@@ -163,6 +163,20 @@ class SkillCatalogEntry(Base):
     description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    # Review state: draft -> pending -> approved | rejected. Only an approved
+    # skill may be enabled in the deployment or projected onto an agent. The
+    # person columns hold external subjects (readable), not user ids.
+    review_state: Mapped[str] = mapped_column(String(16), default="draft")
+    submitted_by: Mapped[str | None] = mapped_column(String(255))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_by: Mapped[str | None] = mapped_column(String(255))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_reason: Mapped[str | None] = mapped_column(Text)
+    # Gray release for an approved skill: "all" tenants, or only the owning
+    # tenant plus the tenant slugs listed in rollout_tenants.
+    rollout_mode: Mapped[str] = mapped_column(String(16), default="tenants")
+    rollout_tenants: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
 class McpServerEntry(Base):
     """MCP server registry. Only references are stored, never credentials."""
 

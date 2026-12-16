@@ -239,6 +239,40 @@ class SkillStateRequest(BaseModel):
     enabled: bool
 
 
+class SkillRolloutRequest(BaseModel):
+    """Gray release of an approved skill: every tenant, or the owner plus a list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["all", "tenants"]
+    tenants: list[str] = Field(default_factory=list, max_length=100)
+
+
+class SkillSubmitRequest(BaseModel):
+    """Send a draft (or a rejected skill) to review."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
+
+
+class SkillApproveRequest(BaseModel):
+    """Approve a pending skill; the rollout may be set in the same step."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
+    rollout: SkillRolloutRequest | None = None
+
+
+class SkillRejectRequest(BaseModel):
+    """Reject a pending skill, or revoke an approved one. The reason is mandatory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class CatalogSyncResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

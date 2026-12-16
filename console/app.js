@@ -33,6 +33,25 @@ function canWriteCatalog() {
   return role === "owner" || role === "admin";
 }
 
+function canReviewSkills() {
+  // Approving, rejecting and rolling out a skill is owner only (catalog:review).
+  const role = (state.identity && state.identity.role) || "owner";
+  return role === "owner";
+}
+
+const SKILL_STATE_LABEL = { draft: "草稿", pending: "待审", approved: "已批准", rejected: "已拒绝" };
+const SKILL_STATE_BADGE = { draft: "draft", pending: "draft", approved: "published", rejected: "failed" };
+
+function skillUsable(item) {
+  return item.usable !== undefined ? item.usable : item.enabled !== false;
+}
+
+function rolloutText(rollout) {
+  if (!rollout) return "";
+  if (rollout.mode === "all") return "全部租户";
+  return rollout.tenants && rollout.tenants.length ? "本租户 + " + rollout.tenants.join(", ") : "仅本租户";
+}
+
 function headers(extra) {
   // The placeholder headers are only meaningful in the development mode.
   // With a real identity provider the session cookie decides who the caller
@@ -130,7 +149,7 @@ const VIEW_META = {
   lab: ["评测中心", "比较执行框架与沙箱的离线测试结果"],
   models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
   mcp: ["MCP 中心", "工具来源的注册与下发"],
-  skills: ["Skill 中心", "部署内技能的启用状态"],
+  skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
@@ -351,12 +370,12 @@ function buildStepCapabilities(body) {
   }
   state.skills.forEach((item) => {
     const on = state.wizard.skills.has(item.name);
-    const usable = item.enabled !== false;
+    const usable = skillUsable(item);
     const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
     pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
     const text = el("div", "pick-text");
     text.appendChild(el("div", "pick-name", item.name));
-    text.appendChild(el("div", "pick-desc", usable ? (item.description || "") : (item.description || "") + "（已在 Skill 中心停用）"));
+    text.appendChild(el("div", "pick-desc", usable ? (item.description || "") : (item.description || "") + "（" + (item.blocked_reason || "已在 Skill 中心停用") + "）"));
     pick.appendChild(text);
     if (usable) {
       pick.onclick = () => {
@@ -741,6 +760,34 @@ function renderMcp() {
   });
 }
 
+async function skillAction(label, request) {
+  try {
+    await request();
+    toast(label);
+    await loadCatalogs(); renderSkills();
+  } catch (e) { toast("操作被拒绝: " + e.message, true); }
+}
+
+function parseRollout(text) {
+  const value = text.trim();
+  if (value.toLowerCase() === "all") return { mode: "all", tenants: [] };
+  return { mode: "tenants", tenants: value.split(/[,\s]+/).filter(Boolean) };
+}
+
+async function showSkillHistory(item, box) {
+  if (box.childNodes.length) { box.innerHTML = ""; return; }
+  try {
+    const out = await api("GET", "/platform/v1/catalog/skills/" + encodeURIComponent(item.name) + "/reviews");
+    const labels = { "skill.submit": "提交审核", "skill.approve": "批准", "skill.reject": "拒绝/撤销", "skill.rollout": "调整灰度", "skill.enable": "启用", "skill.disable": "停用" };
+    if (!out.events.length) box.appendChild(el("div", "hint", "还没有审核记录。"));
+    out.events.forEach((ev) => {
+      const d = ev.detail || {};
+      const extra = d.reason ? "：" + d.reason : (d.note ? "：" + d.note : (d.after ? "：" + rolloutText(d.after) : ""));
+      box.appendChild(el("div", "hint", (ev.at || "").slice(0, 16).replace("T", " ") + " · " + (ev.actor || "-") + " " + (labels[ev.action] || ev.action) + extra));
+    });
+  } catch (e) { toast("读取审核记录失败: " + e.message, true); }
+}
+
 function renderSkills() {
   const grid = $("skill-list");
   grid.innerHTML = "";
@@ -748,30 +795,102 @@ function renderSkills() {
     grid.appendChild(el("div", "hint", "部署里没有发现 skill。"));
     return;
   }
+  const base = "/platform/v1/catalog/skills/";
   state.skills.forEach((item) => {
+    const review = item.review;
+    const url = base + encodeURIComponent(item.name);
     const panel = el("div", "panel");
     const top = el("div", "panel-top");
     top.appendChild(el("div", "panel-icon", initials(item.name)));
     const names = el("div");
     names.appendChild(el("div", "panel-name", item.name));
-    names.appendChild(el("div", "panel-sub", item.enabled ? "enabled" : "disabled"));
+    names.appendChild(el("div", "panel-sub", (item.enabled ? "enabled" : "disabled") + (item.enabled && !skillUsable(item) ? " · 本租户不可用" : "")));
     top.appendChild(names);
     panel.appendChild(top);
     if (item.description) panel.appendChild(el("div", "panel-detail", item.description));
+
+    const meta = el("div", "panel-foot");
+    if (review) {
+      meta.appendChild(el("span", "badge " + SKILL_STATE_BADGE[review.state], SKILL_STATE_LABEL[review.state] || review.state));
+      if (review.state === "approved") meta.appendChild(el("span", "hint", "灰度：" + rolloutText(review.rollout)));
+    } else {
+      meta.appendChild(el("span", "badge archived", "未登记"));
+    }
+    panel.appendChild(meta);
+    if (review) {
+      let line = "";
+      if (review.state === "pending") line = "提交人 " + (review.submitted_by || "-") + "，等待 owner 审批";
+      else if (review.state === "rejected") line = "拒绝人 " + (review.reviewed_by || "-") + "：" + (review.reason || "未记录原因");
+      else if (review.state === "approved") line = review.legacy ? "存量 skill（审核功能上线前已启用，按已批准处理）" : "批准人 " + (review.reviewed_by || "-");
+      else line = "草稿，提交审核后才能启用";
+      panel.appendChild(el("div", "panel-detail", line));
+    } else {
+      panel.appendChild(el("div", "panel-detail", "部署自带，尚未纳入平台审核；提交审核后由 owner 批准。"));
+    }
+    if (item.blocked_reason && review && review.state === "approved") {
+      panel.appendChild(el("div", "panel-detail", item.blocked_reason));
+    }
+
+    const history = el("div");
     const foot = el("div", "panel-foot");
+    const state_ = review ? review.state : "none";
+    if (canWriteCatalog() && ["none", "draft", "rejected"].includes(state_)) {
+      const b = el("button", "link-btn", "提交审核");
+      b.onclick = () => {
+        if (item.enabled && !confirm("提交审核后，批准之前 " + item.name + " 会在部署里被停用，所有 Agent 暂时用不了它。继续？")) return;
+        skillAction(item.name + " 已提交审核（批准前已在部署里停用）", () => api("POST", url + "/submit", {}));
+      };
+      foot.appendChild(b);
+    }
+    if (canReviewSkills() && state_ === "pending") {
+      const ok = el("button", "link-btn", "批准");
+      ok.onclick = () => {
+        const text = prompt("灰度范围：填 all 表示全部租户；填租户 slug（逗号分隔）表示本租户 + 这些租户；留空表示仅本租户。", "");
+        if (text === null) return;
+        skillAction(item.name + " 已批准", () => api("POST", url + "/approve", { rollout: parseRollout(text) }));
+      };
+      foot.appendChild(ok);
+      const no = el("button", "link-btn danger", "拒绝");
+      no.onclick = () => {
+        const reason = prompt("拒绝原因（必填，提交人会看到）：");
+        if (reason === null) return;
+        if (!reason.trim()) { toast("拒绝必须写原因", true); return; }
+        skillAction(item.name + " 已拒绝", () => api("POST", url + "/reject", { reason: reason }));
+      };
+      foot.appendChild(no);
+    }
+    if (canReviewSkills() && state_ === "approved") {
+      const gray = el("button", "link-btn", "调整灰度");
+      gray.onclick = () => {
+        const text = prompt("灰度范围：填 all 表示全部租户；填租户 slug（逗号分隔）表示本租户 + 这些租户；留空表示仅本租户。", review.rollout.mode === "all" ? "all" : review.rollout.tenants.join(","));
+        if (text === null) return;
+        skillAction(item.name + " 灰度已更新（已发布的 Agent 重新发布后生效）", () => api("PUT", url + "/rollout", parseRollout(text)));
+      };
+      foot.appendChild(gray);
+      const revoke = el("button", "link-btn danger", "撤销批准");
+      revoke.onclick = () => {
+        const reason = prompt("撤销原因（必填，会写进审计）：");
+        if (reason === null) return;
+        if (!reason.trim()) { toast("撤销必须写原因", true); return; }
+        skillAction(item.name + " 已撤销批准", () => api("POST", url + "/reject", { reason: reason }));
+      };
+      foot.appendChild(revoke);
+    }
+    if (review) {
+      const h = el("button", "link-btn", "审核记录");
+      h.onclick = () => showSkillHistory(item, history);
+      foot.appendChild(h);
+    }
     const spacer = el("span");
     spacer.style.flex = "1";
     foot.appendChild(spacer);
-    const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
-    toggle.onclick = async () => {
-      try {
-        await api("PUT", "/platform/v1/catalog/skills/" + encodeURIComponent(item.name), { enabled: !item.enabled });
-        toast(item.name + " 已" + (item.enabled ? "停用" : "启用"));
-        await loadCatalogs(); renderSkills();
-      } catch (e) { toast("切换失败: " + e.message, true); }
-    };
-    foot.appendChild(toggle);
+    if (review && review.state === "approved") {
+      const toggle = el("button", "switch" + (item.enabled ? " on" : ""));
+      toggle.onclick = () => skillAction(item.name + " 已" + (item.enabled ? "停用" : "启用"), () => api("PUT", url, { enabled: !item.enabled }));
+      foot.appendChild(toggle);
+    }
     panel.appendChild(foot);
+    panel.appendChild(history);
     grid.appendChild(panel);
   });
 }
@@ -1269,10 +1388,10 @@ function effectiveBinding(definition) {
         return row && row.enabled !== false;
       });
   const skills = wantedSkills === null
-    ? state.skills.filter((s) => s.enabled !== false).map((s) => s.name)
+    ? state.skills.filter(skillUsable).map((s) => s.name)
     : wantedSkills.filter((name) => {
         const row = state.skills.find((s) => s.name === name);
-        return row && row.enabled !== false;
+        return row && skillUsable(row);
       });
   const wantedKnowledge = (definition.knowledge && definition.knowledge.bases) || null;
   const knowledge = wantedKnowledge === null
@@ -1333,14 +1452,14 @@ function openBindingEditor(agent) {
     const skillList = el("div", "pick-list");
     skillList.id = "edit-skill-picks";
     state.skills.forEach((item) => {
-      const usable = item.enabled !== false;
+      const usable = skillUsable(item);
       const on = chosenSkills.has(item.name);
       const pick = el("div", "pick" + (on ? " on" : "") + (usable ? "" : " off"));
       pick.appendChild(el("span", "pick-box", on ? "✓" : ""));
       const text = el("div", "pick-text");
       text.appendChild(el("div", "pick-name", item.name));
       text.appendChild(el("div", "pick-desc",
-        usable ? (item.description || "") : "已在 Skill 中心停用"));
+        usable ? (item.description || "") : (item.blocked_reason || "已在 Skill 中心停用")));
       pick.appendChild(text);
       if (usable) {
         pick.onclick = () => {
