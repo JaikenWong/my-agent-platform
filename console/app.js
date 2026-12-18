@@ -543,6 +543,7 @@ async function openAgent(name) {
     ["白名单 MCP", (def.mcp && def.mcp.installations || []).join(", ") || "继承全部"],
     ["白名单 Skill", (def.skills && def.skills.enabled || []).join(", ") || "继承全部"],
     ["二次确认", describeConfirmation(def.confirmation)],
+    ["运行时鉴权", describeAuthz(def.authz)],
   ];
   info.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -581,6 +582,10 @@ async function openAgent(name) {
   editConfirm.id = "edit-confirmation";
   editConfirm.onclick = () => openConfirmationEditor(agent);
   actions.appendChild(editConfirm);
+  const editAuthz = el("button", "btn sm", "鉴权");
+  editAuthz.id = "edit-authz";
+  editAuthz.onclick = () => openAuthzEditor(agent);
+  actions.appendChild(editAuthz);
   if (agent.status !== "published") {
     const pub = el("button", "btn primary sm", "发布到 DeerFlow");
     pub.onclick = async () => {
@@ -1962,6 +1967,239 @@ async function openConfirmationEditor(agent) {
       await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation", payload);
       closeWizard();
       toast(enable.checked ? "二次确认已保存，立即生效" : "二次确认已关闭");
+      await loadAgents();
+      openAgent(agent.name);
+    } catch (e) {
+      save.disabled = false;
+      errors.textContent = "保存失败：" + e.message;
+      errors.hidden = false;
+    }
+  };
+  foot.appendChild(save);
+  box.appendChild(foot);
+
+  overlay.appendChild(box);
+  overlay.classList.remove("hidden");
+}
+
+/* ------------------------------ authz (runtime) ------------------------------ */
+
+const AUTHZ_ACTION_RE = /^[A-Za-z0-9][A-Za-z0-9_.:\/@*-]*$/;
+const AUTHZ_EFFECT_LABEL = { allow: "允许", deny: "拒绝" };
+
+function describeAuthz(policy) {
+  if (!policy) return "未启用";
+  const rules = policy.rules || [];
+  const def = policy.default_effect || "deny";
+  if (!rules.length) return "已启用 · 默认" + (AUTHZ_EFFECT_LABEL[def] || def) + "（无规则）";
+  return "已启用 · 默认" + (AUTHZ_EFFECT_LABEL[def] || def) + " · " + rules.length + " 条规则";
+}
+
+function validateAuthzForm(form) {
+  const problems = [];
+  const checkNames = (label, names, limit, re) => {
+    if (names.length > limit) problems.push(label + "最多 " + limit + " 个，现在有 " + names.length + " 个");
+    names.forEach((name) => {
+      if (name.length > 128) problems.push(label + " “" + name.slice(0, 20) + "…” 超过 128 个字符");
+      else if (!re.test(name)) {
+        problems.push(label + " “" + name + "” 不合法");
+      }
+    });
+  };
+  const actions = Array.from(new Set(form.actions));
+  const prefixes = Array.from(new Set(form.prefixes));
+  const skills = Array.from(new Set(form.skills));
+  checkNames("工具名", actions, 64, AUTHZ_ACTION_RE);
+  checkNames("前缀", prefixes, 32, AUTHZ_ACTION_RE);
+  checkNames("Skill", skills, 64, /^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$/);
+  if (!actions.length && !prefixes.length && !skills.length) {
+    problems.push("至少填一个工具名、前缀或 Skill；要关闭鉴权请取消勾选“启用”");
+  }
+  return { problems: problems, actions: actions, prefixes: prefixes, skills: skills };
+}
+
+async function openAuthzEditor(agent) {
+  let config = null;
+  try {
+    config = await api("GET", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/authz");
+  } catch (e) {
+    toast("读取鉴权配置失败: " + e.message, true);
+    return;
+  }
+  const policy = config.authz;
+  const writable = canWriteCatalog();
+
+  const overlay = $("wizard");
+  overlay.innerHTML = "";
+  const box = el("div", "wizard");
+
+  const head = el("div", "wizard-head");
+  head.appendChild(el("h2", "wizard-title", "运行时鉴权 · " + agent.name));
+  head.appendChild(el("p", "wizard-sub",
+    "在每次工具调用前判定 allow / deny，先于二次确认。拒绝时不发飞书卡片。"
+    + "启用后默认拒绝未声明的工具（deny + allowlist）。Skill 灰度收窄会在调用时立即生效。"
+    + "保存后立即生效，不需要重新发布；本字段不投影到 DeerFlow。"));
+  box.appendChild(head);
+
+  const body = el("div", "wizard-body");
+
+  const enableRow = el("label", "field");
+  const enable = el("input");
+  enable.type = "checkbox";
+  enable.id = "authz-enabled";
+  enable.checked = !!policy;
+  enable.style.width = "auto";
+  const enableWrap = el("div", "panel-foot");
+  enableWrap.append(enable, el("span", null, "启用运行时鉴权"));
+  enableRow.appendChild(enableWrap);
+  body.appendChild(enableRow);
+
+  const fields = el("div", "field");
+  fields.style.gap = "14px";
+  fields.style.display = "flex";
+  fields.style.flexDirection = "column";
+
+  function field(labelText, hint, control) {
+    const wrap = el("label", "field");
+    const label = el("span", null, labelText);
+    if (hint) label.appendChild(el("em", null, hint));
+    wrap.append(label, control);
+    return wrap;
+  }
+
+  const defaultEffect = el("select");
+  defaultEffect.id = "authz-default-effect";
+  [["deny", "拒绝（allowlist，推荐）"], ["allow", "允许（未命中规则放行）"]].forEach((pair) => {
+    const option = el("option", null, pair[1]);
+    option.value = pair[0];
+    defaultEffect.appendChild(option);
+  });
+  defaultEffect.value = (policy && policy.default_effect) || config.default_effect || "deny";
+  fields.appendChild(field("默认效果", "无规则命中时", defaultEffect));
+
+  const firstRule = ((policy && policy.rules) || [])[0] || null;
+
+  const actions = el("textarea");
+  actions.id = "authz-actions";
+  actions.rows = 3;
+  actions.placeholder = "每行一个，例如\nbash\nwrite_file\nmcp_github.create_issue";
+  actions.value = ((firstRule && firstRule.actions) || []).join("\n");
+  fields.appendChild(field("允许的工具名", "精确匹配；MVP 控制台编辑一条 allow 规则", actions));
+
+  const prefixes = el("textarea");
+  prefixes.id = "authz-prefixes";
+  prefixes.rows = 3;
+  prefixes.placeholder = "每行一个前缀，例如\nmcp_safe_\nbrowser_";
+  prefixes.value = ((firstRule && firstRule.action_prefixes) || []).join("\n");
+  fields.appendChild(field("允许的工具前缀", "开头匹配；建议以 _ 或 . 结尾", prefixes));
+
+  const skills = el("textarea");
+  skills.id = "authz-skills";
+  skills.rows = 2;
+  skills.placeholder = "每行一个 Skill id";
+  skills.value = ((firstRule && firstRule.skills) || []).join("\n");
+  fields.appendChild(field("允许的 Skill", "调用时再检批准与租户灰度", skills));
+  body.appendChild(fields);
+
+  const errors = el("div", "panel-detail");
+  errors.id = "authz-errors";
+  errors.style.color = "var(--danger)";
+  errors.style.whiteSpace = "pre-wrap";
+  errors.hidden = true;
+  body.appendChild(errors);
+
+  function syncEnabled() {
+    [defaultEffect, actions, prefixes, skills].forEach((node) => {
+      node.disabled = !enable.checked || !writable;
+    });
+  }
+  enable.disabled = !writable;
+  enable.onchange = syncEnabled;
+  syncEnabled();
+  if (!writable) {
+    body.appendChild(el("div", "hint", "当前角色没有修改鉴权的权限（需要 owner 或 admin），这里只读。"));
+  }
+
+  body.appendChild(el("div", "field", "最近的鉴权决策"));
+  const history = el("div", "pick-list");
+  history.id = "authz-history";
+  history.appendChild(el("div", "hint", "加载中…"));
+  body.appendChild(history);
+  box.appendChild(body);
+
+  api("GET", "/platform/v1/authz/decisions?agent=" + encodeURIComponent(agent.name)).then((rows) => {
+    history.innerHTML = "";
+    if (!rows || !rows.length) {
+      history.appendChild(el("div", "hint", "还没有鉴权决策"));
+      return;
+    }
+    rows.slice(0, 10).forEach((row) => {
+      const item = el("div", "pick");
+      const text = el("div", "pick-text");
+      text.appendChild(el("div", "pick-name",
+        row.tool_name + " · " + (AUTHZ_EFFECT_LABEL[row.effect] || row.effect)));
+      text.appendChild(el("div", "pick-desc",
+        (row.created_at || "").replace("T", " ").slice(0, 19)
+        + (row.rule_id ? " · " + row.rule_id : "")
+        + (row.subject_id ? " · " + row.subject_id : "")));
+      if (row.message && row.effect === "deny") {
+        const why = el("div", "pick-desc", row.message);
+        why.style.color = "var(--danger)";
+        text.appendChild(why);
+      }
+      item.appendChild(text);
+      history.appendChild(item);
+    });
+  }).catch((e) => {
+    history.innerHTML = "";
+    history.appendChild(el("div", "hint", "读取鉴权决策失败：" + e.message));
+  });
+
+  const foot = el("div", "wizard-foot");
+  const cancel = el("button", "btn ghost", "取消");
+  cancel.onclick = closeWizard;
+  foot.appendChild(cancel);
+  foot.appendChild(el("span", "spacer"));
+  const save = el("button", "btn primary", "保存");
+  save.id = "authz-save";
+  save.disabled = !writable;
+  save.onclick = async () => {
+    let payload;
+    if (!enable.checked) {
+      payload = { authz: null };
+    } else {
+      const form = {
+        actions: splitNames(actions.value),
+        prefixes: splitNames(prefixes.value),
+        skills: splitNames(skills.value),
+      };
+      const checked = validateAuthzForm(form);
+      if (checked.problems.length) {
+        errors.textContent = checked.problems.join("\n");
+        errors.hidden = false;
+        return;
+      }
+      const rule = {
+        id: (firstRule && firstRule.id) || "allow-list",
+        effect: "allow",
+        priority: 100,
+        actions: checked.actions,
+        action_prefixes: checked.prefixes,
+        skills: checked.skills,
+      };
+      payload = {
+        authz: {
+          default_effect: defaultEffect.value || "deny",
+          rules: [rule],
+        },
+      };
+    }
+    errors.hidden = true;
+    save.disabled = true;
+    try {
+      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/authz", payload);
+      closeWizard();
+      toast(enable.checked ? "鉴权已保存，立即生效" : "鉴权已关闭");
       await loadAgents();
       openAgent(agent.name);
     } catch (e) {

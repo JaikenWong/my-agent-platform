@@ -63,6 +63,7 @@ flowchart TB
   subgraph partial["部分"]
     R29["R-2.9 Skill 审核与灰度"]
     R812["R-8.12 二次确认 A / B"]
+    R813["R-8.13 运行时鉴权 Hook"]
     R45["R-4.5 沙箱网络"]
     R97["R-9.7 digest 固定"]
     R94["R-9.4 预算预留（run 级）"]
@@ -168,6 +169,7 @@ flowchart TB
 | R-8.10 | 第二个渠道（Slack / 企业微信）只需写适配器 | 适配器基类 + 路由服务分离 | 规划中 |
 | R-8.11 | 渠道侧的限流与防刷 | | 规划中 |
 | R-8.12 | Agent 可配置工具二次确认：命中后拦截、飞书交互卡片、仅原发言人可点、超时自动拒绝。**路径 B（默认）**：同一个 run 暂停、点完在原位置恢复，批准的参数锁定 digest 且一次性消费；**路径 A（后备）**：本轮拒绝、批准后另开一轮。`confirmation.mode` 按 Agent 选，`PLATFORM_CONFIRMATION_DEFAULT_MODE` 设全局默认，中间件不能 interrupt（旧版本 / 子 Agent）时自动退回路径 A | `confirmation` 字段 + `PlatformConfirmMiddleware` + `pending_confirmations` + 飞书 card；run 状态 `paused`（`runs.py`：`mark_paused` / `queue_resume` / `blocking_run`）+ worker 提交→轮询→暂停→恢复（`workers/runner.py`）+ 超时清扫（`confirmations.sweep`）；单测 `test_confirmations.py`、`test_confirmations_resume.py`（19 项：幂等重放、并行中断、非发言人、二次点击、超时竞争、会话串行化、预算 hold）、`extensions/platform-middlewares/tests/test_confirm_interrupt.py`；**真实 Gateway 端到端** `make gateway-confirm-e2e DEERFLOW_SRC=…`（7 场景：批准 / 拒绝 / 超时 / 非发言人 / 并行两个中断 / 一个 run 暂停两次 / 暂停期间新消息串行）；控制台在 Agent 抽屉「二次确认」编辑（工具名 / 前缀 / 超时 / 确认方式 / 文案，`GET·PUT /agents/{name}/confirmation`，需 `confirmations:write`），测试见 `test_confirmation_config.py`；卡片发不出去时该次工具调用直接拒绝，行落 `send_failed` + `card_error`。与预算兼容（R-9.4）：路径 B 暂停态 `budget.hold`、恢复时 `unhold`，用量只在终态结算一次（`test_budget.py`、E2E 校验账本）；路径 A 的后续一轮是独立 run，自己预留自己结算。设计与已知限制见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) | 部分（路径 A / B、控制台编辑、真实 Gateway E2E 已实现；**集群实测、多副本 Gateway 的 resume、子 Agent 内工具走路径 B 未做**） |
+| R-8.13 | Agent 可配置运行时 tool / Skill / MCP 鉴权：每次 tool call 前由控制面判定 allow/deny；**先于**二次确认，deny 不发飞书卡。策略在 Agent 定义 `authz`（不投影）；未配置则放行；配置后默认 deny + allowlist。控制面不可达 **fail-closed**。Skill 调用时再检批准与租户灰度（收窄立即生效）。覆盖：工具名、前缀、`skills`、渠道主体过滤 | `authz` 字段 + `PlatformAuthMiddleware` + `POST /authz/check` + `GET·PUT /agents/{name}/authz`（写需 `authz:write`）+ `GET /authz/decisions`；审计 `authz.decision`；Istio `/platform/v1/authz*`；控制台 Agent 抽屉「鉴权」；单测 `test_authz.py`、中间件 `extensions/.../tests/test_authz.py`。设计见 [adr/0013](adr/0013-tool-skill-mcp-auth-hooks.md) | 部分（MVP 已实现；租户底线、参数级、MCP resource、多规则完整 UI、集群实测未做） |
 
 R-8.12 路径 A（后备）对照图；路径 B 的时序与状态机见 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b)：
 

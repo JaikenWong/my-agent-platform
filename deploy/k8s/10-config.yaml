@@ -77,6 +77,13 @@ data:
           apply_to: both
           kwargs:
             denied_tool_prefixes: []
+        # Auth before Confirm: unauthorized tools never get a Feishu card.
+        # fail_open: false is intentional (fail-closed); Confirm stays fail_open.
+        - class: platform_middlewares.authz:PlatformAuthMiddleware
+          apply_to: both
+          kwargs:
+            control_plane_url: http://platform-control-plane.agent-platform.svc.cluster.local:8080
+            fail_open: false
         - class: platform_middlewares.confirm:PlatformConfirmMiddleware
           apply_to: both
           kwargs:

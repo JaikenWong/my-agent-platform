@@ -92,6 +92,7 @@ scripts/                构建 / 下发 / 验证脚本
   无签名/错签名 401、重复事件不重复回包、未绑定给提示
 - 二次确认：路径 A（`confirmation` + `PlatformConfirmMiddleware` + 飞书卡片 + digest 锁定另开一轮，后备）与
   路径 B（同一个 run 暂停 / 恢复，默认，[ADR-0012](adr/0012-飞书确认路径B暂停恢复.md)）已实现，控制台可编辑；集群实测未做
+- 运行时鉴权：`authz` + `PlatformAuthMiddleware`（Auth→Confirm，fail-closed，deny+allowlist，Skill 调用时灰度再检，[ADR-0013](adr/0013-tool-skill-mcp-auth-hooks.md) / R-8.13）MVP 已实现，控制台「鉴权」可编辑
 - 灰度：canary 切流 100-0 / 90-10 / 0-100 / 回滚四档实测
 - 执行面：run 的时限与 CRUD 分开（30s / 600s），长任务不再"平台先放弃、网关继续烧"
 - 发布物：镜像带不可变版本 tag；digest 固定机制就绪（实测：未推送的本地镜像用 digest 会 ImagePullBackOff）

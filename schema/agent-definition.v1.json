@@ -216,6 +216,89 @@
         }
       }
     },
+    "authz": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "运行时 tool/Skill/MCP 鉴权（平台自有，不投影到 DeerFlow）。先于 confirmation 判定；deny 不发确认卡片。未配置本字段的 Agent 不启用策略（放行）；一旦配置，默认 deny + allowlist。",
+      "properties": {
+        "default_effect": {
+          "type": "string",
+          "enum": ["allow", "deny"],
+          "default": "deny",
+          "description": "无规则命中时的默认效果。MVP 默认 deny（allowlist）。"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["effect"],
+            "properties": {
+              "id": { "type": "string", "maxLength": 64 },
+              "effect": { "type": "string", "enum": ["allow", "deny"] },
+              "actions": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@*-]*$",
+                  "description": "tool 名、skill:<id>、mcp:<installation_id>:<tool>"
+                }
+              },
+              "action_prefixes": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@*-]*$"
+                },
+                "description": "工具名前缀（startswith；建议以分隔符结尾，如 mcp_git_）"
+              },
+              "skills": {
+                "type": "array",
+                "maxItems": 64,
+                "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "description": "skill id；调用时校验 catalog 批准 + 本租户 rollout"
+              },
+              "subjects": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "省略 = 所有主体。",
+                "properties": {
+                  "channel_user_ids": {
+                    "type": "array",
+                    "items": { "type": "string", "maxLength": 128 },
+                    "maxItems": 256
+                  },
+                  "platform_roles": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["owner", "admin", "member"] }
+                  },
+                  "subject_kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["channel_user", "platform_user", "service_account", "subagent"]
+                    }
+                  }
+                }
+              },
+              "priority": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000,
+                "default": 100
+              }
+            }
+          }
+        }
+      }
+    },
     "tags": {
       "type": "array",
       "items": { "type": "string", "maxLength": 50 },
