@@ -79,11 +79,16 @@
 - 校验：`promtool check rules deploy/prometheus/platform-alerts.rules.yaml`。仓库测试会检查规则文件
   引用的指标名都真实存在、5 条规则 id 都被覆盖。
 
-抓取时要注意两点（也是遗留风险）：
+抓取时要注意：
 
 1. `/platform/v1/metrics` **按租户**统计，规则里用 `{{ $labels.tenant }}`，所以每个租户要一个抓取目标，并在目标上打 `tenant` 标签。
-2. 非 dev 身份模式下该端点要登录会话 cookie，目前**没有给机器用的服务令牌**。dev 模式可用
-   `X-Platform-Tenant` / `X-Platform-User` 头抓取；生产要抓取，需要先决定怎么给 Prometheus 发身份（见 handover 待拍板）。
+2. **身份**：
+   - **dev**：`X-Platform-Tenant` / `X-Platform-User` 头即可。
+   - **非 dev**：会话 cookie，或机器令牌——`Authorization: Bearer $PLATFORM_METRICS_TOKEN` +
+     `X-Platform-Tenant`。令牌值只进 Secret（key `metrics-token` → env `PLATFORM_METRICS_TOKEN`），
+     仓库只存 env / key 名。空令牌 = 关闭机器路径。
+   - **网格**：刮取 Pod 使用 ServiceAccount `platform-metrics-scraper`
+     （`deploy/k8s/21-metrics-scraper-sa.yaml`），Istio 已白名单 `/platform/v1/metrics`。
 
 ## 5. 怎么验证
 
@@ -106,3 +111,4 @@ curl -s http://127.0.0.1:18090/#alerts   # 控制台「告警看板」；若只�
 - **按租户 / 按 Agent 的阈值**：现在是部署级。
 - **预算 `forfeited`（未知结果扣满）单独成规则**：目前只体现在预算占用里，明细看 `/usage/reservations`。
 - **run 排队积压 / 耗时**：看板有在途数，但没有“队列等待过久”的规则。
+- **Prometheus Deployment**：本仓库只提供 SA、Istio 规则、规则文件与令牌注入；不替你部署 Prometheus。

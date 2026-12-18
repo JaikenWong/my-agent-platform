@@ -97,7 +97,7 @@ class PlatformConfirmMiddleware(AgentMiddleware[AgentState]):
         self,
         control_plane_url: str | None = None,
         timeout_seconds: float = 5.0,
-        fail_open: bool = True,
+        fail_open: bool = False,
         user_header: str = "X-Platform-User",
         interrupt_enabled: bool = True,
     ) -> None:

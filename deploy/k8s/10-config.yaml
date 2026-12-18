@@ -77,8 +77,9 @@ data:
           apply_to: both
           kwargs:
             denied_tool_prefixes: []
-        # Auth before Confirm: unauthorized tools never get a Feishu card.
-        # fail_open: false is intentional (fail-closed); Confirm stays fail_open.
+        # Auth → Confirm → Quota: all fail-closed when the control plane is
+        # unreachable (production default pack). Override per-middleware only
+        # when operators explicitly accept a fail-open window.
         - class: platform_middlewares.authz:PlatformAuthMiddleware
           apply_to: both
           kwargs:
@@ -88,15 +89,15 @@ data:
           apply_to: both
           kwargs:
             control_plane_url: http://platform-control-plane.agent-platform.svc.cluster.local:8080
-            fail_open: true
+            fail_open: false
         - class: platform_middlewares.quota:PlatformQuotaMiddleware
           apply_to: lead
           kwargs:
             control_plane_url: http://platform-control-plane.agent-platform.svc.cluster.local:8080
             # In-flight calls only: admission (the reservation) is fail-closed
-            # in the control plane. true = an admitted run finishes when the
-            # control plane is unreachable; false = it is stopped. See ADR-0009.
-            fail_open: true
+            # in the control plane. false = stop the run when the control plane
+            # is unreachable (aligned with Authz/Confirm). See ADR-0009.
+            fail_open: false
         - class: platform_middlewares.audit:PlatformAuditMiddleware
           apply_to: both
           kwargs:

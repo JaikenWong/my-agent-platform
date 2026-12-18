@@ -157,6 +157,15 @@ spec:
                   key: feishu-channel-api-base
             - name: PLATFORM_ENVIRONMENT
               value: production
+            # Path A until multi-replica / shared checkpointer Path B is verified.
+            - name: PLATFORM_CONFIRMATION_DEFAULT_MODE
+              value: "refuse"
+            # Prometheus scrape token (Secret key metrics-token). Empty = off.
+            - name: PLATFORM_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: metrics-token
           volumeMounts:
             - name: extensions
               mountPath: /app/backend/extensions

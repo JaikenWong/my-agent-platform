@@ -13,11 +13,11 @@ lives in the platform control plane (ADR-0009) and works in two lines:
    control plane gives (who refused, how much was charged) is passed on.
 
 When the control plane cannot be reached the answer depends on
-``fail_open``. The default is ``True``: the run holds a reservation made
-while the control plane was up, so letting an admitted run finish is bounded
-and a quota outage does not take every tenant's agents down mid-task. Set
-``fail_open=False`` to stop the run instead; either way the message says that
-the control plane was unreachable and which policy decided.
+``fail_open``. The production default is ``False`` (fail-closed): stop the
+run, aligned with Authz and Confirm. Set ``fail_open=True`` only when
+operators accept that a control-plane outage leaves admitted runs without
+in-flight quota checks. Either way the message says that the control plane
+was unreachable and which policy decided.
 
 Both the sync and the async hooks are implemented. The gateway drives the
 agent asynchronously, so a middleware that only defines the sync hook fails
@@ -57,7 +57,7 @@ class PlatformQuotaMiddleware(AgentMiddleware[AgentState]):
         self,
         control_plane_url: str | None = None,
         timeout_seconds: float = 3.0,
-        fail_open: bool = True,
+        fail_open: bool = False,
         quota_header: str = "X-Platform-User",
     ) -> None:
         super().__init__()

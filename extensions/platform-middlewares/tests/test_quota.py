@@ -91,6 +91,11 @@ def test_no_quota_endpoint_means_nothing_to_enforce() -> None:
     assert _middleware()._verdict(404).allowed is True
 
 
+def test_default_fail_open_is_false() -> None:
+    """Production default: an unreachable control plane stops in-flight model calls."""
+    assert _middleware().release_policy_parameters()["fail_open"] is False
+
+
 @pytest.mark.parametrize("fail_open", [True, False])
 def test_an_outage_follows_the_configured_policy_and_says_so(fail_open: bool) -> None:
     verdict = _middleware(fail_open=fail_open)._verdict(503)

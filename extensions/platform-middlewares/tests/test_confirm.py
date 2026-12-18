@@ -136,6 +136,12 @@ async def test_awrap_refuses_when_awaiting_confirmation() -> None:
         httpx_mod.AsyncClient = original
 
 
+def test_default_fail_open_is_false() -> None:
+    """Production default: control-plane outage denies the tool (aligned with Authz)."""
+    mw = PlatformConfirmMiddleware(control_plane_url="http://cp:8080")
+    assert mw.release_policy_parameters()["fail_open"] is False
+
+
 def test_sync_wrap_fail_open_on_outage() -> None:
     def handler(request: httpx.Request) -> httpx.Response:  # noqa: ARG001
         return httpx.Response(503, text="down")

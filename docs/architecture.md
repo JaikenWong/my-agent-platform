@@ -456,7 +456,8 @@ sequenceDiagram
 派发后结果未知（用量不可读、worker 死亡）→ 扣满 cap；暂停态（R-8.12 路径 B）→ 保持预留、不记用量。
 
 控制面不可达时：**准入 fail-closed**（没有预留就没有 run，503），**在途**由中间件 `fail_open` 决定，
-默认放行（run 已持有预留，抖动不该腰斩在途任务）；两者的提示都写明「谁拒绝 / 策略是什么」。
+生产默认 **false**（fail-closed，与 Authz / Confirm 对齐）；要抖动容忍可在部署里改回 `true`。
+两者的提示都写明「谁拒绝 / 策略是什么」。
 尚未做：cap 下发 DeerFlow（上游「按 run 覆盖 cap」契约未核验）、模型调用层占用。
 
 ## 6. MCP / Skill / 工具接入
@@ -656,7 +657,7 @@ GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界—�
 | 部件 | 位置 | 说明 |
 | --- | --- | --- |
 | 策略字段 | Agent 定义 `confirmation` | `tools` / `tool_prefixes` / `timeout_seconds` / `prompt` / `mode`（`resume` / `refuse` / 省略） |
-| 模式选择 | `confirmations.effective_mode` | Agent 的 `mode` > `PLATFORM_CONFIRMATION_DEFAULT_MODE`（默认 `resume`）；中间件没有 `interrupt` 能力或没有 `tool_call_id` → `refuse` |
+| 模式选择 | `confirmations.effective_mode` | Agent 的 `mode` > `PLATFORM_CONFIRMATION_DEFAULT_MODE`（默认 `refuse`，集群验证多副本/共享 checkpointer 后再考虑改回 `resume`）；中间件没有 `interrupt` 能力或没有 `tool_call_id` → `refuse` |
 | 中间件 | `PlatformConfirmMiddleware` | `POST /platform/v1/confirmations/check`，带 `tool_call_id` + `capabilities`；回 `interrupt` 时自己调 `interrupt()` |
 | 待确认表 | `platform_data.pending_confirmations` | 默认 30s 超时；`mode` / `tool_call_id` / `interrupt_id` / `handed_off_at`；`(run_id, tool_call_id)` 唯一 |
 | 暂停的 run | `platform_data.runs` | `status=paused`、`paused_at`、`resume_command`、`deerflow_run_id`、`after_run_id` |
@@ -666,7 +667,7 @@ GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界—�
 | 控制台编辑 | Agent 抽屉「二次确认」 | `GET/PUT /platform/v1/agents/{name}/confirmation`（写需 `confirmations:write`），含「确认方式」 |
 | 发送失败 | `confirmations.check_tool_call` | 卡片发不出（渠道未配 / 超过 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS` / 飞书拒绝）→ 行记 `send_failed` + `card_error`、审计 `confirmation.send_failed`，返回 `deny`（两条路径一致） |
 
-#### 路径 B：同一个 run 暂停并恢复（默认）
+#### 路径 B：同一个 run 暂停并恢复（推荐形态；平台默认暂为路径 A）
 
 ```mermaid
 sequenceDiagram
@@ -763,7 +764,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 策略字段 | Agent 定义 `authz` | `default_effect`（默认 `deny`）+ `rules`（`actions` / `action_prefixes` / `skills` / `subjects` / `priority`） |
 | 中间件 | `PlatformAuthMiddleware` | `POST /platform/v1/authz/check`；`apply_to: both`；链位在 Confirm **之前** |
-| 不可达 | fail-closed | 默认 deny；`PLATFORM_AUTHZ_FAIL_OPEN` / kwargs `fail_open` 可覆盖（与 Confirm 刻意分离） |
+| 不可达 | fail-closed | 默认 deny；`PLATFORM_AUTHZ_FAIL_OPEN` / kwargs `fail_open` 可覆盖（与 Confirm / Quota 生产默认一致） |
 | Skill gate | `authz.check` + `skill_review.row_verdict` | 调用时再检批准与租户灰度；收窄立即生效 |
 | 审计 | `audit_logs`（`authz.decision`） | `GET /authz/decisions`；多副本从落库聚合 |
 | 控制台 | Agent 抽屉「鉴权」 | `GET/PUT /agents/{name}/authz`（写需 `authz:write`） |
@@ -994,8 +995,10 @@ platform_usage_cost_total           累计成本
 `platform_alert_threshold{rule,level}`（规则、阈值与默认值见 [alerts.md](alerts.md)）。
 
 指标**全部从落库的 span 与用量记录算出来**，不依赖进程内的计数器：
-多副本口径一致，重启后不丢。指标按租户统计，抓取时带上
-`X-Platform-Tenant` 与 `X-Platform-User`。
+多副本口径一致，重启后不丢。指标按租户统计。抓取身份：dev 模式用
+`X-Platform-Tenant` / `X-Platform-User`；非 dev 用会话 cookie，或
+`Authorization: Bearer $PLATFORM_METRICS_TOKEN` + `X-Platform-Tenant`
+（密钥只存 Secret / env 名，见 [alerts.md](alerts.md)）。
 
 ### 10.1.2 链路是怎么串起来的
 

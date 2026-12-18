@@ -221,7 +221,7 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
 | 中 | Skill 审核态与灰度 | **MVP 已落地**（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）：draft → pending → approved / rejected，批准后按租户灰度（all / 所属租户 + 名单），未批准不进部署开关与投影；owner 才有 `catalog:review`，默认禁止自审；控制台在「Skill 中心」。**未做集群实测**；灰度收窄不追溯已发布 Agent；审批人角色 / 灰度维度待拍板（见 §9） | 产品决策：审批人是谁、灰度除租户外还要不要别的维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
-| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **已实现（2026-12-16），默认 `resume`，真实 Gateway E2E 7 场景通过，尚未在集群实测**：run 新增非终态 `paused`；worker 改"提交 → 轮询 → 暂停 → 恢复"；`PlatformConfirmMiddleware` 自己 `interrupt()`；超时清扫、同会话串行、预算 `hold`；路径 A 保留为后备（`PLATFORM_CONFIRMATION_DEFAULT_MODE=refuse` 或 Agent 的 `confirmation.mode: refuse`）；控制台「二次确认」可选确认方式。设计见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) | **待决策**：集群实测前默认值是否先发 `refuse`；多副本 Gateway 的 resume 未验证；子 Agent 里的工具走路径 A；`fail_open: true` 时控制面不可达仍会放行（见坑 9） |
+| 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **已实现（2026-12-16）；平台默认 `refuse`（路径 A），真实 Gateway E2E 7 场景通过，尚未在集群实测**：run 新增非终态 `paused`；worker 改"提交 → 轮询 → 暂停 → 恢复"；`PlatformConfirmMiddleware` 自己 `interrupt()`；超时清扫、同会话串行、预算 `hold`；Confirm/Quota 生产默认 `fail_open: false`。多副本/共享 checkpointer 验证后再考虑改回 `PLATFORM_CONFIRMATION_DEFAULT_MODE=resume` 或按 Agent 打开。设计见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) | 多副本 Gateway resume 未验证；子 Agent 里的工具走路径 A |
 | 中 | 运行时鉴权 Auth Hook（tool/Skill/MCP） | **MVP 已实现（2026-12-18）**：`authz` + `PlatformAuthMiddleware` + `/authz/check`；链位 Auth→Confirm；fail-closed；deny+allowlist；Skill 调用时灰度再检；控制台「鉴权」；`authz:read|write` + Istio。见 [adr/0013](adr/0013-tool-skill-mcp-auth-hooks.md)、R-8.13 | 租户底线 / 参数级 / MCP resource / 多规则完整 UI / 集群实测未做 |
 | 低 | 告警与看板（余项） | **R-5.6 已落地**：5 条规则 + `/alerts` + `/alerts/dashboard` + 控制台「告警看板」+ `deploy/prometheus/` 规则文件，见 [alerts.md](alerts.md)。未做：控制面主动推送、按租户阈值、预算 `forfeited` 单独规则 | 见下方「待人类决策」第 4 条（Prometheus 抓取的身份） |
 
@@ -333,13 +333,14 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 6. **Istio 的 `paths` 是精确匹配，除非以 `*` 结尾。** 写 `/platform/v1/catalog` 会挡掉 `/catalog/models`。
 7. **控制面就绪探针不能用 `/readyz`**（它会探网关，而网关又等控制面写 extensions 文档 → 互等）。用 `/healthz`。
 8. **kubelet 探针会被 AuthorizationPolicy 拦**，三个 Deployment 都加了 `sidecar.istio.io/rewriteAppHTTPProbers: "true"`。
-9. **二次确认的两个“放行”口子。** (a) 中间件对控制面的请求超时是 5s，`fail_open: true`（`deploy/k8s/10-config.yaml`、`deploy/local/config.yaml`）时超时/5xx 会放行工具，所以控制面发卡片的上限 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS`（默认 3s）必须小于 5s，别调大；
-   发卡片失败（渠道没配 / 超时 / 飞书拒绝）控制面直接返回 `deny`，该行 `status=send_failed`、原因在 `card_error`，控制台「二次确认」弹窗的最近记录里能看到。
-   (b) 控制面整个不可达时中间件仍按 `fail_open` 放行——要强制拒绝得改成 `false`，代价是控制面故障期间**所有**工具调用都会被拒，需要人决定。
-   **Auth 中间件与此刻意相反**：默认 `fail_open: false`（控制面不可达则 deny 工具），不要和 Confirm 混成同一种默认。
-   改 `confirmation` 走 `PUT /agents/{name}/confirmation`（需 `confirmations:write`，owner/admin；member 改全量 `PUT /agents/{name}` 时若动了 `confirmation` 同样 403），保存即生效、无需重新发布，因为每次 check 都从库里读。
+9. **二次确认与在途配额：生产默认 fail-closed。** Auth / Confirm / Quota 中间件在
+   `deploy/k8s/10-config.yaml`、`deploy/local/config.yaml` 均为 `fail_open: false`：控制面不可达或
+   超时/5xx 时**拒绝**工具 / 模型调用。控制面发卡片的上限 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS`
+   （默认 3s）仍须小于中间件 5s 超时，别调大；发卡片失败（渠道没配 / 超时 / 飞书拒绝）仍直接
+   `deny`（`send_failed` + `card_error`）。若要抖动容忍，显式把某一层的 `fail_open` 改回 `true`。
+   改 `confirmation` 走 `PUT /agents/{name}/confirmation`（需 `confirmations:write`），保存即生效。
 
-9b. **二次确认路径 B 的坑（2026-12-16，未在集群实测）。**
+9b. **二次确认路径 B 的坑（2026-12-16，未在集群实测；平台默认已是路径 A / `refuse`）。**
    (a) 迁移是 `db._apply_column_migrations` 里幂等的 `ADD COLUMN IF NOT EXISTS`，没有 Alembic；`runs.status` 是 `String(16)`，`paused` 放得下。
    (b) 暂停中的 run 没有租约，`reap_expired` 不会动它；只有 `confirmations.sweep`（每个 worker 每 5s）会处理超时与超过
    `PLATFORM_CONFIRMATION_PAUSE_MAX_SECONDS`（900s）的暂停。看到一直 `paused` 先查 worker 有没有在跑、`GET /confirmations` 里该 run 的行。
@@ -347,8 +348,8 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    (d) 中间件版本必须与控制面配套：旧中间件不带 `capabilities`，控制面会自动按路径 A 处理，不会出错，只是没有暂停。
    (e) 真实 Gateway E2E（`make gateway-confirm-e2e DEERFLOW_SRC=<上游 checkout>`）借用上游 `tests/test_hitl_approval_api.py` 的夹具，
    升级上游版本后先跑它：夹具改名或 interrupt 契约变了会在这里先红。上游 checkout 里要 `uv sync` 并 `uv pip install -e` 本仓库的 `platform-middlewares`。
-   (f) 多副本 Gateway 的 resume 没验证过：恢复请求必须到达能读到该线程检查点的 Gateway。
-   (g) 想回到旧行为：设 `PLATFORM_CONFIRMATION_DEFAULT_MODE=refuse`（全局，立刻生效、无需发布），或给某个 Agent 设 `confirmation.mode: refuse`。
+   (f) 多副本 Gateway 的 resume 没验证过：恢复请求必须到达能读到该线程检查点的 Gateway——**验证通过后再考虑把默认改回 `resume`**。
+   (g) 按 Agent 打开路径 B：设 `confirmation.mode: resume`；全局打开：`PLATFORM_CONFIRMATION_DEFAULT_MODE=resume`。
 
 10. **预算账本上线（2026-12-16 的改动，尚未在集群上实测）**：新表 `budget_reservations` 由控制面启动时 `create_all` 建出，不需要手动迁移；
    升级前已排队的 run 没有预留，结算时按「无预留」走旧路径（只记用量快照），不会报错。
@@ -360,6 +361,8 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    `/platform/v1/alerts*` 已进 Istio console 白名单；若只有「告警看板」报 `RBAC: access denied`，是策略没 apply（传播要十几秒）。
    `PLATFORM_ALERT_*` 的警告阈值大于严重阈值会让控制面**启动失败**（有意为之）。样本不足时规则是 `no_data` 而不是 `ok`。
    `/metrics` 现在每次抓取多做约 7~11 条查询（告警评估），租户多、抓取密时留意控制面库负载。
+   非 dev 抓取：设 Secret `metrics-token` → `PLATFORM_METRICS_TOKEN`，请求带
+   `Authorization: Bearer …` + `X-Platform-Tenant`；网格里用 SA `platform-metrics-scraper`。
 
 11. **提交审核会把「登记前就在线」的 skill 关掉。** 部署自带、没有 `skill_catalog` 行的 skill 默认在线；
    第一次 `submit` 会建行并把部署开关推成 off，直到 owner 批准并重新启用（R-2.9）。
@@ -371,22 +374,21 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 9. 待人类决策的几件事（别自己定）
 
-1. **预算相关三个待拍板点**（预留→结算本身已做，见 ADR-0009「实现状态」）：
-   ① 网关中间件 `fail_open` 现在仍默认 `true`（准入已是 fail-closed）——要不要在生产里改成 `false`？
+1. **预算相关剩余待拍板点**（预留→结算本身已做；在途 `fail_open` 生产默认已改为 `false`，见 ADR-0009）：
+   ① ~~网关中间件 `fail_open`~~ **已拍板 fail-closed（2026-12-18 生产默认策略包）**。
    ② 派发后失败 / 超时：用量能读就按实际结算（回补差额），读不到才扣满——要不要改成一律扣满（星图口径）或一律返还？
    ③ 单 run 预留额 `PLATFORM_RUN_TOKEN_RESERVE` 默认 10 万 token（日额度默认 1000 万），按真实 run 体量调。
 2. **沙箱用哪个？** 容器隔离（现在）够用就到此为止；要硬件隔离必须有一台 x86_64 Linux。
 3. **A2A 的产品形态**：先做 Server 还是 Client、鉴权怎么做。
-4. **告警的出口与阈值**（R-5.6 已落地，见 [alerts.md](alerts.md)）：
-   ① Prometheus 怎么拿到身份抓 `/platform/v1/metrics`——非 dev 模式只认会话 cookie，没有机器令牌；要不要加一个只读服务令牌（密钥只存环境变量名）？
+4. **告警的出口与频率**（R-5.6 已落地，见 [alerts.md](alerts.md)）：
+   ① ~~Prometheus 机器令牌~~ **已落地**：`PLATFORM_METRICS_TOKEN` / Secret `metrics-token` + SA `platform-metrics-scraper`。
    ② 默认阈值（窗口 1 小时、失败率 20%/50%、interrupted ≥1/≥3、确认超时 30%/60%、卡片发送失败 ≥1/≥5、预算 80%/100%）是按现有流量估的，上线后按真实量调；
    ③ 要不要让控制面自己往飞书推送告警（现在只靠 Alertmanager）。
 5. **Skill 审核的产品形态**（已按最小默认实现，见 [ADR-0011](adr/0011-skill-审核态与灰度.md) 的「待定点」）：
    审批人现在是租户内「另一位 owner」，是否该上收到平台运维角色；灰度现在只有租户一个维度；
    单 owner 租户要不要放开自审（`PLATFORM_SKILL_REVIEW_ALLOW_SELF_APPROVAL`）；
    未登记的部署自带 skill 是否强制纳入审核；要不要审批通知；skill 内容变更要不要重新送审。
-
----
+6. **Path B 何时改回平台默认 `resume`**：等集群多副本 Gateway / 共享 checkpointer 验证通过（当前默认 `refuse`）。
 
 ## 10. 文档地图
 

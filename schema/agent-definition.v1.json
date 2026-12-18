@@ -207,7 +207,7 @@
         "mode": {
           "type": "string",
           "enum": ["resume", "refuse"],
-          "description": "确认方式：resume = 同一个 run 暂停并在点击后恢复（路径 B）；refuse = 先拒绝，批准后再开一轮（路径 A）。省略时用平台默认（PLATFORM_CONFIRMATION_DEFAULT_MODE，默认 resume）；中间件不支持 interrupt 时自动退回 refuse。"
+          "description": "确认方式：resume = 同一个 run 暂停并在点击后恢复（路径 B）；refuse = 先拒绝，批准后再开一轮（路径 A）。省略时用平台默认（PLATFORM_CONFIRMATION_DEFAULT_MODE，默认 refuse，待多副本/共享 checkpointer 验证后再考虑改回 resume）；中间件不支持 interrupt 时自动退回 refuse。"
         },
         "prompt": {
           "type": "string",
