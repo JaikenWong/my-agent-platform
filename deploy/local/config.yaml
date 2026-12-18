@@ -96,6 +96,12 @@ extensions:
       apply_to: both
       kwargs:
         denied_tool_prefixes: []
+    # Auth → Confirm: deny never creates a confirmation card.
+    - class: platform_middlewares.authz:PlatformAuthMiddleware
+      apply_to: both
+      kwargs:
+        control_plane_url: http://control-plane:8080
+        fail_open: false
     - class: platform_middlewares.confirm:PlatformConfirmMiddleware
       apply_to: both
       kwargs:

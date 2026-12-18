@@ -20,6 +20,7 @@ from app.routers import agents as agents_router
 from app.routers import alerts as alerts_router
 from app.routers import auth as auth_router
 from app.routers import audit as audit_router
+from app.routers import authz as authz_router
 from app.routers import catalog as catalog_router
 from app.routers import channels as channels_router
 from app.routers import confirmations as confirmations_router
@@ -168,6 +169,7 @@ app.include_router(audit_router.router)
 app.include_router(catalog_router.router)
 app.include_router(channels_router.router)
 app.include_router(confirmations_router.router)
+app.include_router(authz_router.router)
 app.include_router(runs_router.router)
 app.include_router(logs_router.router)
 app.include_router(metrics_router.router)

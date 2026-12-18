@@ -64,8 +64,9 @@ spec:
               # dev mode hides it, because the console then falls back to the
               # placeholder identity headers.
               - "/platform/v1/auth*"
-              # Also covers /agents/{name}/confirmation (the tool
-              # confirmation editor); the permission check is in the app.
+              # Also covers /agents/{name}/confirmation and /agents/{name}/authz
+              # (the tool confirmation / runtime authz editors); the permission
+              # check is in the app.
               - "/platform/v1/agents*"
               # Also covers the skill review paths (R-2.9): .../skills/{name}/
               # submit | approve | reject | rollout | reviews.
@@ -93,6 +94,8 @@ spec:
               - "/platform/v1/channels*"
               # Confirmation history for operators (path A HITL cards).
               - "/platform/v1/confirmations*"
+              # Runtime authz decision history for operators (R-8.13).
+              - "/platform/v1/authz*"
     - from:
         - source:
             principals:
@@ -104,6 +107,7 @@ spec:
               - "/platform/v1/quota/*"
               - "/platform/v1/usage*"
               - "/platform/v1/confirmations*"
+              - "/platform/v1/authz*"
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

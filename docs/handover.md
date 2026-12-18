@@ -3,9 +3,9 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-16，含 Skill 审核态与租户灰度 MVP（R-2.9）、预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A（后备）与**路径 B（同 run 暂停 / 恢复，默认）**
+> 最后更新 2026-12-18，含 Tool/Skill/MCP 运行时鉴权 Hook MVP（R-8.13）、Skill 审核态与租户灰度 MVP（R-2.9）、预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A（后备）与**路径 B（同 run 暂停 / 恢复，默认）**
 > （`confirmation` + `PlatformConfirmMiddleware` + run 状态 `paused`）、控制台编辑二次确认与「卡片发送失败即拒绝」；告警与看板（R-5.6，`services/alerts.py`）；
-> 拓扑 / 确认流见文内 Mermaid 与 [architecture.md](architecture.md)。
+> 拓扑 / 确认流 / 鉴权流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
 ---
 
@@ -18,8 +18,8 @@
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
 
-控制面测试现为 396 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 26 项；
-评测工具单测 8 项、`make harness-test` 12 项、3 沙箱 × 3 框架矩阵（9 格）为上一轮维护的结果，本轮未复跑。集群同日恢复连接，Pod 与 `/readyz`
+控制面测试现为 419 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
+评测工具单测、`make harness-test`、沙箱矩阵为既有基线。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
 ```mermaid
@@ -32,6 +32,7 @@ flowchart LR
     Ch["飞书渠道"]
     Run["异步 run 队列"]
     CF["二次确认路径 A / B"]
+    AZ["运行时鉴权 Auth Hook（MVP）"]
     SR["Skill 审核 + 租户灰度（MVP）"]
     Bud["预算预留结算（run 级）"]
     Alert["告警与看板"]
@@ -182,6 +183,7 @@ control-plane/app/
     logs.py          Loki 查询：build_query / parse_lines / LogStore
     channels.py      渠道路由：绑定解析、事件去重、跑 run、回包
     confirmations.py 工具二次确认（路径 A / B：登记 pending、发卡片、pause→resume 命令、超时清扫、批准消费 digest）
+    authz.py         运行时 tool/Skill/MCP 鉴权（check + 策略读写；Skill 调用时 covers_tenant）
     skill_review.py  Skill 审核状态机 + 租户灰度策略（决定谁能用哪个 skill）
     tracing.py       控制面 span 落库
     usage.py         token 用量快照（可 commit=False，与结算同事务）
@@ -195,6 +197,7 @@ control-plane/app/
 extensions/platform-middlewares/platform_middlewares/
   tenant_guard.py    越权守卫（注入 DeerFlow 进程）
   quota.py           在途配额检查（读 429 + reason；不可达按 fail_open，准入在控制面 services/budget.py）
+  authz.py           运行时鉴权（Auth → Confirm；fail-closed；deny 不发卡）
   confirm.py         工具二次确认（路径 B：interrupt() 暂停；路径 A：拦截 + 飞书卡片 + 再开一轮）
   audit.py           工具调用回传平台
 
@@ -219,6 +222,7 @@ scripts/             构建 / 下发 / 验证脚本
 | 中 | Skill 审核态与灰度 | **MVP 已落地**（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）：draft → pending → approved / rejected，批准后按租户灰度（all / 所属租户 + 名单），未批准不进部署开关与投影；owner 才有 `catalog:review`，默认禁止自审；控制台在「Skill 中心」。**未做集群实测**；灰度收窄不追溯已发布 Agent；审批人角色 / 灰度维度待拍板（见 §9） | 产品决策：审批人是谁、灰度除租户外还要不要别的维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
 | 中 | 飞书二次确认路径 B（同 run interrupt/resume） | **已实现（2026-12-16），默认 `resume`，真实 Gateway E2E 7 场景通过，尚未在集群实测**：run 新增非终态 `paused`；worker 改"提交 → 轮询 → 暂停 → 恢复"；`PlatformConfirmMiddleware` 自己 `interrupt()`；超时清扫、同会话串行、预算 `hold`；路径 A 保留为后备（`PLATFORM_CONFIRMATION_DEFAULT_MODE=refuse` 或 Agent 的 `confirmation.mode: refuse`）；控制台「二次确认」可选确认方式。设计见 [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) | **待决策**：集群实测前默认值是否先发 `refuse`；多副本 Gateway 的 resume 未验证；子 Agent 里的工具走路径 A；`fail_open: true` 时控制面不可达仍会放行（见坑 9） |
+| 中 | 运行时鉴权 Auth Hook（tool/Skill/MCP） | **MVP 已实现（2026-12-18）**：`authz` + `PlatformAuthMiddleware` + `/authz/check`；链位 Auth→Confirm；fail-closed；deny+allowlist；Skill 调用时灰度再检；控制台「鉴权」；`authz:read|write` + Istio。见 [adr/0013](adr/0013-tool-skill-mcp-auth-hooks.md)、R-8.13 | 租户底线 / 参数级 / MCP resource / 多规则完整 UI / 集群实测未做 |
 | 低 | 告警与看板（余项） | **R-5.6 已落地**：5 条规则 + `/alerts` + `/alerts/dashboard` + 控制台「告警看板」+ `deploy/prometheus/` 规则文件，见 [alerts.md](alerts.md)。未做：控制面主动推送、按租户阈值、预算 `forfeited` 单独规则 | 见下方「待人类决策」第 4 条（Prometheus 抓取的身份） |
 
 **路径 B 一眼图**（默认；对照 [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b)、需求 R-8.12）：
@@ -332,6 +336,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 9. **二次确认的两个“放行”口子。** (a) 中间件对控制面的请求超时是 5s，`fail_open: true`（`deploy/k8s/10-config.yaml`、`deploy/local/config.yaml`）时超时/5xx 会放行工具，所以控制面发卡片的上限 `PLATFORM_CONFIRMATION_CARD_TIMEOUT_SECONDS`（默认 3s）必须小于 5s，别调大；
    发卡片失败（渠道没配 / 超时 / 飞书拒绝）控制面直接返回 `deny`，该行 `status=send_failed`、原因在 `card_error`，控制台「二次确认」弹窗的最近记录里能看到。
    (b) 控制面整个不可达时中间件仍按 `fail_open` 放行——要强制拒绝得改成 `false`，代价是控制面故障期间**所有**工具调用都会被拒，需要人决定。
+   **Auth 中间件与此刻意相反**：默认 `fail_open: false`（控制面不可达则 deny 工具），不要和 Confirm 混成同一种默认。
    改 `confirmation` 走 `PUT /agents/{name}/confirmation`（需 `confirmations:write`，owner/admin；member 改全量 `PUT /agents/{name}` 时若动了 `confirmation` 同样 403），保存即生效、无需重新发布，因为每次 check 都从库里读。
 
 9b. **二次确认路径 B 的坑（2026-12-16，未在集群实测）。**
@@ -390,6 +395,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 | 功能做到没有、怎么验收 | [requirements.md](requirements.md)（含能力状态图与 R-8.12 确认流） |
 | 为什么这么设计 | [architecture.md](architecture.md)（Mermaid 拓扑/链路；图文版 [architecture.html](architecture.html)） |
 | 飞书工具二次确认（路径 A / B） | [architecture.md §7.3](architecture.md#73-工具二次确认飞书路径-a--路径-b) + [adr/0012](adr/0012-飞书确认路径B暂停恢复.md) + 上文 §5 一眼图 |
+| 运行时鉴权 Auth Hook | [architecture.md §7.4](architecture.md#74-运行时鉴权tool--skill--mcp-auth-hook) + [adr/0013](adr/0013-tool-skill-mcp-auth-hooks.md) |
 | 和 DeerFlow 的接口事实与限制 | [deerflow-integration.md](deerflow-integration.md) |
 | 怎么跑、怎么验、踩过什么坑 | [local-runbook.md](local-runbook.md) |
 | 控制台每页干什么 | [console.md](console.md)（真实截图在 `docs/screenshots/`） |

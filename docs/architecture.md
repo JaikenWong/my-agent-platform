@@ -646,6 +646,8 @@ GitHub、Buzz。它跑在**网关进程里**，只认识 DeerFlow 的世界—�
 
 ### 7.3 工具二次确认（飞书路径 A / 路径 B）
 
+运行时流水线：**Auth（§7.4）→ Confirm（本节）→ 执行**。Auth deny 不进入本节。
+
 `confirmation` 字段只存在于平台 Agent 定义，**不投影**到 DeerFlow；是否确认、按哪种方式，每次都由控制面从库里读
 （保存即生效，多副本一致）。上游全局 `hitl_approval` **不使用**——它按工具名全局生效，没有租户 / Agent 维度。
 
@@ -750,7 +752,35 @@ sequenceDiagram
 
 需求编号 [R-8.12](requirements.md)；交接备注见 [handover.md](handover.md) §5。
 
-### 7.4 A2A
+### 7.4 运行时鉴权（Tool / Skill / MCP Auth Hook）
+
+`authz` 字段只存在于平台 Agent 定义，**不投影**到 DeerFlow；每次 tool call 由控制面从库里读
+（保存即生效）。与二次确认正交：**先鉴权，再确认**；deny 不发卡。
+
+| 部件 | 位置 | 说明 |
+| --- | --- | --- |
+| 策略字段 | Agent 定义 `authz` | `default_effect`（默认 `deny`）+ `rules`（`actions` / `action_prefixes` / `skills` / `subjects` / `priority`） |
+| 中间件 | `PlatformAuthMiddleware` | `POST /platform/v1/authz/check`；`apply_to: both`；链位在 Confirm **之前** |
+| 不可达 | fail-closed | 默认 deny；`PLATFORM_AUTHZ_FAIL_OPEN` / kwargs `fail_open` 可覆盖（与 Confirm 刻意分离） |
+| Skill gate | `authz.check` + `skill_review.row_verdict` | 调用时再检批准与租户灰度；收窄立即生效 |
+| 审计 | `audit_logs`（`authz.decision`） | `GET /authz/decisions`；多副本从落库聚合 |
+| 控制台 | Agent 抽屉「鉴权」 | `GET/PUT /agents/{name}/authz`（写需 `authz:write`） |
+| 网格 | Istio | console + gateway 白名单 `/platform/v1/authz*` |
+
+```mermaid
+flowchart LR
+  Q[tool call] --> A{authz}
+  A -->|deny| D[ToolMessage 拒绝<br/>无卡片]
+  A -->|allow| C{confirmation?}
+  C -->|否| OK[执行]
+  C -->|是| H[路径 A / B]
+```
+
+未配置 `authz`：不启用策略（放行）。配置后默认 deny + allowlist。MVP 不做参数级 / MCP resource / 租户底线。
+
+需求编号 [R-8.13](requirements.md)；取舍见 [adr/0013](adr/0013-tool-skill-mcp-auth-hooks.md)。
+
+### 7.5 A2A
 
 - A2A（agent-to-agent）需要 Agent 卡片、任务生命周期、推送通知。
 - DeerFlow 侧现成可用的是 OpenAI 兼容的 assistants 兼容层与 run 事件流

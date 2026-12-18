@@ -193,6 +193,125 @@ class ConfirmationConfig(BaseModel):
     default_mode: str = "resume"
 
 
+AUTHZ_ACTION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:/@*-]*$"
+_AUTHZ_ACTION_RE = re.compile(AUTHZ_ACTION_PATTERN)
+
+
+def _clean_authz_names(values: list[str], *, label: str) -> list[str]:
+    cleaned: list[str] = []
+    for raw in values:
+        name = raw.strip() if isinstance(raw, str) else raw
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{label} must not contain an empty name")
+        if len(name) > 128:
+            raise ValueError(f"{label} {name[:20]!r}... is longer than 128 characters")
+        if not _AUTHZ_ACTION_RE.match(name):
+            raise ValueError(
+                f"{label} {name!r} is not a valid authz action: use letters, digits and "
+                "_ . : / @ * - only (prefixes match by startswith; skill:<id> and "
+                "mcp:<installation>:<tool> are allowed)"
+            )
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
+class AuthzSubjects(BaseModel):
+    """Who a rule applies to. Omit the whole object to match every subject."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    channel_user_ids: list[str] = Field(default_factory=list, max_length=256)
+    platform_roles: list[Literal["owner", "admin", "member"]] = Field(default_factory=list, max_length=8)
+    subject_kinds: list[Literal["channel_user", "platform_user", "service_account", "subagent"]] = Field(
+        default_factory=list, max_length=8
+    )
+
+
+class AuthzRule(BaseModel):
+    """One allow/deny rule in an agent's runtime authz policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = Field(default=None, max_length=64)
+    effect: Literal["allow", "deny"]
+    actions: list[str] = Field(default_factory=list, max_length=64)
+    action_prefixes: list[str] = Field(default_factory=list, max_length=32)
+    skills: list[str] = Field(default_factory=list, max_length=64)
+    subjects: AuthzSubjects | None = None
+    priority: int = Field(default=100, ge=0, le=1000)
+
+    @field_validator("actions")
+    @classmethod
+    def _check_actions(cls, value: list[str]) -> list[str]:
+        return _clean_authz_names(value, label="actions entry")
+
+    @field_validator("action_prefixes")
+    @classmethod
+    def _check_prefixes(cls, value: list[str]) -> list[str]:
+        return _clean_authz_names(value, label="action_prefixes entry")
+
+    @field_validator("skills")
+    @classmethod
+    def _check_skills(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in value:
+            name = raw.strip() if isinstance(raw, str) else raw
+            if not isinstance(name, str) or not name:
+                raise ValueError("skills must not contain an empty name")
+            if len(name) > 128:
+                raise ValueError(f"skill {name[:20]!r}... is longer than 128 characters")
+            if name not in cleaned:
+                cleaned.append(name)
+        return cleaned
+
+    @field_validator("id")
+    @classmethod
+    def _blank_id_is_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @model_validator(mode="after")
+    def _needs_a_target(self) -> AuthzRule:
+        if not self.actions and not self.action_prefixes and not self.skills:
+            raise ValueError(
+                "an authz rule needs at least one action, action prefix, or skill; "
+                "otherwise it would never match"
+            )
+        return self
+
+
+class AuthzPolicy(BaseModel):
+    """Runtime tool/Skill/MCP authorization (platform-owned, never projected)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Locked MVP default: deny + allowlist (undeclared tools are refused).
+    default_effect: Literal["allow", "deny"] = "deny"
+    rules: list[AuthzRule] = Field(default_factory=list, max_length=128)
+
+
+class AuthzUpdate(BaseModel):
+    """Body of ``PUT /agents/{name}/authz``. ``authz: null`` switches it off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    authz: AuthzPolicy | None = None
+
+
+class AuthzConfig(BaseModel):
+    """The authz policy of one agent plus the defaults the console shows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str
+    version: int
+    authz: AuthzPolicy | None = None
+    default_effect: str = "deny"
+
+
 class AgentDefinition(BaseModel):
     """The platform's view of an agent. Projected onto DeerFlow on publish."""
 
@@ -214,6 +333,7 @@ class AgentDefinition(BaseModel):
     limits: Limits | None = None
     visibility: Literal["private", "tenant", "platform"] = "private"
     confirmation: ConfirmationPolicy | None = None
+    authz: AuthzPolicy | None = None
     tags: list[str] = Field(default_factory=list, max_length=32)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -559,6 +679,47 @@ class ConfirmationCheckResponse(BaseModel):
     message: str | None = None
     args_digest: str | None = None
     expires_at: str | None = None
+
+
+class AuthzCheckRequest(BaseModel):
+    """Gateway auth middleware asks whether a tool call is authorized."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=128)
+    tool: str = Field(min_length=1, max_length=128)
+    args: dict[str, Any] = Field(default_factory=dict)
+    trace_id: str | None = Field(default=None, max_length=64)
+    thread_id: str | None = Field(default=None, max_length=64)
+    tool_call_id: str | None = Field(default=None, max_length=128)
+    is_subagent: bool = False
+
+
+class AuthzCheckResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["allow", "deny"]
+    rule_id: str | None = None
+    message: str | None = None
+    args_digest: str | None = None
+    default_applied: bool = False
+
+
+class AuthzDecisionRecord(BaseModel):
+    """One authz decision for the console / audit list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    agent: str | None = None
+    tool_name: str
+    effect: str
+    rule_id: str | None = None
+    subject_kind: str | None = None
+    subject_id: str | None = None
+    message: str | None = None
+    default_applied: bool = False
+    created_at: str
 
 
 class ConfirmationRecord(BaseModel):

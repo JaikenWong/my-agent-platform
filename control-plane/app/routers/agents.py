@@ -18,12 +18,15 @@ from app.auth.roles import can
 from app.schemas import (
     AgentDefinition,
     AgentRecord,
+    AuthzConfig,
+    AuthzUpdate,
     ChatRequest,
     ChatResponse,
     ConfirmationConfig,
     ConfirmationUpdate,
 )
 from app.security import PlatformPrincipal, get_principal, require_permission
+from app.services import authz as authz_service
 from app.services import budget
 from app.services import confirmations as confirm_service
 from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
@@ -89,6 +92,18 @@ def _require_confirmation_write(principal: PlatformPrincipal) -> None:
         )
 
 
+def _require_authz_write(principal: PlatformPrincipal) -> None:
+    """Changing which tools a channel user may call is a governance act."""
+    if not can(principal.role, "authz:write"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"the role {principal.role!r} is not allowed to authz:write, "
+                "so it cannot change an agent's runtime authorization policy"
+            ),
+        )
+
+
 @router.post("/agents", response_model=AgentRecord, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     definition: AgentDefinition,
@@ -98,6 +113,8 @@ async def create_agent(
     """Create a draft agent. Publishing is a separate, explicit step."""
     if definition.confirmation is not None:
         _require_confirmation_write(principal)
+    if definition.authz is not None:
+        _require_authz_write(principal)
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     try:
         agent = await create_draft(
@@ -156,6 +173,8 @@ async def update_agent(
 
     if definition.confirmation != confirm_service.read_config(agent).confirmation:
         _require_confirmation_write(principal)
+    if definition.authz != authz_service.read_config(agent).authz:
+        _require_authz_write(principal)
 
     payload = definition.model_dump(mode="json")
     agent.definition = payload
@@ -398,6 +417,40 @@ async def put_confirmation(
         session, agent=agent, policy=body.confirmation, actor_id=None
     )
     return confirm_service.read_config(agent)
+
+
+@router.get("/agents/{name}/authz", response_model=AuthzConfig)
+async def get_authz(
+    name: str,
+    principal: PlatformPrincipal = Depends(require_permission("agents:read")),
+    session: AsyncSession = Depends(get_session),
+) -> AuthzConfig:
+    """The runtime authorization policy of one agent."""
+    return authz_service.read_config(await _find_agent(session, principal, name))
+
+
+@router.put("/agents/{name}/authz", response_model=AuthzConfig)
+async def put_authz(
+    name: str,
+    body: AuthzUpdate,
+    principal: PlatformPrincipal = Depends(require_permission("authz:write")),
+    session: AsyncSession = Depends(get_session),
+) -> AuthzConfig:
+    """Replace the runtime authz policy (``authz: null`` switches it off).
+
+    Platform-owned and never projected; every check reads the database, so
+    the change takes effect without republishing to DeerFlow.
+    """
+    agent = await _find_agent(session, principal, name)
+    if agent.status == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"agent {name!r} is archived; its authz policy can no longer be changed",
+        )
+    agent = await authz_service.update_policy(
+        session, agent=agent, policy=body.authz, actor_id=None
+    )
+    return authz_service.read_config(agent)
 
 
 @router.get("/agents/{name}/versions")
