@@ -141,7 +141,7 @@ sequenceDiagram
 回包：渠道场景由 worker 把答案送回原会话；控制台用 GET /runs/{id} 取结果
 ```
 
-run 的状态机：`queued -> running -> succeeded | failed | interrupted`。
+run 的状态机：`queued -> running -> succeeded | failed | interrupted | paused`（`paused` 非终态，见 ⑦）。
 **在飞中的 run 租约过期后变成 `interrupted`，不会自动重放**——
 副作用可能已经发生，重跑就是做两遍。
 
@@ -152,6 +152,8 @@ stateDiagram-v2
   running --> succeeded
   running --> failed
   running --> interrupted: 租约过期
+  running --> paused: 路径 B interrupt
+  paused --> queued: resume_command
   note right of interrupted: 不自动重放
 ```
 
@@ -1177,6 +1179,6 @@ DeerFlow 官方安全声明的核心是「默认按本机可信环境设计」�
 | Gateway 多副本的运行开销（含沙箱） | 中 | 按需扩缩；长任务与短任务分队列 |
 | 上游 API 变更（DeerFlow 迭代快） | 中 | control-plane 侧封一个 DeerFlow client 适配层，变更只落在这一层；契约测试锁住关键接口 |
 | 平台自研部分膨胀 | 中 | 严守「不自建编排引擎」边界；新增能力优先找 DeerFlow 现有扩展点 |
-| 执行与 HTTP 生命周期绑定 | 高 | 长任务会丢结果、丢用量；浏览器关掉就没了。目标形态见 [adr/0008](adr/0008-执行面三段分离.md) |
+| 执行与 HTTP 生命周期绑定 | ~~高~~ 已缓解 | 三段分离已落地（[adr/0008](adr/0008-执行面三段分离.md)）；剩余风险是多副本 Gateway 上 Path B resume 未集群实证 |
 | 配额 cap 只是占位，未下发到 DeerFlow 做硬熔断 | 低 | 单个 run 可以超出自己的 cap（按实际结算、预留行留痕），但新 run 的准入已按 `reserved` 扣减，不会被并发放大。见 [adr/0009](adr/0009-预算预留结算.md)「实现状态」 |
 | 镜像用可变 tag，回滚拿不回旧版本 | 中 | 版本 tag 已经就位；digest 固定等镜像进仓库。见 [adr/0010](adr/0010-不可变镜像与回滚分面.md) |
