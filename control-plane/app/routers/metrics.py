@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.security import PlatformPrincipal, require_permission
+from app.security import PlatformPrincipal, get_metrics_principal, require_permission
 from app.services import alerts as alert_service
 from app.services import budget
 from app.services.observability import (
@@ -28,10 +28,14 @@ router = APIRouter(prefix="/platform/v1", tags=["observability"])
 
 PROMETHEUS_MEDIA_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
+# Session cookie (or dev headers) still work; Prometheus uses Bearer
+# PLATFORM_METRICS_TOKEN + X-Platform-Tenant when identity is not dev.
+_require_metrics_read = require_permission("traces:read", principal_dependency=get_metrics_principal)
+
 
 @router.get("/metrics")
 async def metrics(
-    principal: PlatformPrincipal = Depends(require_permission("traces:read")),
+    principal: PlatformPrincipal = Depends(_require_metrics_read),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """Expose the tenant's call chain metrics in the Prometheus format."""

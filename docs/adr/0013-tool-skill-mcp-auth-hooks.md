@@ -18,8 +18,8 @@
    **不投影**到 DeerFlow（与 `confirmation` 同模式）。
 2. **流水线**：`tenant_guard → auth → confirm → quota → audit`。Auth deny **不**建
    `pending_confirmations`、**不**发飞书卡。
-3. **控制面不可达**：**fail-closed**（deny）。与 Confirm 默认 `fail_open=true` 刻意分离；可用
-   `PLATFORM_AUTHZ_FAIL_OPEN` / kwargs `fail_open` 覆盖。
+3. **控制面不可达**：**fail-closed**（deny）。生产默认与 Confirm / Quota 对齐为 fail-closed
+   （2026-12-18 策略包）；可用 `PLATFORM_AUTHZ_FAIL_OPEN` / kwargs `fail_open` 覆盖。
 4. **MVP 策略范围**：仅 Agent `authz`（无租户底线表）。未配置 `authz` 的 Agent 不启用策略（放行）；
    一旦配置，`default_effect` 默认 **deny**（allowlist：未声明允许的一律拒绝）。
 5. **Skill runtime gate**：调用时再检 `approved && covers_tenant`；灰度收窄**立即**对调用生效

@@ -108,6 +108,17 @@ spec:
               - "/platform/v1/usage*"
               - "/platform/v1/confirmations*"
               - "/platform/v1/authz*"
+    # Prometheus (or another scraper) in this namespace must use the
+    # platform-metrics-scraper ServiceAccount and Authorization: Bearer
+    # $PLATFORM_METRICS_TOKEN plus X-Platform-Tenant. App RBAC still applies.
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/agent-platform/sa/platform-metrics-scraper
+      to:
+        - operation:
+            paths:
+              - "/platform/v1/metrics"
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

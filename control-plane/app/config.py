@@ -125,14 +125,15 @@ class Settings(BaseSettings):
     )
 
     confirmation_default_mode: str = Field(
-        default="resume",
+        default="refuse",
         pattern="^(resume|refuse)$",
         description=(
             "How a tool that needs a confirmation is held when the agent's policy does not say "
-            "(`confirmation.mode`). `resume` (path B) pauses the DeerFlow run on the thread, sends the "
-            "card and continues the same checkpoint after the click. `refuse` (path A) refuses the tool, "
-            "sends the card and queues a new turn after the click. A gateway middleware that cannot "
-            "interrupt always gets `refuse`."
+            "(`confirmation.mode`). Default `refuse` (path A) until multi-replica / shared "
+            "checkpointer Path B is verified in the cluster; set `resume` (path B) only after that. "
+            "`resume` pauses the DeerFlow run on the thread and continues the same checkpoint after "
+            "the click; `refuse` refuses the tool, sends the card and queues a new turn. A gateway "
+            "middleware that cannot interrupt always gets `refuse`."
         ),
     )
     confirmation_pause_max_seconds: int = Field(
@@ -218,6 +219,19 @@ class Settings(BaseSettings):
     # Cards that never reached the user (the tool was denied instead).
     alert_card_send_failed_warn: int = Field(default=1, ge=1)
     alert_card_send_failed_critical: int = Field(default=5, ge=1)
+
+    # Shared secret for machine scrapes of GET /platform/v1/metrics (Prometheus).
+    # Empty disables the Bearer path; non-dev scrapers then need a session cookie.
+    # Deployments inject the value from a Secret (env name PLATFORM_METRICS_TOKEN);
+    # the repository only ever stores the env / secret key name, never the value.
+    metrics_token: str = Field(
+        default="",
+        description=(
+            "Bearer token for scraping /platform/v1/metrics without a browser session. "
+            "Callers must also send X-Platform-Tenant (metrics are tenant-scoped). "
+            "Empty means the machine path is off."
+        ),
+    )
 
     # --- Runtime ------------------------------------------------------------
     log_level: str = Field(default="info")

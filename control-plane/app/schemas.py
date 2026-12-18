@@ -190,7 +190,7 @@ class ConfirmationConfig(BaseModel):
     default_timeout_seconds: int
     default_prompt: str
     # What an agent without ``confirmation.mode`` gets (the platform default).
-    default_mode: str = "resume"
+    default_mode: str = "refuse"
 
 
 AUTHZ_ACTION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:/@*-]*$"

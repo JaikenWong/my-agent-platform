@@ -28,6 +28,7 @@ kubectl wait --for=condition=Ready pod -l app=redis -n "$NAMESPACE" --timeout=18
 
 echo "==> the control plane"
 kubectl apply -f deploy/k8s/20-control-plane.yaml
+kubectl apply -f deploy/k8s/21-metrics-scraper-sa.yaml
 kubectl wait --for=condition=Ready pod -l app=platform-control-plane -n "$NAMESPACE" --timeout=300s
 
 echo "==> the gateway"

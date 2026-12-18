@@ -33,11 +33,12 @@ extensions:
       apply_to: both
       kwargs:
         control_plane_url: http://platform-control-plane:8080
-        fail_open: true
+        fail_open: false
     - class: platform_middlewares.quota:PlatformQuotaMiddleware
       apply_to: lead
       kwargs:
         control_plane_url: http://platform-control-plane:8080
+        fail_open: false
     - class: platform_middlewares.audit:PlatformAuditMiddleware
       apply_to: both
       kwargs:
@@ -56,15 +57,15 @@ extensions:
 - 配额分两道：**准入**（run 提交时在控制面数据库里预留额度，账本不可达则拒绝，fail-closed，
   不在本中间件里）和**本中间件**（已准入 run 的每次模型调用前，问控制面「已确认消耗是否用尽」）。
   用尽时控制面回 429 + `reason`，原因原样进给用户的话里。
-- 控制面不可达时，本中间件按 `fail_open` 决定：默认 **true**（run 已在控制面可用时持有预留，
-  放行有界，配额服务抖动不拖垮在途任务），`fail_open=False` 则停掉 run。两种情况的提示与日志都写明
+- 控制面不可达时，本中间件按 `fail_open` 决定：生产默认 **false**（fail-closed，与 Authz /
+  Confirm 对齐）；`fail_open=True` 则放行已准入 run。两种情况的提示与日志都写明
   「控制面不可达 + 当前策略」。设计见 [ADR-0009](../../docs/adr/0009-预算预留结算.md)。
 
 ## 鉴权中间件（Auth Hook）
 
 `PlatformAuthMiddleware` 在每次 tool call 前问控制面 `POST /platform/v1/authz/check`。
-deny → ToolMessage error，**不**进入确认。控制面不可达默认 **fail-closed**（与 Confirm 的
-`fail_open` 刻意不同）；可用 kwargs / `PLATFORM_AUTHZ_FAIL_OPEN` 覆盖。链位必须在 Confirm 之前。
+deny → ToolMessage error，**不**进入确认。控制面不可达默认 **fail-closed**（与 Confirm /
+Quota 生产默认一致）；可用 kwargs / `PLATFORM_AUTHZ_FAIL_OPEN` 覆盖。链位必须在 Confirm 之前。
 设计见 [ADR-0013](../../docs/adr/0013-tool-skill-mcp-auth-hooks.md)。
 
 ## 确认中间件（路径 B）

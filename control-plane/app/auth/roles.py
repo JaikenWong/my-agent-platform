@@ -12,7 +12,10 @@ from typing import Any
 ROLE_OWNER = "owner"
 ROLE_ADMIN = "admin"
 ROLE_MEMBER = "member"
-ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER)
+# Machine scraper for GET /platform/v1/metrics (Bearer PLATFORM_METRICS_TOKEN).
+# Not issued by any IdP; only constructed inside get_metrics_principal.
+ROLE_METRICS_SCRAPER = "metrics_scraper"
+ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER, ROLE_METRICS_SCRAPER)
 
 # What each role may do. The permission names follow the resource:action
 # shape DeerFlow uses, so the two sides read the same way.
@@ -83,6 +86,14 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "confirmations:read",
             "authz:read",
             "logs:read",
+        }
+    ),
+    # Read-only scrape identity: Prometheus (and similar) with PLATFORM_METRICS_TOKEN.
+    ROLE_METRICS_SCRAPER: frozenset(
+        {
+            "traces:read",
+            "alerts:read",
+            "usage:read",
         }
     ),
 }

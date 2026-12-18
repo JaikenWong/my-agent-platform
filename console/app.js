@@ -1861,7 +1861,7 @@ async function openConfirmationEditor(agent) {
   const modeLabels = { resume: "恢复（同一个 run 暂停并继续）", refuse: "拒绝后重开一轮（旧行为）" };
   const mode = el("select");
   mode.id = "confirm-mode";
-  const inherited = config.default_mode || "resume";
+  const inherited = config.default_mode || "refuse";
   [["", "跟随平台默认（" + (modeLabels[inherited] || inherited) + "）"], ["resume", modeLabels.resume],
     ["refuse", modeLabels.refuse]].forEach((pair) => {
     const option = el("option", null, pair[1]);

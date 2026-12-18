@@ -7,6 +7,7 @@ carries the composite identity used to derive the DeerFlow user bucket.
 
 from __future__ import annotations
 
+import hmac
 import os
 from dataclasses import dataclass
 
@@ -14,7 +15,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import build_provider
-from app.auth.roles import can
+from app.auth.roles import ROLE_METRICS_SCRAPER, can
 from app.auth.session import SESSION_COOKIE, load_session
 from app.config import settings
 from app.db import get_session
@@ -29,6 +30,17 @@ class PlatformPrincipal:
     user_id: str
     role: str
     deerflow_user_id: str
+
+
+def _bearer_token(request: Request) -> str | None:
+    """Return the raw Bearer token from Authorization, or None."""
+    header = request.headers.get("Authorization") or request.headers.get("authorization")
+    if not header:
+        return None
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer" or not value.strip():
+        return None
+    return value.strip()
 
 
 async def get_principal(
@@ -112,16 +124,65 @@ async def _principal_from_headers(
     return principal
 
 
-def require_permission(permission: str):
+async def get_metrics_principal(
+    request: Request,
+    x_platform_tenant: str | None = Header(None, alias="X-Platform-Tenant"),
+    x_platform_user: str | None = Header(None, alias="X-Platform-User"),
+    x_platform_role: str | None = Header(None, alias="X-Platform-Role"),
+    session: AsyncSession = Depends(get_session),
+) -> PlatformPrincipal:
+    """Resolve identity for ``GET /platform/v1/metrics``.
+
+    Prefer the machine scrape path when ``PLATFORM_METRICS_TOKEN`` is set and
+    the request carries a matching ``Authorization: Bearer …`` plus
+    ``X-Platform-Tenant``. Otherwise fall through to the normal session /
+    dev-header principal. The scraper role only carries read permissions for
+    observability surfaces; it is never issued by an IdP.
+    """
+    expected = (settings.metrics_token or "").strip()
+    presented = _bearer_token(request)
+    if expected and presented is not None and hmac.compare_digest(presented, expected):
+        tenant = (x_platform_tenant or "").strip()
+        if not tenant:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="metrics scrape requires X-Platform-Tenant",
+            )
+        set_context(tenant=tenant, trace_id=request.headers.get("X-Trace-Id"))
+        return PlatformPrincipal(
+            tenant_slug=tenant,
+            user_id="metrics-scraper",
+            role=ROLE_METRICS_SCRAPER,
+            deerflow_user_id=build_deerflow_user_id(
+                tenant,
+                "metrics-scraper",
+                namespace=settings.user_id_namespace,
+            ),
+        )
+
+    return await get_principal(
+        request,
+        x_platform_tenant=x_platform_tenant,
+        x_platform_user=x_platform_user,
+        x_platform_role=x_platform_role,
+        session=session,
+    )
+
+
+def require_permission(permission: str, *, principal_dependency=None):
     """Return a dependency that checks the caller's role.
 
     The role comes from the identity provider, so the check is the same
     wherever the request comes from. A denial is a 403: the caller is known,
     it is just not allowed to do this.
+
+    ``principal_dependency`` defaults to ``get_principal``; the metrics
+    router passes ``get_metrics_principal`` so a scrape token is accepted.
     """
+    resolve = principal_dependency or get_principal
 
     async def dependency(
-        principal: PlatformPrincipal = Depends(get_principal),
+        principal: PlatformPrincipal = Depends(resolve),
     ) -> PlatformPrincipal:
         if not can(principal.role, permission):
             raise HTTPException(

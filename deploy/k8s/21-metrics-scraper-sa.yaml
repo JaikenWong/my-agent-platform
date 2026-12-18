@@ -1,0 +1,9 @@
+# ServiceAccount for in-mesh Prometheus (or similar) scrapes of
+# GET /platform/v1/metrics. Pair with Istio rule sa/platform-metrics-scraper
+# and PLATFORM_METRICS_TOKEN (Secret key metrics-token). No Pod is shipped
+# here — attach this SA to your scraper Deployment.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-metrics-scraper
+  namespace: agent-platform

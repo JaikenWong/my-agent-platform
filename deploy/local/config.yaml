@@ -96,7 +96,7 @@ extensions:
       apply_to: both
       kwargs:
         denied_tool_prefixes: []
-    # Auth → Confirm: deny never creates a confirmation card.
+    # Auth → Confirm → Quota: all fail-closed (production default pack).
     - class: platform_middlewares.authz:PlatformAuthMiddleware
       apply_to: both
       kwargs:
@@ -106,15 +106,14 @@ extensions:
       apply_to: both
       kwargs:
         control_plane_url: http://control-plane:8080
-        fail_open: true
+        fail_open: false
     - class: platform_middlewares.quota:PlatformQuotaMiddleware
       apply_to: lead
       kwargs:
         control_plane_url: http://control-plane:8080
-        # In-flight calls only: admission (the reservation) is fail-closed in
-        # the control plane. true = an admitted run finishes when the control
-        # plane is unreachable; false = it is stopped. See ADR-0009.
-        fail_open: true
+        # In-flight calls only: admission is fail-closed in the control plane.
+        # false = stop the run when the control plane is unreachable.
+        fail_open: false
     - class: platform_middlewares.audit:PlatformAuditMiddleware
       apply_to: both
       kwargs:
