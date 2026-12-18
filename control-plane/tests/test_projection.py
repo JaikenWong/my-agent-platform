@@ -90,3 +90,21 @@ def test_unknown_field_is_rejected() -> None:
         AgentDefinition.model_validate(
             {"name": "x", "system_prompt": "p", "totally_unknown": 1}
         )
+
+
+def test_token_budget_is_never_projected() -> None:
+    """ADR-0009: Agent limits.token_budget stays platform-side; never DeerFlow config."""
+    config, _ = project_to_deerflow(
+        _definition(
+            limits={
+                "token_budget": {
+                    "max_tokens": 12_000,
+                    "warn_threshold": 0.8,
+                    "hard_stop_threshold": 1.0,
+                }
+            }
+        )
+    )
+    assert "token_budget" not in config
+    assert "limits" not in config
+    assert "max_tokens" not in config
