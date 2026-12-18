@@ -68,6 +68,13 @@ k8s-up:
 k8s-verify:
 	./scripts/k8s-verify.sh
 
+# Minimal post-deploy acceptance for confirm/budget/alerts/skill/authz.
+# Without kubectl: exits 0 with SKIP. With PLATFORM_ACCEPTANCE_CP_URL + tokens:
+# exercises /metrics and a soft alerts probe; Path B / Skill / Authz remain manual.
+.PHONY: cluster-acceptance
+cluster-acceptance:
+	./scripts/cluster-acceptance.sh
+
 # Configure the Feishu single sign on from the environment and check that
 # Feishu accepts the redirect URL.
 feishu-verify:
