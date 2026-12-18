@@ -16,7 +16,7 @@
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
-A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（cap 下发 SDK、模型调用层占用待做）。
+A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
 控制面测试现为 419 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
 评测工具单测、`make harness-test`、沙箱矩阵为既有基线。集群同日恢复连接，Pod 与 `/readyz`
@@ -217,7 +217,7 @@ scripts/             构建 / 下发 / 验证脚本
 
 | 优先级 | 事项 | 现状 | 卡在哪 |
 | --- | --- | --- | --- |
-| 中 | 预算：cap 下发 SDK、模型调用层占用 | **run 级预留 → 结算已落地**（R-9.4 / R-9.5）：准入预留、终态结算、`charged` / `reserved` 分列、准入 fail-closed。cap 目前只是占位，单个 run 可超 cap（按实际结算） | 上游「按 run 覆盖 token_budget」契约未核验；设计与遗留见 [adr/0009](adr/0009-预算预留结算.md)「实现状态」 |
+| 中 | 预算：模型调用层占用 | **run 级预留 → 结算已落地**（R-9.4 / R-9.5）。**Agent `token_budget` / 预留 cap 永不投影下发**；进程级 Gateway `token_budget` 仍是共享默认。单 run 可超预留 cap（按实际结算），并发靠 `reserved` 挡 | 见 [adr/0009](adr/0009-预算预留结算.md)「明确永不做」 |
 | 中 | A2A（Agent 互调） | 一行代码都没有 | 产品决策：先做 Server 还是 Client、鉴权怎么做 |
 | 中 | Skill 审核态与灰度 | **MVP 已落地**（R-2.9，[ADR-0011](adr/0011-skill-审核态与灰度.md)）：draft → pending → approved / rejected，批准后按租户灰度（all / 所属租户 + 名单），未批准不进部署开关与投影；owner 才有 `catalog:review`，默认禁止自审；控制台在「Skill 中心」。**未做集群实测**；灰度收窄不追溯已发布 Agent；审批人角色 / 灰度维度待拍板（见 §9） | 产品决策：审批人是谁、灰度除租户外还要不要别的维度 |
 | 中 | 沙箱真隔离 | 现在是容器隔离（共享内核）。CubeSandbox 与 microsandbox 都评估过，见 [cubesandbox-deployment.md](cubesandbox-deployment.md) | 需要一台 x86_64 Linux + KVM；Apple Silicon 上只能容器隔离 |
