@@ -18,7 +18,8 @@ LLM 观测走自托管 Langfuse（R-5.7）：Gateway 打开上游 tracer，运�
 Langfuse 清单与接线已进仓库，**本轮未对现场集群 apply**。
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
-另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可生成复跑命令，默认离线，`--live` 才会计费。
+另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可提交离线回放和比较历史，也可生成本机命令。命令带 `--live` 才调用付费模型。
+回放需要为每个租户启动独立的 `scripts/harness-lab/worker.py --tenant <slug>`，连接控制面数据库。当前只在隔离测试库验收，未部署到共享集群。
 详见 [harness-lab.md](harness-lab.md)。多任务重复实测、工作室选择执行框架、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
@@ -198,6 +199,8 @@ control-plane/app/
     alerts.py        告警规则（纯函数）+ 看板：从 runs / pending_confirmations / 预算账本读事实，阈值来自 PLATFORM_ALERT_*
     budget.py        预算预留 → 结算账本（reserve / release / settle_actual / forfeit / hold / reap）
     tenants.py       slug ↔ UUID
+
+  services/lab.py    评测租约和进度，API 在 routers/lab.py，执行进程在 scripts/harness-lab/worker.py
 
   routers/           每个文件一个 API 面
                      (agents / catalog / runs / traces / logs / channels / confirmations / auth / audit / quota / metrics / usage / alerts)
