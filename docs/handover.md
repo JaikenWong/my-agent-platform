@@ -417,6 +417,8 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
     控制台对话 `POST /api/threads` 返回 500。平台现在把超长 id 收成
     `{namespace}-{sha256}`；不超过 64 的旧短 id 不动。登录和会话解析会刷新
     `users.deerflow_user_id`。超长旧 id 写不进 DeerFlow，没有上游线程要搬。
+    控制台同步对话还要走发布者的 DeerFlow 身份，和排队 run 一样，否则
+    飞书用户会在自己的桶里找不到别人发布的 Agent。
 
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 

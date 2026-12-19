@@ -168,7 +168,7 @@ Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页继�
 | --- | --- | --- | --- |
 | R-8.1 | 回调必须验真：签名 / Verification Token / 解密 | 无签名 401、错签名 401、两者都没配直接拒绝 | 已完成 |
 | R-8.2 | 归属由绑定决定，不由消息决定 | 一个会话只属于一个租户；绑定里记渠道/会话/外部用户/Agent | 已完成 |
-| R-8.3 | 渠道运行用发布者的 DeerFlow 身份 | 发布时记录 `agents.deerflow_owner_user_id` | 已完成 |
+| R-8.3 | 渠道运行用发布者的 DeerFlow 身份 | 发布时记录 `agents.deerflow_owner_user_id`；控制台同步对话同样走该身份 | 已完成 |
 | R-8.4 | 同一会话保持上下文 | 绑定记 thread，第二轮复用同一个 thread | 已完成 |
 | R-8.5 | 事件幂等 | `channel_events` 唯一索引；重复事件回 `{"duplicate":true}` 且不重复回包 | 已完成 |
 | R-8.6 | 回调要快，运行放后台 | 先答 200，run 在后台任务里 | 已完成 |
