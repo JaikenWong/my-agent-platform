@@ -1,0 +1,9 @@
+{
+  "question": "出差后多久要提交报销申请？需要哪些附件？",
+  "answer": "出差结束后 10 个工作日内提交。[差旅手册](#knowledge-source-d7f4b8c9c4693f198b6a8937f35a1974)\n请附电子发票和行程单。[财务指南](#knowledge-source-a19ccb0469a4d2704a64f0f1422b22ce)",
+  "terms": ["10 个工作日", "电子发票", "行程单"],
+  "sources": [
+    {"id":"d7f4b8c9c4693f198b6a8937f35a1974","title":"团队差旅手册 · 提交时限","excerpt":"出差结束后 10 个工作日内提交报销申请。","required":true},
+    {"id":"a19ccb0469a4d2704a64f0f1422b22ce","title":"财务指南 · 附件","excerpt":"报销时须附电子发票和行程单。","required":true}
+  ]
+}

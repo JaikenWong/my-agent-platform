@@ -161,3 +161,30 @@ async def test_usage_report_shared_between_replicas(pg):
     assert first["groups"]["harness"][0]["key"] == "dsh"
     assert first["total"]["known_cost"] == 0
     assert first["total"]["tokens"] == 100
+
+
+async def test_replay_rechecks_access_after_concurrent_revoke(pg):
+    from fastapi import HTTPException
+
+    from app.models import KnowledgeReview
+    from app.routers.knowledge_reviews import replay_review
+    from app.security import PlatformPrincipal
+
+    tenant = await _tenant(pg)
+    async with pg() as db:
+        owner = await db.get(Tenant, tenant)
+        viewer = PlatformPrincipal(owner.slug, "viewer", "member", "bob")
+        row = KnowledgeReview(tenant_id=tenant, owner="alice", access="replay", sample={}, result={})
+        db.add(row)
+        await db.commit()
+        async with pg() as other:
+            cached = await other.get(KnowledgeReview, row.id)
+            assert cached.access == "replay"
+            row.access = "private"
+            await db.flush()
+            request = asyncio.create_task(replay_review(row.id, viewer, other))
+            await asyncio.sleep(0.05)
+            await db.commit()
+            with pytest.raises(HTTPException) as error:
+                await request
+            assert error.value.status_code == 404

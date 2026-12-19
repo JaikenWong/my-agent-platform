@@ -33,6 +33,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             # so an admin can submit a skill but never approve it.
             "catalog:review",
             "knowledge:read",
+            "knowledge_eval:write",
             "knowledge:write",
             "traces:read",
             "langfuse:read",
@@ -63,6 +64,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "catalog:read",
             "catalog:write",
             "knowledge:read",
+            "knowledge_eval:write",
             "knowledge:write",
             "traces:read",
             "langfuse:read",
@@ -92,6 +94,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "agents:publish",
             "catalog:read",
             "knowledge:read",
+            "knowledge_eval:write",
             "traces:read",
             "usage:read",
             "alerts:read",

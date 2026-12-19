@@ -104,6 +104,7 @@ flowchart TB
 | R-2.7 | 知识库 scope 按 DeerFlow 契约校验后才下发 | 平台侧复刻 `knowledge_scope` v1 并拒绝非法 scope | 已完成 |
 | R-2.8 | 检索质量与召回策略归 provider，平台不重复实现 | 平台侧只有目录与投影，没有 RAG 代码 | 已完成 |
 | R-2.9 | Skill 的审核态与灰度发布：草稿 / 待审 / 已批准 / 已拒绝；批准后按租户灰度；未批准的 skill 不进部署开关、不进 Agent 投影；有审批人、审计记录与可读的拒绝原因 | `POST /catalog/skills/{name}/submit｜approve｜reject`、`PUT .../rollout`、`GET .../reviews`；`test_skill_review.py`（状态机、三道门、权限、网格白名单）。决策与待定点见 [adr/0011](adr/0011-skill-审核态与灰度.md) | 部分（MVP 已实现；审批人角色 / 灰度维度等产品形态待定，未做集群实测） |
+| R-2.10 | 团队问答引用评测与可撤销分享 | [控制台说明](console.md)、`test_knowledge_reviews.py`、`test_budget_postgres.py`，检验漏引、虚构来源、跨租户拒绝、只读与复跑授权、并发撤销 | 已实现离线快照，未验证线上检索质量和语义 |
 
 ### R-3 身份与会话
 
