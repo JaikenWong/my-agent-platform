@@ -1467,6 +1467,7 @@ $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
 setupTraceTable();
+$("workflow-edit").onclick = openWorkflowEditor;
 $("reload-alerts").onclick = () => loadAlerts();
 $("login-button") && ($("login-button").onclick = () => {
   // The identity provider always redirects to /. Restore only this known local view.

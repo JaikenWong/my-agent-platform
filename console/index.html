@@ -70,6 +70,7 @@
         <div class="studio-tools">
           <div id="agent-tabs" class="tabs" aria-label="按发布状态筛选"></div>
           <span class="spacer"></span>
+          <button class="btn" id="workflow-edit">编排工作流</button>
           <label class="inline-search" data-icon="search">
             <input id="global-search" type="search" aria-label="搜索 Agent" placeholder="搜索名称或模型" autocomplete="off"/>
           </label>
@@ -79,6 +80,26 @@
             <button id="list-mode" class="icon-button" data-icon="list" title="列表视图" aria-label="列表视图" aria-pressed="false"></button>
           </div>
         </div>
+        <dialog id="workflow-dialog" aria-labelledby="workflow-title">
+          <div class="filter-bar">
+            <h2 id="workflow-title">编排工作流</h2><span class="spacer"></span>
+            <button class="btn sm" id="workflow-close">关闭</button>
+          </div>
+          <p class="hint">选择已发布的 DeerFlow Agent。每一步接收原任务和上一步输出。这里只生成脚本，不提交任务或调用模型。</p>
+          <label class="field"><span>任务</span><textarea rows="2" maxlength="2000" id="workflow-task" placeholder="例如，整理报销要求并检查依据是否充分"></textarea></label>
+          <div id="workflow-steps"></div>
+          <div class="filter-bar">
+            <button class="btn" id="workflow-add">添加步骤</button>
+            <span class="spacer"></span>
+            <button class="btn primary" id="workflow-preview">生成脚本和参数</button>
+          </div>
+          <p role="alert" id="workflow-error"></p>
+          <section id="workflow-export" hidden>
+            <h3>在 DeerFlow 中运行</h3>
+            <p class="hint">登录已启用 Script workflows 插件的 DeerFlow，核对当前账号及 Agent 授权。分别粘贴脚本和参数，再确认运行。实际执行可能产生模型费用。</p>
+            <div id="workflow-files"></div>
+          </section>
+        </dialog>
         <div class="card-grid" id="agent-grid"></div>
         <div class="empty-state" id="agent-empty" hidden>
           <div class="empty-title" id="empty-title"></div>
@@ -344,6 +365,7 @@
 <script src="/versions.js"></script>
 <script src="/usage.js"></script>
 <script src="/knowledge-reviews.js"></script>
+<script src="/workflows.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
