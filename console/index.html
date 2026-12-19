@@ -88,14 +88,47 @@
       <section class="view hidden" id="view-lab">
         <div class="lab-toolbar">
           <div class="tabs">
-            <button id="lab-sandbox" aria-pressed="true">Sandbox 对比</button>
+            <button id="lab-model" aria-pressed="true">模型实测</button>
+            <button id="lab-jobs" aria-pressed="false">任务记录</button>
+            <button id="lab-sandbox" aria-pressed="false">Sandbox 对比</button>
             <button id="lab-harness" aria-pressed="false">Harness 对比</button>
           </div>
           <span class="spacer"></span>
           <span class="hint" id="lab-date"></span>
           <button id="import-lab" class="btn" data-icon="upload">导入报告</button>
+          <button id="lab-plan" class="btn primary" data-icon="plus">配置评测</button>
           <input id="lab-file" type="file" accept=".json" hidden>
         </div>
+        <dialog id="lab-dialog" aria-labelledby="plan-title">
+          <form method="dialog">
+            <div class="lab-toolbar"><h2 id="plan-title">配置评测</h2><span class="spacer"></span><button class="btn sm">关闭</button></div>
+            <p class="hint">使用统一的合成订单任务和只读工具，不读取工作室对话或提示词。</p>
+            <fieldset id="plan-harness"><legend>执行框架</legend></fieldset>
+            <fieldset id="plan-sandbox"><legend>工具执行环境</legend></fieldset>
+            <div class="plan-options">
+              <label>任务<select id="plan-case"></select></label>
+              <label>每组次数<select id="plan-repeat"><option>1</option><option>2</option><option>3</option></select></label>
+            </div>
+            <label class="plan-live">评测方式
+              <select id="plan-source">
+                <option value="replay">离线回放 · 固定回复</option>
+                <option value="gpt-oss-20b">本机实测 · GPT-OSS 20B</option>
+                <option value="deepseek-flash">DeepSeek · 仅生成命令，可能计费</option>
+              </select>
+            </label>
+            <p id="plan-size" aria-live="polite"></p>
+            <details id="plan-local">
+              <summary>本机命令与报告导入</summary>
+              <pre id="plan-command"></pre>
+              <p class="hint">在本机项目根目录执行命令，再导入生成的 JSON 文件。真实模型需预先设置 DEEPSEEK_API_KEY。</p>
+            </details>
+            <p id="plan-status" role="status" class="hint"></p>
+            <div class="plan-footer">
+              <button type="button" id="plan-copy" class="btn">复制命令</button>
+              <button type="button" id="plan-run" class="btn primary">开始回放</button>
+            </div>
+          </form>
+        </dialog>
         <div id="lab-body" aria-live="polite"></div>
       </section>
 
@@ -196,32 +229,57 @@
 
       <!-- 可观测性 -->
       <section class="view hidden" id="view-traces">
-        <div class="filter-bar">
-          <span class="hint">控制面调用与 DeerFlow 运行时的调用链，按 trace 聚合。</span>
-          <span class="spacer"></span>
-          <select id="trace-kind">
-            <option value="">全部类型</option>
-            <option value="api">api</option>
-            <option value="run">run</option>
-            <option value="event">event</option>
-          </select>
-          <select id="trace-status">
-            <option value="">全部状态</option>
-            <option value="ok">ok</option>
-            <option value="error">error</option>
-            <option value="completed">completed</option>
-          </select>
-          <select id="trace-window">
-            <option value="">全部时间</option>
-            <option value="1">最近 1 小时</option>
-            <option value="24">最近 24 小时</option>
-            <option value="168">最近 7 天</option>
-          </select>
-          <button class="btn" id="reload-traces">刷新</button>
-          <button class="btn" id="open-metrics">指标</button>
+        <div class="tabs obs-tabs" aria-label="观测来源">
+          <button id="langfuse-tab" aria-pressed="true">Langfuse · 模型与工具</button>
+          <button id="platform-tab" aria-pressed="false">平台调用链</button>
         </div>
-        <div class="stat-strip" id="trace-stats"></div>
-        <div class="panel-grid" id="trace-list"></div>
+        <div id="platform-traces" hidden>
+          <div class="filter-bar trace-controls">
+            <label class="inline-search" id="trace-search-box">
+              <input id="trace-search" type="search" aria-label="搜索调用链" placeholder="操作、路径、Agent 或 Trace ID" />
+            </label>
+            <select id="trace-kind" aria-label="调用类型">
+              <option value="">全部类型</option>
+              <option value="api">接口请求</option>
+              <option value="run">Agent 运行</option>
+              <option value="event">含运行事件</option>
+            </select>
+            <select id="trace-status" aria-label="调用状态">
+              <option value="">全部状态</option>
+              <option value="error">失败</option>
+              <option value="ok">成功</option>
+              <option value="unknown">未知</option>
+            </select>
+            <select id="trace-window" aria-label="时间范围">
+              <option value="">全部时间</option>
+              <option value="1">最近 1 小时</option>
+              <option value="24">最近 24 小时</option>
+              <option value="168">最近 7 天</option>
+            </select>
+            <button class="btn" id="reload-traces">刷新</button>
+            <button class="btn" id="open-metrics">指标</button>
+          </div>
+          <section class="trace-report" aria-label="平台调用记录">
+            <div class="trace-toolbar">
+              <div class="trace-switch">
+                <button id="trace-rows" aria-pressed="true">请求明细</button>
+                <button id="trace-groups" aria-pressed="false">按操作汇总</button>
+              </div>
+              <div id="trace-stats" role="status"></div>
+            </div>
+            <div id="trace-list"></div>
+            <div id="trace-pager"></div>
+          </section>
+        </div>
+        <div id="lf-view" hidden>
+          <div class="filter-bar">
+            <span class="hint" id="lf-scope"></span>
+            <span class="spacer"></span>
+            <button class="btn" id="lf-clear" hidden>全部近期运行</button>
+            <button class="btn" id="lf-refresh">刷新</button>
+          </div>
+          <div id="lf-content" aria-live="polite"></div>
+        </div>
       </section>
 
     </div>
@@ -250,6 +308,10 @@
 <div id="drawer" class="drawer hidden"></div>
 <div id="toast" class="toast"></div>
 <script src="/studio.js"></script>
+<script src="/lab.js"></script>
+<script src="/lab-jobs.js"></script>
+<script src="/traces.js"></script>
+<script src="/langfuse.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -449,13 +449,16 @@ async def collect_facts(
         session,
         PlatformRun.status,
         PlatformRun.tenant_id == tenant_id,
-        PlatformRun.status.in_((runs_service.QUEUED, runs_service.RUNNING)),
+        PlatformRun.status.in_((runs_service.QUEUED, runs_service.RUNNING, *runs_service.NATIVE_STATES)),
     )
+    for internal, public in runs_service.NATIVE_STATES.items():
+        if internal in facts.in_flight:
+            facts.in_flight[public] = facts.in_flight.get(public, 0) + facts.in_flight.pop(internal)
     facts.stale_leases = int(
         await session.scalar(
             select(func.count()).where(
                 PlatformRun.tenant_id == tenant_id,
-                PlatformRun.status == runs_service.RUNNING,
+                PlatformRun.status.in_((runs_service.RUNNING, runs_service.NATIVE_RUNNING)),
                 PlatformRun.lease_expires_at.is_not(None),
                 PlatformRun.lease_expires_at < moment,
             )

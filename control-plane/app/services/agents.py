@@ -69,6 +69,7 @@ async def create_draft(
     tenant_id: uuid.UUID,
     actor_id: str | None,
     definition: AgentDefinition,
+    native_owner: str | None = None,
 ) -> Agent:
     """Store a new draft. Nothing is projected to DeerFlow yet."""
     existing = await session.scalar(
@@ -82,6 +83,7 @@ async def create_draft(
         name=definition.name,
         version=1,
         status="draft",
+        deerflow_owner_user_id=native_owner,
         visibility=definition.visibility,
         definition=definition.model_dump(mode="json"),
     )

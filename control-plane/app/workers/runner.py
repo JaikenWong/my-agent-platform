@@ -39,7 +39,7 @@ from app.config import settings
 from app.deerflow.client import DeerFlowClient
 from app.logs import event, log_context
 from app.models import PlatformRun
-from app.services import budget
+from app.services import budget, native
 from app.services import confirmations as confirm_service
 from app.services import runs as run_service
 from app.services.channels import update_binding_thread
@@ -328,6 +328,7 @@ async def sweep_loop(session_factory, *, interval: float | None = None) -> None:
         try:
             async with session_factory() as session:
                 handled = await confirm_service.sweep(session)
+                await native.sweep(session)
                 if handled:
                     logger.info("the confirmation sweep handled %d item(s)", handled)
         except asyncio.CancelledError:

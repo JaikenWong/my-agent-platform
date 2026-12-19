@@ -8,15 +8,15 @@ spans, which keeps it testable without a database.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import TraceRecord, UsageRecord
+from app.models import PlatformRun, TraceRecord, UsageRecord
 
-ERROR_STATUSES = ("error", "failed", "cancelled")
+ERROR_STATUSES = ("error", "failed", "cancelled", "interrupted")
 
 
 def _is_error(status: str | None) -> bool:
@@ -126,11 +126,64 @@ def overview(traces: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def native_spans(row) -> list[dict[str, Any]]:
+    """Project only non-content measurements. Keep private runs out of shared TraceRecord and Langfuse."""
+    target = row.native_target
+    elapsed = target.get("duration_ms")
+    start = row.updated_at - timedelta(milliseconds=elapsed) if elapsed is not None else row.created_at
+    common = {
+        "trace_id": row.trace_id or row.id.hex,
+        "agent_name": row.agent_name,
+        "run_id": str(row.id),
+        "thread_id": row.thread_id,
+    }
+    detail = {
+        "harness": target["harness"],
+        "sandbox": target["sandbox"],
+        "model": target["model"],
+        "version": target["version"],
+        "llm_call_count": target.get("model_calls"),
+        "tool_call_count": target.get("tool_calls"),
+        "billing": target.get("billing"),
+    }
+    if target.get("usage") is not None:
+        inputs, outputs = target["usage"]
+        detail.update(total_input_tokens=inputs, total_output_tokens=outputs, total_tokens=inputs + outputs)
+    spans = [
+        dict(
+            common,
+            kind="run",
+            title=row.agent_name,
+            status=row.status,
+            started_at=start.isoformat(),
+            duration_ms=elapsed,
+            detail=detail,
+        )
+    ]
+    for step in target.get("steps", []):
+        begin = start + timedelta(milliseconds=step["offset_ms"])
+        spans.append(
+            dict(
+                common,
+                kind=step["kind"],
+                title=target["model"] if step["kind"] == "model" else "text_stats",
+                status=step["status"],
+                started_at=begin.isoformat(),
+                duration_ms=step["duration_ms"],
+                detail={k: step[k] for k in ("input", "output", "offset_ms") if k in step},
+            )
+        )
+    return spans
+
+
 async def load_spans(
     session: AsyncSession,
     tenant_id,
     *,
-    limit: int = 2000,
+    limit: int | None = 2000,
+    viewer: str | None = None,
+    aggregate: bool = False,
+    trace_id: str | None = None,
     kind: str | None = None,
     status: str | None = None,
     agent_name: str | None = None,
@@ -138,6 +191,8 @@ async def load_spans(
 ) -> list[dict[str, Any]]:
     """Load the spans of a tenant, newest first."""
     query = select(TraceRecord).where(TraceRecord.tenant_id == tenant_id)
+    if trace_id is not None:
+        query = query.where(TraceRecord.trace_id == trace_id)
     if kind:
         query = query.where(TraceRecord.kind == kind)
     if status:
@@ -149,7 +204,7 @@ async def load_spans(
     query = query.order_by(TraceRecord.started_at.desc()).limit(limit)
 
     rows = list(await session.scalars(query))
-    return [
+    spans = [
         {
             "trace_id": row.trace_id,
             "kind": row.kind,
@@ -164,13 +219,44 @@ async def load_spans(
         }
         for row in rows
     ]
+    if not (viewer or aggregate) or kind not in (None, "run", "model", "tool"):
+        return spans
+    # Project columns explicitly: prompts, replies and errors must never enter this query.
+    run = PlatformRun
+    native = select(
+        run.id,
+        run.agent_name,
+        run.thread_id,
+        run.trace_id,
+        run.created_at,
+        run.updated_at,
+        run.status,
+        run.native_target,
+    ).where(
+        run.tenant_id == tenant_id,
+        run.native_target.is_not(None),
+        run.status.in_(["succeeded", "failed", "interrupted"]),
+    )
+    if not aggregate:
+        native = native.where(run.deerflow_user_id == viewer)
+    if trace_id is not None:
+        native = native.where(run.trace_id == trace_id)
+    if since is not None:
+        native = native.where(run.updated_at >= since)
+    if agent_name:
+        native = native.where(run.agent_name == agent_name)
+    for row in await session.execute(native.order_by(run.updated_at.desc()).limit(limit)):
+        for span in native_spans(row):
+            if (not kind or span["kind"] == kind) and (not status or span["status"] == status):
+                if since is None or datetime.fromisoformat(span["started_at"]) >= since:
+                    spans.append(span)
+    spans.sort(key=lambda item: item["started_at"] or "", reverse=True)
+    return spans[:limit]
 
 
 async def usage_totals(session: AsyncSession, tenant_id) -> dict[str, Any]:
     """Sum the recorded token usage of a tenant."""
-    rows = list(
-        await session.scalars(select(UsageRecord).where(UsageRecord.tenant_id == tenant_id))
-    )
+    rows = list(await session.scalars(select(UsageRecord).where(UsageRecord.tenant_id == tenant_id)))
     return {
         "records": len(rows),
         "input_tokens": sum(int(row.input_tokens or 0) for row in rows),
@@ -226,10 +312,8 @@ def render_metrics(data: dict[str, Any]) -> str:
         "summary",
         "The duration of the recorded calls.",
         [
-            'platform_run_duration_seconds{quantile="0.5"} '
-            f"{durations.get('p50', 0) / 1000:.3f}",
-            'platform_run_duration_seconds{quantile="0.95"} '
-            f"{durations.get('p95', 0) / 1000:.3f}",
+            f'platform_run_duration_seconds{{quantile="0.5"}} {durations.get("p50", 0) / 1000:.3f}',
+            f'platform_run_duration_seconds{{quantile="0.95"}} {durations.get("p95", 0) / 1000:.3f}',
             f"platform_run_duration_seconds_sum {durations.get('sum', 0) / 1000:.3f}",
             f"platform_run_duration_seconds_count {durations.get('count', 0)}",
         ],

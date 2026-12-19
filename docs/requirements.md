@@ -6,7 +6,7 @@
 
 ## 1. 目标
 
-让一个团队能在一套部署上管理多个租户的 Agent，而 Agent 的运行时仍然是**上游原生 DeerFlow**。
+让一个团队能在一套部署上管理多个租户的 Agent，默认使用**上游原生 DeerFlow**，按租户开放独立框架试用。
 
 具体要成立的四件事：
 
@@ -15,7 +15,7 @@
 3. 平台自己的认证可信（不是客户端自称身份）。
 4. 一次对话的每一步都能查得到（模型调了几次、调了哪个工具、花了多少 token）。
    LLM 观测以自托管 Langfuse 为准：会话、嵌套 span、generation 正文、工具入参出参、单次 token。
-   控制台现在的「可观测性」页是平台 HTTP 调用链，不是 LLM 观测验收面。
+   控制台「可观测性」页嵌入 Langfuse 调用摘要，正文仍在原生 Langfuse 中查阅。
 
 ## 2. 非目标
 
@@ -69,12 +69,13 @@ flowchart TB
     R812["R-8.12 二次确认 A / B"]
     R813["R-8.13 运行时鉴权 Hook"]
     R45["R-4.5 沙箱网络"]
+    R102["R-10.2 同模型评测"]
     R97["R-9.7 digest 固定"]
     R94["R-9.4 预算预留（run 级）"]
   end
   subgraph planned["规划中"]
     R72["R-7.2 A2A"]
-    R102["R-10.2/10.3 真评测"]
+    R103["R-10.3 工作室切换框架"]
   end
 ```
 
@@ -87,6 +88,7 @@ flowchart TB
 | R-1.3 | 改绑定后重新发布即时生效，不用重建 Agent | `PUT /platform/v1/agents/{name}` 后立即查网关 | 已完成 |
 | R-1.4 | 绑定不成立时**拒绝发布**并说清是哪一条 | 返回 409 + `the bindings cannot take effect: ...` | 已完成 |
 | R-1.5 | Agent 归档后不再接受新会话 | `archive` 后网关侧删除定义 | 已完成 |
+| R-1.6 | 工作室区分内部标识与展示名，清空 MCP 或 Skill 选择后保持禁用 | 继承默认需明确选择，投影以空数组表示禁用。见 `test_projection.py` | 已实现 |
 
 ### R-2 目录（模型 / MCP / Skill / 知识库）
 
@@ -127,8 +129,7 @@ flowchart TB
 ### R-5 可观测性
 
 LLM 观测（一次 Agent run 里的会话、generation、工具入参出参、单次 token）走自托管
-Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页继续展示平台 HTTP
-调用链；Loki 日志与告警看板保留。Prompt 版本管理不在本期。
+Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页提供平台 HTTP 调用链和按租户匹配的 Langfuse 调用树。Loki 日志与告警看板保留。Prompt 版本管理不在本期。
 
 | # | 需求 | 验收方式 | 状态 |
 | --- | --- | --- | --- |
@@ -136,9 +137,9 @@ Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页继�
 | R-5.2 | 每条链路给出聚合（耗时 / 失败 / token） | `GET /platform/v1/traces` 返回聚合与 overview | 已完成 |
 | R-5.3 | 支持按类型 / 状态 / Agent / 时间筛选 | 同上接口的查询参数 | 已完成 |
 | R-5.4 | Prometheus 指标端点 | `GET /platform/v1/metrics` | 已完成 |
-| R-5.5 | 控制台可查看平台调用链瀑布流 | 「可观测性」页的抽屉。这不是 LLM 观测验收 | 已完成 |
+| R-5.5 | 控制台可按操作汇总调用、搜索明细并查看瀑布流 | `/#traces/platform` 显示路径、状态码和耗时，可按失败次数或 P95 排序，多节点行可展开 | 已完成 |
 | R-5.6 | 告警与看板 | 5 条基于落库数据的告警规则（预算接近/耗尽、run 失败率、飞书确认超时率、卡片发送失败、租约过期 interrupted），阈值走 `PLATFORM_ALERT_*`；`GET /platform/v1/alerts` + `/alerts/dashboard`、`/metrics` 增 `platform_alert_*`、控制台「告警看板」；Prometheus 规则文件 `deploy/prometheus/`；非 dev 可用 `PLATFORM_METRICS_TOKEN`（Secret key `metrics-token`）Bearer + `X-Platform-Tenant` 抓 `/metrics`（Istio SA `platform-metrics-scraper`）。见 [alerts.md](alerts.md)、`tests/test_alerts.py` / `test_metrics_auth.py` | 已完成（主动推送、按租户阈值未做） |
-| R-5.7 | LLM 观测使用自托管 Langfuse：Gateway 打开上游 tracer，数据留在本部署；平台运维用 Langfuse UI，不把该 UI 嵌进控制台 | Compose：`docker-compose.langfuse.yml` + Gateway 的 `LANGFUSE_*`；K8s：`deploy/k8s/38-langfuse.yaml`，Secret key `langfuse-public-key` / `langfuse-secret-key`。单测 `scripts/test_k8s_langfuse.py`、`scripts/test_k8s_secrets_langfuse.py`。一次真实对话后，Langfuse Sessions 出现对应 `thread_id`，trace metadata 含 `deerflow_trace_id` | 部分（部署与接线已落地；集群实测未做） |
+| R-5.7 | 控制台嵌入自托管 Langfuse 调用树和模型用量，按租户隔离，owner / admin 默认进入 Langfuse | [接线](local-runbook.md) · `test_langfuse.py` · `scripts/test_k8s_langfuse.py`。owner / admin 由平台运行进入 Langfuse，核对会话、发布者及平台追踪 ID，过滤正文和原始 metadata。Langfuse 与平台调用链均优先显示工作室 Agent 展示名，同名 Agent 分开汇总，见 `scripts/test_console_traces.mjs` | 已完成（OrbStack 实测 4 条追踪、68 个节点，已登录控制台确认模型用量。跨租户及角色拒绝由自动化测试覆盖） |
 
 ### R-6 部署与治理
 
@@ -218,17 +219,19 @@ flowchart TD
 | 编号 | 需求 | 验收方式 | 状态 |
 | --- | --- | --- | --- |
 | R-10.1 | 同一套离线用例检查不同执行框架的上下文与工具结果 | `make harness-test`，逐次比较实际模型输入、回复与工具实参 | 已完成（DeerFlow、DSH、Pi 本地核心） |
-| R-10.2 | 同模型、同任务、同工具权限对比真实表现，保留可复核的用量与质量结果 | [评测方案](harness-lab.md) | 规划中 |
-| R-10.3 | 工作室可选择已授权 Harness 并查看对比结果 | 保留原会话、按框架隔离状态、记录每次运行的框架和版本 | 规划中 |
+| R-10.2 | 同模型、同任务、同工具权限对比真实表现，保留可复核的用量与质量结果 | [评测方案](harness-lab.md) · [实测报告](../console/lab-model.json)，3 个框架 × 3 种工具环境，检查实参、工具结果回传和最终答案 | 部分（[本机四任务各两轮](../console/lab-local.json) 72/72，DeepSeek 单任务 9/9。已有首字、缓存和环境启动数据，外部费用缺少账单依据） |
+| R-10.3 | 工作室可选择已授权 Harness 并查看对比结果 | [独立执行进程](native-runtime.md) · `test_native.py`。保留既有会话，私有 Agent 绑定框架，逐轮记录版本、工具环境和用量 | 部分（DSH / Pi × 关闭工具、Seatbelt、Docker 本地模拟模型联调通过。OrbStack 本机模型 DSH + Docker、Pi + Seatbelt 两轮私有对话通过，工作室「对比框架」可进入合成任务的并排评测，未接入生产会话回放） |
 | R-10.4 | 比较新建和复用环境，验证每个框架都能收到工具结果 | `make sandbox-test`，对比本机基线、macOS Seatbelt、Docker runc | 已完成（合成查询） |
-| R-10.5 | 评测中心查看快照和导入本机报告 | `/#lab` 切换耗时和框架视图 | 已完成 |
+| R-10.5 | 评测中心查看快照和导入本机报告 | `/#lab` 配置组合并生成本机复跑命令，查看模型实测、耗时与用量，导入 schema 1 / 2 | 已完成 |
+| R-10.6 | 租户在线发起离线回放，进度持久化，支持取消、下载和历史对比 | `/#lab/jobs`，`/platform/v1/lab/jobs`，`test_lab.py` 和 `test_lab_postgres.py`。OrbStack 控制台两轮各 9/9，已验证取消和历史对比。隔离库 8 个并发提交仅 1 个入队 | 已完成（需要为租户启动独立评测进程，仅限合成任务） |
+| R-10.7 | OrbStack 独立回放与对话执行进程，独立框架的私有追踪 | [本机进程](native-runtime.md) · `test_native.py` · `test_orbstack_workers.py`，按租户和执行人过滤，对照模型与工具耗时、用量及本机 API 费用 | 已实现，集群验收记录见交接 |
 
 ## 5. 质量约束
 
 这些不是功能，是**不能破的约束**：
 
 1. **零 fork**：不修改 DeerFlow 源码，所有接入走它已有的 API 与扩展点。
-2. **不重复实现上游能力**：检索归 provider，运行时归 DeerFlow。
+2. **不重复实现上游能力**：检索归 provider，执行循环由所选上游框架提供。
 3. **密钥只存环境变量名**：目录表里存 `secret_ref`，不存密钥本体。
 4. **多副本一致**：共享卷 + 共享数据库；指标从落库数据算，不靠进程内计数器。
 5. **失败要可读**：绑定不成立、超限、越权都要给出人看得懂的原因，而不是 500。

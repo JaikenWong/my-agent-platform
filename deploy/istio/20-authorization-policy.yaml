@@ -73,6 +73,7 @@ spec:
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
+              - "/platform/v1/langfuse*"
               # Also covers /platform/v1/usage/reservations (the budget
               # ledger the console can show next to charged / reserved).
               - "/platform/v1/usage*"
@@ -88,6 +89,8 @@ spec:
               # logs prefix: miss it and only this view answers "RBAC: access
               # denied" while the rest of the console works.
               - "/platform/v1/alerts*"
+              - "/platform/v1/lab/jobs"
+              - "/platform/v1/lab/jobs/*"
               # The Feishu bot callback reaches the control plane through
               # the console, which is the only workload the outside world
               # can talk to.

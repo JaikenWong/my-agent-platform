@@ -9,7 +9,7 @@
 ## 1. 目标与范围
 
 做一个多租户 Agent 平台，让用户通过配置（提示词、工具、MCP、Skill、模型）创建 Agent，
-Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框架，而是
+Agent 默认由 DeerFlow 2.0 Harness 运行。平台不是另一个 Agent 框架，而是
 **DeerFlow 之上的产品化控制面**。
 
 明确不做的：
@@ -20,11 +20,36 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 
 ## 2. 总体架构
 
-当前线上执行接口面向 DeerFlow。独立的 [Harness 对照测试](harness-lab.md)在本地启动各框架核心，
-使用合成任务和脚本模型，不访问平台数据库或复用业务会话。测试结果不改变 Agent 的运行路由。
+DeerFlow 是默认执行框架。按租户启用的 [DSH / Pi 独立执行进程](native-runtime.md)复用平台运行表和预算账本。
+`native_runners` 保存在线租约和允许的模型、框架及工具环境。`runs.native_target` 保存每轮执行配置。
+独立队列状态 `native_queued` 和 `native_running` 只供专用进程领取，API 映射为既有的 queued / running。控制面负责准入、结算和超时清扫。
+
+独立的 [Harness 对照测试](harness-lab.md)在本地启动各框架核心，
+默认用合成任务和脚本模型。显式运行 `compare.py --live` 时，父进程将各框架的用户输入和工具回传与固定任务逐项比对，再用统一提示、工具定义和采样参数调用 DeepSeek。各框架自行执行工具循环。独立 CLI 不访问平台数据库或复用业务会话，不改变 Agent 的运行路由，也不计入业务租户的预算账本。
 
 独立的矩阵脚本通过标准输入输出转交固定的订单查询参数，只有测试工具在被测环境内执行。
-评测中心只读静态 JSON 或浏览器本地选择的文件，不接受命令或启动沙箱。
+评测中心可以读取静态快照、导入 JSON 和生成本机命令。在线回放走独立的评测队列，浏览器只能选择固定的框架、环境、用例和次数。控制面不需要挂载 Docker 套接字或持有评测模型凭据。
+
+```mermaid
+sequenceDiagram
+  participant C as 评测中心
+  participant A as 控制面
+  participant DB as PostgreSQL
+  participant W as 租户评测进程
+  W->>DB: 注册可用框架和环境，续租 45 秒
+  C->>A: POST /lab/jobs
+  A->>DB: 鉴权后锁定租户执行槽，检查能力和在途任务
+  A-->>C: 202 + 任务 ID
+  W->>DB: 领取 queued 任务，标记 running
+  loop 按组合串行执行，执行期间不持有数据库锁
+    W->>W: 启动原生循环，回放合成任务
+    W->>DB: 校验租约、任务状态和组合，追加结果
+    C->>A: 查询进度或取消
+  end
+  C->>A: 按租户读取报告与基线
+```
+
+`lab_runners` 保存每租户唯一执行槽，`lab_jobs` 保存发起人、计划、状态和各组结果。发起和取消需 `lab:write`，历史和详情需 `lab:read`。执行进程使用独立数据库会话，只运行离线回放。槽过期后旧进程不能写回，未完成的任务对外显示为中断，新进程注册时将中断状态写入数据库。运行说明见 [Harness 评测](harness-lab.md)。
 
 ### 2.1 组件与职责
 
@@ -961,10 +986,14 @@ Loki 日志和告警看板继续独立存在。
 | --- | --- |
 | 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死。web / worker 设 `HOSTNAME=0.0.0.0`，否则进程只绑容器主机名 |
 | 数据 | Postgres + ClickHouse + Redis + MinIO，都在本部署内 |
-| 项目 | 全局部署共用一个 Langfuse project。租户靠 DeerFlow user id 前缀区分（平台映射为 `tenant:user`） |
-| 谁来看 | 平台运维打开 Langfuse UI。不 iframe、不嵌进控制台 |
+| 项目 | 全局部署共用一个 Langfuse project。控制面先按租户查询 run 和 Agent，再核对会话、发布者和平台追踪 ID |
+| 谁来看 | 租户 owner / admin 在控制台查看模型和工具摘要。授权运维在原生 Langfuse UI 查正文 |
 | Gateway | `LANGFUSE_TRACING`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`、`LANGFUSE_BASE_URL`。密钥只在 Secret / `.env`，清单只写 key 名 `langfuse-public-key`、`langfuse-secret-key` |
 | 关联 | Langfuse `session_id` = `thread_id`；metadata `deerflow_trace_id` 对齐 `X-Trace-Id` |
+
+控制面用 `PLATFORM_LANGFUSE_BASE_URL`、`PLATFORM_LANGFUSE_PUBLIC_KEY` 和 `PLATFORM_LANGFUSE_SECRET_KEY` 访问 `/api/public/v2/observations`。部署的 Langfuse 禁止 iframe，控制台直接渲染 API 返回的摘要。
+`GET /platform/v1/langfuse` 支持按平台 `trace_id` 过滤，`GET /platform/v1/langfuse/{record_id}` 只接受平台记录 UUID。两者均检查 `langfuse:read`。
+根节点必须同时匹配 sessionId、userId 和 metadata.deerflow_trace_id。子节点必须能沿同一条追踪的父子关系回到该根，且不得携带冲突的身份。响应不包含提示词、回复、工具参数、原始错误或 metadata。
 
 `scripts/k8s-secrets.sh` 在对应环境变量未设置或为空时保留现场 Langfuse 密钥，
 避免 `make k8s-up` 把 key 写成空。其它可选 Secret 键仍按原脚本整份重写。
@@ -986,8 +1015,7 @@ Loki 日志和告警看板继续独立存在。
 
 接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
 看单条链路。控制台左导航的「可观测性」页消费这两个接口。这条链记录的是
-平台 HTTP / run 摘要 / 截断事件，用来对日志和审计；LLM generation 正文与
-嵌套工具树在 Langfuse 里看。
+平台 HTTP / run 摘要 / 截断事件，用来对日志和审计；对应模型和工具调用可切换到 Langfuse 标签查看。
 
 ### 10.1.1 聚合与指标
 

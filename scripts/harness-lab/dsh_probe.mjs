@@ -1,7 +1,7 @@
 // Load only the locally built agent core. No CLI profile, shell, files or model provider.
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { lookup, turns } from "./broker.mjs";
+import { lookup, predict, turns } from "./broker.mjs";
 
 const entry = process.argv[2] + "/packages/core/agent-loop/lib/index.js";
 const require = createRequire(entry);
@@ -31,11 +31,12 @@ class Fixture extends LlmAdapter {
   async *stream({ messages, tools }) {
     if (calls.length >= 2) throw new Error("unexpected extra step");
     calls.push(messages.filter(m => m.role !== "system").map(textOf).filter(Boolean));
-    const lookup = turn.lookup && calls.length === 1;
+    const step = turn.predict ? await predict(calls.at(-1)) : (calls.length === 1 ? turn : { response: turn.response });
+    const lookup = step.lookup;
     if (lookup && !tools.some(t => t.name === "lab_lookup")) throw new Error("tool missing");
     const block = lookup
-      ? { type: "tool-call", name: "lab_lookup", id: "order1", arguments: JSON.stringify({ code: turn.lookup }) }
-      : { type: "text", text: turn.response };
+      ? { type: "tool-call", name: "lab_lookup", id: "order1", arguments: JSON.stringify({ code: lookup }) }
+      : { type: "text", text: step.response };
     yield { type: "block-start", index: 0, blockType: block.type };
     if (!lookup) yield { type: "text-delta", index: 0, text: block.text };
     yield { type: "block-end", index: 0, block };

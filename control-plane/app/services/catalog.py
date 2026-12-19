@@ -35,6 +35,18 @@ class CatalogSyncError(RuntimeError):
     """A catalog sync failed."""
 
 
+def validate_secret_refs(*refs: str | None) -> None:
+    for ref in refs:
+        if ref and ref.upper().startswith(("PLATFORM_LANGFUSE_", "LANGFUSE_", "NATIVE_MODEL_")):
+            raise CatalogSyncError("平台观测与执行进程的凭据不能用作目录密钥。")
+
+
+def _catalog_secret(ref: str) -> str | None:
+    # Also protect against references persisted before validation was added.
+    validate_secret_refs(ref)
+    return os.environ.get(ref)
+
+
 def render_managed_model(row: ModelCatalogEntry) -> dict[str, Any]:
     """Render a platform model row into DeerFlow's ManagedModel shape."""
     profile: dict[str, Any] = {
@@ -47,7 +59,7 @@ def render_managed_model(row: ModelCatalogEntry) -> dict[str, Any]:
     if row.base_url:
         profile["base_url"] = row.base_url
     if row.secret_ref:
-        key = os.environ.get(row.secret_ref)
+        key = _catalog_secret(row.secret_ref)
         if key:
             profile["api_key"] = key
     capabilities = row.capabilities or {}
@@ -76,7 +88,7 @@ def render_mcp_server(row: McpServerEntry) -> dict[str, Any]:
         server["args"] = list(row.args or [])
         env: dict[str, Any] = {}
         for name, ref in (row.env_secret_refs or {}).items():
-            value = os.environ.get(ref)
+            value = _catalog_secret(ref)
             if value:
                 env[name] = value
         if env:
@@ -85,7 +97,7 @@ def render_mcp_server(row: McpServerEntry) -> dict[str, Any]:
         server["url"] = row.url
         headers: dict[str, Any] = {}
         for name, ref in (row.header_secret_refs or {}).items():
-            value = os.environ.get(ref)
+            value = _catalog_secret(ref)
             if value:
                 headers[name] = value
         if headers:

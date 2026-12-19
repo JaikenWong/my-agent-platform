@@ -22,13 +22,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.models import Agent
+from app.models import Agent, PlatformRun
 from app.schemas import RunEventRecord, RunEventsResponse, RunRequest, RunResponse, RunState
 from app.security import PlatformPrincipal, require_permission
+from app.services import native
 from app.services import runs as run_service
 from app.services.tenants import resolve_tenant_id
 
 router = APIRouter(prefix="/platform/v1", tags=["runs"])
+
+
+def _visible(run: PlatformRun, principal: PlatformPrincipal) -> bool:
+    return not getattr(run, "native_target", None) or run.deerflow_user_id == principal.deerflow_user_id
 
 
 async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name: str) -> Agent:
@@ -36,7 +41,7 @@ async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name:
     agent = await session.scalar(
         select(Agent).where(Agent.tenant_id == tenant_id, Agent.name == name)
     )
-    if agent is None:
+    if agent is None or not native.visible(agent, principal):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
     return agent
 
@@ -55,6 +60,9 @@ async def submit_run(
     be restarted and the worker will still pick it up.
     """
     agent = await _find_agent(session, principal, name)
+    if native.selected(agent):
+        run = await native.submit(session, agent, principal, body, getattr(request.state, "trace_id", None))
+        return RunResponse(run_id=str(run.id), status=run_service.QUEUED, agent=run.agent_name)
     if agent.status != "published" or not agent.deerflow_agent_name:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -88,7 +96,7 @@ async def get_run(
     """The state of one run."""
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     run = await run_service.get_run(session, run_id, tenant_id=tenant_id)
-    if run is None or run.agent_name != name:
+    if run is None or run.agent_name != name or not _visible(run, principal):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
     return RunState(**asdict(run_service.to_record(run)))
 
@@ -111,7 +119,7 @@ async def list_run_events(
     """
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     run = await run_service.get_run(session, run_id, tenant_id=tenant_id)
-    if run is None or run.agent_name != name:
+    if run is None or run.agent_name != name or not _visible(run, principal):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
 
     window, watermark, more = await run_service.event_window(
@@ -143,4 +151,4 @@ async def list_runs(
     """The recent runs of one agent."""
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
     rows = await run_service.list_runs(session, tenant_id=tenant_id, agent_name=name)
-    return [RunState(**asdict(run_service.to_record(run))) for run in rows]
+    return [RunState(**asdict(run_service.to_record(run))) for run in rows if _visible(run, principal)]

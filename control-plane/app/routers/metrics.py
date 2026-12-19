@@ -7,6 +7,8 @@ scoped: a scrape carries the same identity headers as the rest of the API.
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,12 +37,12 @@ _require_metrics_read = require_permission("traces:read", principal_dependency=g
 
 @router.get("/metrics")
 async def metrics(
-    principal: PlatformPrincipal = Depends(_require_metrics_read),
-    session: AsyncSession = Depends(get_session),
+    principal: Annotated[PlatformPrincipal, Depends(_require_metrics_read)],
+    session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
     """Expose the tenant's call chain metrics in the Prometheus format."""
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    spans = await load_spans(session, tenant_id, limit=20000)
+    spans = await load_spans(session, tenant_id, limit=20000, aggregate=True)
     traces = summarise_traces(spans)
 
     run_statuses: dict[str, int] = {}

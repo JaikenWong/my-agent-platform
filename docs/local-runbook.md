@@ -106,8 +106,9 @@ curl -s http://localhost:8080/readyz
 
 ## 4.0 自托管 Langfuse（LLM 观测）
 
-控制台「可观测性」页是平台 HTTP 调用链。一次 run 里的 generation、工具入参出参
-和单次 token 在 Langfuse UI 看。Loki 与告警看板保持原样。
+控制台「可观测性」提供平台调用链和 Langfuse 标签。完整正文和工具参数由授权运维登录原生 Langfuse 查看。
+控制面直跑需提供 `PLATFORM_LANGFUSE_BASE_URL`、`PLATFORM_LANGFUSE_PUBLIC_KEY` 和 `PLATFORM_LANGFUSE_SECRET_KEY`。地址填写服务根地址。Compose 和 K8s 已映射网关使用的项目凭据，轮换密钥后需要重启控制面与网关。
+上线时一并更新控制面、控制台和 Istio 控制台白名单。owner / admin 访问 `GET /platform/v1/langfuse`，缺少项目配置时返回 503，项目凭据被拒时返回 502。若列表为空，确认该租户有已写入平台 run 记录的 DeerFlow 对话，等待 tracer 上报后再刷新。
 
 Compose（先 `make up`，再起 Langfuse 栈）：
 
@@ -119,10 +120,10 @@ make langfuse-up
 ```
 
 然后把 `.env` 里的 `LANGFUSE_TRACING=true`，并保证 `LANGFUSE_PUBLIC_KEY` /
-`LANGFUSE_SECRET_KEY` 与 Langfuse 项目 key 一致，再重建网关：
+`LANGFUSE_SECRET_KEY` 与 Langfuse 项目 key 一致，再重建网关与控制面。
 
 ```bash
-docker compose up -d --force-recreate deerflow-gateway
+docker compose up -d --build --force-recreate deerflow-gateway control-plane
 ```
 
 K8s / OrbStack：`make k8s-up` 会 apply `deploy/k8s/38-langfuse.yaml`。
@@ -1227,4 +1228,4 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 | 模型 | `docs/screenshots/console-models.png` | 是 |
 
 除评测中心外，其余截图的数据来自本地开发栈；换环境重跑会得到内容不同、版式一致的图。
-评测中心那张读的是随前端打包的离线快照（`console/lab-results.json`），不随本地栈的数据变化。
+评测中心默认读随前端打包的模型实测快照（`console/lab-model.json`）。截图脚本选择 Sandbox 对比，使用 `console/lab-results.json`，不随本地栈的数据变化。

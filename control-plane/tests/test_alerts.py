@@ -434,6 +434,8 @@ async def test_the_dashboard_puts_the_numbers_next_to_the_alerts(ledger_db, monk
         await _run(ledger_db, tenant, good, run_service.SUCCEEDED, at=now - timedelta(minutes=50))
     for _ in range(2):
         await _run(ledger_db, tenant, bad, run_service.FAILED, at=now - timedelta(minutes=3), error="boom")
+    await _run(ledger_db, tenant, bad, run_service.NATIVE_QUEUED)
+    await _run(ledger_db, tenant, bad, run_service.NATIVE_RUNNING, lease_expires_at=now + timedelta(minutes=5))
     await _run(ledger_db, tenant, bad, run_service.QUEUED)
     await _run(ledger_db, tenant, bad, run_service.RUNNING, lease_expires_at=now + timedelta(minutes=5))
     await _card(ledger_db, tenant, bad, "approved")
@@ -447,7 +449,7 @@ async def test_the_dashboard_puts_the_numbers_next_to_the_alerts(ledger_db, monk
 
     runs = board["runs"]
     assert runs["by_status"] == {"succeeded": 4, "failed": 2, "interrupted": 0}
-    assert runs["in_flight"] == {"queued": 1, "running": 1}
+    assert runs["in_flight"] == {"queued": 2, "running": 2}
     assert runs["failure_rate"] == pytest.approx(2 / 6, abs=1e-4)
     assert runs["top_failing_agents"][0]["agent"] == "bad"
     timeline = runs["timeline"]

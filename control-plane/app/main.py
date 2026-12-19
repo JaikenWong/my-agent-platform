@@ -24,12 +24,15 @@ from app.routers import authz as authz_router
 from app.routers import catalog as catalog_router
 from app.routers import channels as channels_router
 from app.routers import confirmations as confirmations_router
+from app.routers import lab as lab_router
+from app.routers import langfuse as langfuse_router
 from app.routers import logs as logs_router
 from app.routers import runs as runs_router
 from app.routers import metrics as metrics_router
 from app.routers import quota as quota_router
 from app.routers import traces as traces_router
 from app.routers import usage as usage_router
+from app.services.catalog import CatalogSyncError
 from app.workers.runner import sweep_loop, worker_loop
 
 logger = logging.getLogger(__name__)
@@ -153,6 +156,11 @@ app.add_middleware(
 
 
 
+@app.exception_handler(CatalogSyncError)
+async def _catalog_refusal(_: Request, exc: CatalogSyncError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
 @app.exception_handler(BudgetError)
 async def _budget_refusal(_: Request, exc: BudgetError) -> JSONResponse:
     """A refused reservation is a readable 429/503, never a bare 500."""
@@ -171,6 +179,8 @@ app.include_router(channels_router.router)
 app.include_router(confirmations_router.router)
 app.include_router(authz_router.router)
 app.include_router(runs_router.router)
+app.include_router(lab_router.router)
+app.include_router(langfuse_router.router)
 app.include_router(logs_router.router)
 app.include_router(metrics_router.router)
 app.include_router(quota_router.router)

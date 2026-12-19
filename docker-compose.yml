@@ -150,6 +150,9 @@ services:
       PLATFORM_DATABASE_URL: postgresql+asyncpg://platform:platform@postgres:5432/platform
       # Where the control plane generates the DeerFlow extensions document.
       PLATFORM_EXTENSIONS_CONFIG_PATH: /app/backend/extensions/extensions_config.json
+      PLATFORM_LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-http://langfuse-web:3000}
+      PLATFORM_LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      PLATFORM_LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       PLATFORM_DEERFLOW_BASE_URL: http://deerflow-gateway:8001
       PLATFORM_JWT_SECRET: ${AUTH_JWT_SECRET}
       DEER_FLOW_INTERNAL_AUTH_TOKEN: ${DEER_FLOW_INTERNAL_AUTH_TOKEN}

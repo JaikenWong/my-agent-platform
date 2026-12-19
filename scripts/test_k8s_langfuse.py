@@ -121,6 +121,21 @@ class LangfuseManifestTest(unittest.TestCase):
 
 
 class GatewayTracingWiringTest(unittest.TestCase):
+    def test_embedded_observations(self):
+        docs = load_docs(ROOT / "deploy/k8s/20-control-plane.yaml")
+        spec = next(d for d in docs if d["kind"] == "Deployment")["spec"]["template"]["spec"]
+        env = {item["name"]: item for item in spec["containers"][0]["env"]}
+        compose = load_docs(COMPOSE)[0]["services"]["control-plane"]["environment"]
+        for suffix in ("PUBLIC_KEY", "SECRET_KEY"):
+            name = "PLATFORM_LANGFUSE_" + suffix
+            ref = env[name]["valueFrom"]["secretKeyRef"]
+            self.assertEqual(ref["name"], "platform-secrets")
+            self.assertEqual(ref["key"], "langfuse-" + suffix.lower().replace("_", "-"))
+            self.assertTrue(ref["optional"])
+            self.assertEqual(compose[name], "${LANGFUSE_" + suffix + ":-}")
+        policy = (ROOT / "deploy/istio/20-authorization-policy.yaml").read_text()
+        self.assertIn('"/platform/v1/langfuse*"', policy)
+
     def test_stable_gateway_reads_langfuse_keys_from_secret(self):
         env = gateway_env(GATEWAY_MANIFEST)
         self.assertEqual(env["LANGFUSE_TRACING"]["value"], "true")

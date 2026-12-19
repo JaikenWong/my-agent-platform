@@ -2,7 +2,9 @@
 
 const state = {
   agents: [],
+  agentsReady: null,
   models: [],
+  catalogsPending: true,
   mcp: [],
   liveMcp: [],
   skills: [],
@@ -11,10 +13,7 @@ const state = {
   logs: [],
   channelBindings: [],
   channelChats: [],
-  traces: [],
-  traceOverview: null,
   identity: null,
-  traceFilter: { kind: "", status: "", window: "" },
   toolGroups: [],
   current: null,
   view: "agents",
@@ -159,7 +158,7 @@ function toast(message, isError) {
 
 const VIEW_META = {
   agents: ["Agent 工作室", "创建、配置和管理工作区中的智能体"],
-  lab: ["评测中心", "比较执行框架与沙箱的离线测试结果"],
+  lab: ["评测中心", "在相同任务下对比执行框架与沙箱的表现"],
   models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
   mcp: ["MCP 中心", "工具来源的注册与下发"],
   skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
@@ -170,7 +169,7 @@ const VIEW_META = {
   logs: ["日志", "独立于调用链的日志通道"],
 };
 
-function switchView(view) {
+function switchView(view, source) {
   state.view = view;
   $("new-agent").hidden = view !== "agents";
   $("crumb-title").textContent = view === "agents" ? "工作室" : VIEW_META[view][0];
@@ -193,7 +192,7 @@ function switchView(view) {
   if (view === "knowledge") renderKnowledge();
   if (view === "channels") loadChannels();
   if (view === "alerts") loadAlerts();
-  if (view === "traces") loadTraces();
+  if (view === "traces") showObservations(source === "langfuse" || (!source && canReadLangfuse()));
   if (view === "logs") loadLogs();
 }
 
@@ -210,13 +209,19 @@ async function loadAgents() {
 
 /* ------------------------------ wizard ------------------------------ */
 
-const WIZARD_STEPS = ["选择模型", "提示词", "能力", "确认"];
+const runtimeSandboxes = {disabled:"关闭工具", seatbelt:"macOS Seatbelt", docker:"Docker · runc"};
+const WIZARD_STEPS = ["框架与模型", "提示词", "能力", "确认"];
 
 function openWizard() {
   state.wizard = {
     step: 0,
+    harness: "deerflow",
+    sandbox: "gateway",
     model: state.models.length ? state.models[0].name : null,
     name: "",
+    displayName: "",
+    inheritMcp: false,
+    inheritSkills: false,
     desc: "",
     prompt: "",
     mcp: new Set(),
@@ -228,6 +233,14 @@ function openWizard() {
   overlay.appendChild(buildWizardShell());
   overlay.classList.remove("hidden");
   renderWizard();
+  const wiz = state.wizard;
+  api("GET", "/platform/v1/runtime/targets").then(targets => {
+    wiz.targets = targets;
+  }).catch(error => {
+    wiz.loadError = error.message;
+  }).finally(() => {
+    if (wiz === state.wizard && wiz.step === 0 && $("wizard-body")) renderWizard();
+  });
 }
 
 function closeWizard() {
@@ -240,7 +253,7 @@ function buildWizardShell() {
 
   const head = el("div", "wizard-head");
   head.appendChild(el("h2", "wizard-title", "创建 Agent"));
-  head.appendChild(el("p", "wizard-sub", "按顺序配置：模型、提示词、能力，确认后写入平台并发布到 DeerFlow。"));
+  head.appendChild(el("p", "wizard-sub", "先选择执行框架，再配置模型、提示词和可用工具。"));
   box.appendChild(head);
 
   const steps = el("div", "steps");
@@ -294,10 +307,38 @@ function renderWizard() {
 }
 
 function buildStepModel(body) {
+  const wiz = state.wizard;
+  const native = wiz.targets?.can_write && wiz.targets.native;
+  const choices = el("div", "tabs");
+  for (const [id, title] of Object.entries(harnessNames)) {
+    const option = el("button", "", title);
+    option.setAttribute("aria-pressed", id === wiz.harness);
+    option.disabled = id !== "deerflow" && !native?.harnesses?.[id];
+    option.onclick = () => {
+      if (id === wiz.harness) return;
+      wiz.harness = id;
+      wiz.sandbox = id === "deerflow" ? "gateway" : "disabled";
+      wiz.model = id === "deerflow" ? state.models[0]?.name : native.model;
+      wiz.inheritMcp = wiz.inheritSkills = false;
+      wiz.mcp.clear();
+      wiz.skills.clear();
+      wiz.knowledge.clear();
+      renderWizard();
+    };
+    choices.append(option);
+  }
+  body.append(choices);
+  if (wiz.harness !== "deerflow") {
+    body.append(el("div", "hint", "仅创建者可见。使用该租户执行机提供的模型，支持多轮文本对话。"),
+      el("strong", "", wiz.model));
+    return;
+  }
+  if (!native) body.append(el("div","hint", wiz.loadError || (!wiz.targets ? "正在检查独立执行框架…" :
+    wiz.targets.can_write ? "DSH 和 Pi 需要本租户的执行机上线。" : "DSH 和 Pi 仅向租户管理员开放。")));
   body.appendChild(el("div", "hint", "选择 Agent 运行时使用的模型 profile。"));
   const grid = el("div", "choice-grid");
   if (!state.models.length) {
-    body.appendChild(el("div", "hint", "部署里还没有模型，请先在「模型」页加入。"));
+    body.appendChild(el("div", "hint", state.catalogsPending ? "正在加载模型目录…" : "未读取到模型，请检查模型目录。"));
     return;
   }
   state.models.forEach((model) => {
@@ -315,12 +356,21 @@ function buildStepModel(body) {
 }
 
 function buildStepPrompt(body) {
+  const display = el("input");
+  display.id = "w-display-name";
+  display.maxLength = 100;
+  display.value = state.wizard.displayName;
+  display.placeholder = "例如 渠道机器人";
+  const label = el("label","field");
+  label.append(el("span","","展示名称（选填）"),display);
+  body.append(label);
   const name = el("input");
   name.id = "w-name";
+  name.maxLength = 63;
   name.placeholder = "research-bot";
   name.value = state.wizard.name || "";
   const nameField = el("label", "field");
-  nameField.appendChild(el("span", null, "名称"));
+  nameField.appendChild(el("span", null, "内部标识（小写英文、数字和连字符）"));
   nameField.appendChild(name);
   body.appendChild(nameField);
 
@@ -343,13 +393,53 @@ function buildStepPrompt(body) {
   promptField.appendChild(el("span", null, ""));
   promptField.appendChild(prompt);
   body.appendChild(promptField);
-  body.appendChild(el("div", "hint", "系统提示词会写成 DeerFlow 的 SOUL.md。"));
+  body.appendChild(el("div", "hint", state.wizard.harness === "deerflow" ? "系统提示词会写成 DeerFlow 的 SOUL.md。" : "系统提示词最多 16000 字，每轮携带最近 8 轮成功对话。"));
+}
+
+function bindingScope(label, list, options, field) {
+  const row = el("div","binding-scope");
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = options[field];
+  const toggle = el("label");
+  toggle.append(input,"继承部署默认");
+  const summary = el("span","hint");
+  function sync() {
+    options[field] = input.checked;
+    list.hidden = input.checked;
+    summary.textContent = input.checked ? "跟随部署" : list.querySelector(".pick.on") ? "仅所选项" : "全部禁用";
+  }
+  input.onchange = sync;
+  sync();
+  row.append(el("strong","",label),summary,toggle);
+  return row;
+}
+
+function applyToolBindings(definition, options, mcp, skills) {
+  if (options.inheritMcp) delete definition.mcp;
+  else definition.mcp = {installations:[...mcp]};
+  if (options.inheritSkills) delete definition.skills;
+  else definition.skills = {enabled:[...skills]};
 }
 
 function buildStepCapabilities(body) {
-  body.appendChild(el("div", "hint", "勾选这个 Agent 可以使用的 MCP server 与 Skill。发布时写进 Agent 的白名单；不勾选则继承部署默认。已在中心停用的项不可选。"));
+  const wiz = state.wizard;
+  if (wiz.harness !== "deerflow") {
+    body.append(el("strong", "", "工具执行环境"),
+      el("div", "hint", "沙箱只运行只读的 text_stats 工具，统计本轮消息的字数、行数和字节数。框架和模型请求由执行机处理。"));
+    const grid = el("div", "choice-grid");
+    for (const id of wiz.targets.native.sandboxes) {
+      const option = el("button", "choice" + (id === wiz.sandbox ? " selected" : ""), runtimeSandboxes[id]);
+      option.setAttribute("aria-pressed", id === wiz.sandbox);
+      option.onclick = () => { wiz.sandbox = id; renderWizard(); };
+      grid.append(option);
+    }
+    body.append(grid, el("div", "hint", "MCP、Skill、知识库和审批仅在 DeerFlow 中可用。"));
+    return;
+  }
+  body.appendChild(el("div", "hint", "只允许勾选的能力，空列表表示全部禁用。继承部署默认后，未来启用的能力也可能生效。"));
 
-  body.appendChild(el("div", "field", "MCP server"));
+
   const mcpList = el("div", "pick-list");
   mcpList.id = "mcp-picks";
   if (!state.mcp.length) {
@@ -375,9 +465,9 @@ function buildStepCapabilities(body) {
     }
     mcpList.appendChild(pick);
   });
-  body.appendChild(mcpList);
+  body.append(bindingScope("MCP server",mcpList,wiz,"inheritMcp"),mcpList);
 
-  body.appendChild(el("div", "field", "Skill"));
+
   const skillList = el("div", "pick-list");
   skillList.id = "skill-picks";
   if (!state.skills.length) {
@@ -401,7 +491,7 @@ function buildStepCapabilities(body) {
     }
     skillList.appendChild(pick);
   });
-  body.appendChild(skillList);
+  body.append(bindingScope("Skill",skillList,wiz,"inheritSkills"),skillList);
 
   body.appendChild(el("div", "field", "知识库"));
   const kbList = el("div", "pick-list");
@@ -434,12 +524,15 @@ function buildStepCapabilities(body) {
 function buildStepConfirm(body) {
   const rows = [
     ["模型", state.wizard.model || "-"],
-    ["名称", state.wizard.name || "-"],
+    ["名称", state.wizard.displayName || state.wizard.name],
     ["描述", state.wizard.desc || "-"],
-    ["MCP", state.wizard.mcp.size ? Array.from(state.wizard.mcp).join(", ") : "继承部署默认"],
-    ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "继承部署默认"],
+    ["MCP", state.wizard.inheritMcp ? "继承部署默认" : [...state.wizard.mcp].join(", ") || "全部禁用"],
+    ["Skill", state.wizard.inheritSkills ? "继承部署默认" : [...state.wizard.skills].join(", ") || "全部禁用"],
     ["知识库", state.wizard.knowledge.size ? Array.from(state.wizard.knowledge).join(", ") : "不启用检索"],
   ];
+  const wiz = state.wizard;
+  if (wiz.harness !== "deerflow") rows.splice(3, 3, ["工具环境", runtimeSandboxes[wiz.sandbox]]);
+  rows.unshift(["框架", harnessNames[wiz.harness]], ["内部标识",wiz.name]);
   const summary = el("div", "summary");
   rows.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -448,7 +541,7 @@ function buildStepConfirm(body) {
     summary.appendChild(row);
   });
   body.appendChild(summary);
-  body.appendChild(el("div", "hint", "创建后会写入平台目录，并立即发布到 DeerFlow。"));
+  body.appendChild(el("div", "hint", "创建后会写入平台目录，并发布到所选执行框架。"));
 }
 
 function wizardNext() {
@@ -459,10 +552,13 @@ function wizardNext() {
   }
   if (wiz.step === 1) {
     // The body is rebuilt on every step change, so keep what was typed.
+    wiz.displayName = $("w-display-name").value.trim();
     wiz.name = (($("w-name") || {}).value || "").trim();
     wiz.desc = (($("w-desc") || {}).value || "").trim();
     wiz.prompt = (($("w-prompt") || {}).value || "").trim();
-    if (!wiz.name) { toast("请填写 Agent 名称", true); return; }
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(wiz.name)) {
+      toast("请填写内部标识，使用小写字母或数字开头和结尾，中间可用连字符。",true); return;
+    }
     if (!wiz.prompt) { toast("请填写系统提示词", true); return; }
     wiz.step = 2; renderWizard(); return;
   }
@@ -475,23 +571,21 @@ async function createFromWizard() {
   const definition = {
     schema_version: "1.0",
     name: wiz.name,
-    display_name: wiz.name,
+    display_name: wiz.displayName || wiz.name,
     description: wiz.desc,
     system_prompt: wiz.prompt,
     model: { ref: wiz.model, thinking_enabled: false },
     visibility: "private",
   };
-  // Only send a whitelist when the user made one. An empty list means
-  // "disable everything" to DeerFlow, while an absent field means
-  // "inherit the deployment default".
-  if (wiz.mcp.size) definition.mcp = { installations: Array.from(wiz.mcp) };
-  if (wiz.skills.size) definition.skills = { enabled: Array.from(wiz.skills) };
+  if (wiz.harness !== "deerflow") {
+    definition.runtime = {harness: wiz.harness, sandbox: wiz.sandbox, memory_enabled: false};
+  } else applyToolBindings(definition, wiz, wiz.mcp, wiz.skills);
   if (wiz.knowledge.size) definition.knowledge = { bases: Array.from(wiz.knowledge) };
   try {
     const agent = await api("POST", "/platform/v1/agents", definition);
     await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
     closeWizard();
-    toast("已创建并发布: " + agent.name);
+    toast("已创建并发布 " + (agent.definition.display_name || agent.name));
     await loadAgents();
     renderStats();
     openAgent(agent.name);
@@ -537,14 +631,18 @@ async function openAgent(name) {
   const body = el("div", "drawer-body");
 
   const def = agent.definition || {};
+  const runtime = def.runtime || {};
+  const native = runtime.harness && runtime.harness !== "deerflow";
   const info = [
     ["模型", (def.model && def.model.ref) || "-"],
     ["描述", def.description || "-"],
-    ["白名单 MCP", (def.mcp && def.mcp.installations || []).join(", ") || "继承全部"],
-    ["白名单 Skill", (def.skills && def.skills.enabled || []).join(", ") || "继承全部"],
+    ["白名单 MCP", def.mcp?.installations == null ? "继承部署默认" : def.mcp.installations.join(", ") || "全部禁用"],
+    ["白名单 Skill", def.skills?.enabled == null ? "继承部署默认" : def.skills.enabled.join(", ") || "全部禁用"],
     ["二次确认", describeConfirmation(def.confirmation)],
     ["运行时鉴权", describeAuthz(def.authz)],
   ];
+  if (native) info.splice(2, 4, ["工具环境", runtimeSandboxes[runtime.sandbox]]);
+  info.unshift(["框架", harnessNames[runtime.harness || "deerflow"]]);
   info.forEach(([key, value]) => {
     const row = el("div", "summary-row");
     row.appendChild(el("div", "summary-key", key));
@@ -559,35 +657,37 @@ async function openAgent(name) {
   promptBox.appendChild(promptText);
   body.appendChild(promptBox);
 
-  // The binding that actually takes effect is the whitelist intersected
-  // with the deployment state, so show that rather than the raw definition.
-  const effective = effectiveBinding(def);
-  const bindBox = el("div", "field");
-  bindBox.appendChild(el("span", null, "生效的绑定（白名单 ∩ 部署启用状态）"));
-  const bindRows = el("div", "summary");
-  [["MCP", effective.mcp.join(", ") || "无"], ["Skill", effective.skills.join(", ") || "无"]].forEach(([k, v]) => {
-    const row = el("div", "summary-row");
-    row.appendChild(el("div", "summary-key", k));
-    row.appendChild(el("div", "summary-val", v));
-    bindRows.appendChild(row);
-  });
-  bindBox.appendChild(bindRows);
-  body.appendChild(bindBox);
-
   const actions = el("div", "panel-foot");
-  const editBind = el("button", "btn sm", "编辑绑定");
-  editBind.onclick = () => openBindingEditor(agent);
-  actions.appendChild(editBind);
-  const editConfirm = el("button", "btn sm", "二次确认");
-  editConfirm.id = "edit-confirmation";
-  editConfirm.onclick = () => openConfirmationEditor(agent);
-  actions.appendChild(editConfirm);
-  const editAuthz = el("button", "btn sm", "鉴权");
-  editAuthz.id = "edit-authz";
-  editAuthz.onclick = () => openAuthzEditor(agent);
-  actions.appendChild(editAuthz);
+  if (!native) {
+    // The binding that actually takes effect is the whitelist intersected
+    // with the deployment state, so show that rather than the raw definition.
+    const effective = effectiveBinding(def);
+    const bindBox = el("div", "field");
+    bindBox.appendChild(el("span", null, "生效的绑定（白名单 ∩ 部署启用状态）"));
+    const bindRows = el("div", "summary");
+    [["MCP", effective.mcp.join(", ") || "无"], ["Skill", effective.skills.join(", ") || "无"]].forEach(([k, v]) => {
+      const row = el("div", "summary-row");
+      row.appendChild(el("div", "summary-key", k));
+      row.appendChild(el("div", "summary-val", v));
+      bindRows.appendChild(row);
+    });
+    bindBox.appendChild(bindRows);
+    body.appendChild(bindBox);
+
+    const editBind = el("button", "btn sm", "编辑绑定");
+    editBind.onclick = () => openBindingEditor(agent);
+    actions.appendChild(editBind);
+    const editConfirm = el("button", "btn sm", "二次确认");
+    editConfirm.id = "edit-confirmation";
+    editConfirm.onclick = () => openConfirmationEditor(agent);
+    actions.appendChild(editConfirm);
+    const editAuthz = el("button", "btn sm", "鉴权");
+    editAuthz.id = "edit-authz";
+    editAuthz.onclick = () => openAuthzEditor(agent);
+    actions.appendChild(editAuthz);
+  }
   if (agent.status !== "published") {
-    const pub = el("button", "btn primary sm", "发布到 DeerFlow");
+    const pub = el("button", "btn primary sm", "发布到 " + harnessNames[runtime.harness || "deerflow"]);
     pub.onclick = async () => {
       try {
         await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
@@ -599,6 +699,15 @@ async function openAgent(name) {
     };
     actions.appendChild(pub);
   }
+  const compare = el("button","btn sm","对比框架");
+  compare.title = "在评测中心运行同一合成任务，不使用当前对话或提示词";
+  compare.onclick = () => {
+    closeDrawer();
+    labTab = "model";
+    switchView("lab");
+    $("lab-plan").click();
+  };
+  actions.appendChild(compare);
   const arch = el("button", "btn sm danger", "归档");
   arch.onclick = async () => {
     if (!confirm("确定归档 " + agent.name + "？归档后将无法发起对话。")) return;
@@ -654,6 +763,17 @@ function appendBubble(who, text, kind) {
   return bubble;
 }
 
+async function nativeChat(path, body, input) {
+  const {run_id} = await api("POST", path + "/runs", body);
+  for (let i = 0; i < 420 && input.isConnected; i++) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const run = await api("GET", path + "/runs/" + run_id);
+    if (run.status === "succeeded") return run;
+    if (["failed", "interrupted"].includes(run.status)) throw new Error(run.error || "执行中断");
+  }
+  throw new Error("等待超时，请先查询任务 " + run_id + " 的状态。");
+}
+
 async function sendChat() {
   const input = $("chat-input");
   const text = input.value.trim();
@@ -668,11 +788,18 @@ async function sendChat() {
   try {
     const body = { message: text };
     if (state.threadId) body.thread_id = state.threadId;
-    const out = await api("POST", "/platform/v1/agents/" + state.current.name + "/chat", body);
+    const path = "/platform/v1/agents/" + state.current.name;
+    const harness = state.current.definition.runtime?.harness;
+    const out = harness && harness !== "deerflow" ? await nativeChat(path, body, input) : await api("POST", path + "/chat", body);
     if (!input.isConnected) return;
     state.threadId = out.thread_id;
     if (pending) pending.remove();
-    appendBubble(state.current.display_name || state.current.name, out.reply || "(空回复)", "assistant");
+    appendBubble(state.current.definition.display_name || state.current.name, out.reply || "(空回复)", "assistant");
+    const exec = out.execution;
+    if (exec) appendBubble("", harnessNames[exec.harness] + " · " + runtimeSandboxes[exec.sandbox] +
+      " · 模型 " + exec.model_calls + " 次 · 工具 " + exec.tool_calls + " 次" +
+      (exec.usage ? " · " + (exec.usage[0]+exec.usage[1]).toLocaleString() + " Token" : " · 用量未知") +
+      (exec.duration_ms != null ? " · "+traceDuration(exec.duration_ms) : ""), "system");
   } catch (e) {
     if (pending) pending.remove();
     if (input.isConnected) appendBubble("系统", "调用失败: " + e.message, "system");
@@ -1159,98 +1286,6 @@ async function refreshAlertsCount() {
 
 /* ------------------------------ traces ------------------------------ */
 
-function traceQuery() {
-  const params = new URLSearchParams();
-  const filter = state.traceFilter;
-  if (filter.kind) params.set("kind", filter.kind);
-  if (filter.status) params.set("status", filter.status);
-  if (filter.window) {
-    const hours = Number(filter.window);
-    params.set("since", new Date(Date.now() - hours * 3600 * 1000).toISOString());
-  }
-  const query = params.toString();
-  return query ? "?" + query : "";
-}
-
-function renderTraceStats() {
-  const strip = $("trace-stats");
-  const data = state.traceOverview || {};
-  const duration = data.duration_ms || {};
-  const tokens = data.tokens || {};
-  const fragment = document.createDocumentFragment();
-  const items = [
-    [String(data.traces || 0), "调用链"],
-    [String(data.runs || 0), "运行"],
-    [String(data.errors || 0), "失败 span"],
-    [formatTokens(tokens.total), "token"],
-    [(duration.p95 || 0) + " ms", "p95 耗时"],
-    [String(data.spans || 0), "span"],
-  ];
-  items.forEach(([value, label]) => {
-    const box = el("div", "stat");
-    box.appendChild(el("div", "stat-value", value));
-    box.appendChild(el("div", "stat-label", label));
-    fragment.appendChild(box);
-  });
-  strip.replaceChildren(fragment);
-}
-
-async function loadTraces() {
-  let data = {};
-  try {
-    data = await api("GET", "/platform/v1/traces" + traceQuery());
-    state.traces = data.traces || [];
-    state.traceOverview = data.overview || null;
-  } catch (e) {
-    state.traces = [];
-    state.traceOverview = null;
-    toast("加载调用链失败: " + e.message, true);
-  }
-  renderTraceStats();
-
-  const grid = $("trace-list");
-  grid.innerHTML = "";
-  if (!state.traces.length) {
-    grid.appendChild(el("div", "hint", "还没有记录。发一次对话就会出现在这里。"));
-    return;
-  }
-  state.traces.forEach((trace) => {
-    const panel = el("div", "panel");
-    const top = el("div", "panel-top");
-    top.appendChild(el("div", "panel-icon", "#"));
-    const names = el("div");
-    names.appendChild(el("div", "panel-name", trace.trace_id.slice(0, 12)));
-    names.appendChild(el("div", "panel-sub",
-      (trace.agent_name || "-") + " · " + trace.span_count + " 个 span · "
-      + (trace.duration_ms || 0) + " ms"));
-    top.appendChild(names);
-    panel.appendChild(top);
-
-    const kinds = Object.entries(trace.kinds || {})
-      .map(([kind, count]) => kind + " " + count).join(" · ");
-    if (kinds) panel.appendChild(el("div", "panel-detail", kinds));
-
-    const foot = el("div", "panel-foot");
-    if (trace.run_status) {
-      foot.appendChild(el("span", "badge " + (trace.run_status === "error" ? "err" : "ok"), trace.run_status));
-    }
-    if (trace.tokens && trace.tokens.total) {
-      foot.appendChild(el("span", "hint", formatTokens(trace.tokens.total) + " token"));
-    }
-    if (trace.error_count) {
-      foot.appendChild(el("span", "badge err", trace.error_count + " 失败"));
-    }
-    const spacer = el("span");
-    spacer.style.flex = "1";
-    foot.appendChild(spacer);
-    const open = el("button", "link-btn", "查看链路");
-    open.onclick = () => openTrace(trace);
-    foot.appendChild(open);
-    panel.appendChild(foot);
-    grid.appendChild(panel);
-  });
-}
-
 async function openMetrics() {
   const drawer = $("drawer");
   drawer.innerHTML = "";
@@ -1279,67 +1314,6 @@ async function openMetrics() {
   }
 }
 
-async function openTrace(trace) {
-  const drawer = $("drawer");
-  drawer.innerHTML = "";
-  const head = el("div", "drawer-head");
-  head.appendChild(el("div", "drawer-title", "调用链 " + trace.trace_id.slice(0, 12)));
-  const right = el("div", "panel-foot");
-  const close = el("button", "btn sm ghost", "关闭");
-  close.onclick = closeDrawer;
-  right.appendChild(close);
-  head.appendChild(right);
-  drawer.appendChild(head);
-
-  const body = el("div", "drawer-body");
-
-  const summary = el("div", "panel-foot");
-  summary.appendChild(el("span", "hint", (trace.agent_name || "-") + " · "
-    + trace.span_count + " 个 span · " + (trace.duration_ms || 0) + " ms"));
-  if (trace.tokens && trace.tokens.total) {
-    summary.appendChild(el("span", "hint", formatTokens(trace.tokens.total) + " token"));
-  }
-  if (trace.error_count) {
-    summary.appendChild(el("span", "badge err", trace.error_count + " 失败"));
-  }
-  body.appendChild(summary);
-
-  // A waterfall: every span drawn against the slowest one, so the shape of
-  // the call chain is readable at a glance.
-  const durations = trace.spans
-    .map((span) => span.duration_ms)
-    .filter((value) => typeof value === "number");
-  const slowest = durations.length ? Math.max.apply(null, durations) : 0;
-  const waterfall = el("div", "trace-waterfall");
-  trace.spans.forEach((span) => {
-    const row = el("div", "wf-row");
-    row.appendChild(el("div", "trace-kind", span.kind));
-    const track = el("div", "wf-track");
-    const bar = el("div", "wf-bar"
-      + (span.status === "error" ? " err" : "")
-      + (span.kind === "run" ? " run" : ""));
-    const ratio = slowest && typeof span.duration_ms === "number"
-      ? Math.max(0.02, span.duration_ms / slowest) : 0.02;
-    bar.style.width = Math.round(ratio * 100) + "%";
-    track.appendChild(bar);
-    row.appendChild(track);
-    row.appendChild(el("div", "wf-dur", span.duration_ms != null ? span.duration_ms + " ms" : ""));
-    waterfall.appendChild(row);
-
-    const detail = span.detail || {};
-    const text = JSON.stringify(detail);
-    if (text && text !== "{}") {
-      const note = el("div", "hint", text.slice(0, 400));
-      note.style.padding = "0 0 6px 60px";
-      waterfall.appendChild(note);
-    }
-  });
-  body.appendChild(waterfall);
-
-  drawer.appendChild(body);
-  $("drawer-veil").hidden = false;
-  drawer.classList.remove("hidden");
-}
 /* ------------------------------ forms ------------------------------ */
 
 function openForm(title, fields, onSubmit) {
@@ -1486,9 +1460,14 @@ $("add-knowledge").onclick = () => addKnowledgeForm();
 $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
-$("reload-traces").onclick = () => loadTraces();
+setupTraceTable();
 $("reload-alerts").onclick = () => loadAlerts();
 $("login-button") && ($("login-button").onclick = () => {
+  // The identity provider always redirects to /. Restore only this known local view.
+  try {
+    if (location.hash.startsWith("#traces")) sessionStorage.setItem("observationView", location.hash);
+    else sessionStorage.removeItem("observationView");
+  } catch { /* Storage may be unavailable in private browsing. */ }
   window.location.href = "/platform/v1/auth/login";
 });
 $("logout-link") && ($("logout-link").onclick = async (event) => {
@@ -1499,19 +1478,6 @@ $("logout-link") && ($("logout-link").onclick = async (event) => {
   window.location.href = "/";
 });
 $("open-metrics").onclick = () => openMetrics();
-["trace-kind", "trace-status", "trace-window"].forEach((id) => {
-  const node = $(id);
-  if (!node) return;
-  node.onchange = () => {
-    state.traceFilter = {
-      kind: $("trace-kind").value,
-      status: $("trace-status").value,
-      window: $("trace-window").value,
-    };
-    loadTraces();
-  };
-});
-
 $("global-search").addEventListener("input", (ev) => {
   state.filter = ev.target.value.trim();
   if (state.view !== "agents") switchView("agents");
@@ -1552,13 +1518,16 @@ document.addEventListener("keydown", ev => {
 $("reload").onclick = async () => {
   $("reload").disabled = true;
   try {
-    if (state.view === "lab") { labReport = null; return await loadLab(); }
+    if (state.view === "traces") return await showObservations(!$("lf-view").hidden);
+    if (state.view === "lab") { labReport = modelReport = null; snapshotPath ||= "/lab-local.json"; return await loadLab(); }
     await Promise.all([loadCatalogs(),loadAgents()]);
     switchView(state.view);
   } finally { $("reload").disabled = false; }
 };
-$("lab-sandbox").onclick = () => showLab(true);
-$("lab-harness").onclick = () => showLab(false);
+for (const tab of labTabs) {
+  $("lab-"+tab).onclick = () => loadLab(tab);
+}
+setupLabPlan();
 $("import-lab").onclick = () => $("lab-file").click();
 $("lab-file").onchange = importLab;
 (async function boot() {
@@ -1571,9 +1540,25 @@ $("lab-file").onchange = importLab;
   for (const id of ["add-model","add-mcp","add-knowledge","sync-models","sync-mcp","sync-skills","add-binding"]) {
     $(id).hidden = !canWriteCatalog();
   }
-  const view = location.hash.slice(1);
-  if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
-  await Promise.all([loadCatalogs(),loadAgents()]);
+  if (location.hash === "#lab/jobs") labTab = "jobs";
+  let hash = location.hash;
+  try {
+    const saved = sessionStorage.getItem("observationView");
+    if (!hash && ["#traces", "#traces/platform", "#traces/langfuse"].includes(saved)) hash = saved;
+    sessionStorage.removeItem("observationView");
+  } catch { /* Direct hash navigation still works. */ }
+  const source = hash === "#traces/platform" ? "platform" : hash === "#traces/langfuse" ? "langfuse" : null;
+  const view = source ? "traces" : hash === "#lab/jobs" ? "lab" : hash.slice(1);
+  state.agentsReady = loadAgents();
+  if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view, source);
+  await Promise.all([loadCatalogs().finally(() => {
+    state.catalogsPending = false;
+    // The wizard can open as soon as agents arrive, before the model catalog.
+    if (state.wizard.harness === "deerflow" && state.wizard.step === 0 && $("wizard-body")) {
+      state.wizard.model ||= state.models[0]?.name;
+      renderWizard();
+    }
+  }),state.agentsReady]);
   if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);
   refreshAlertsCount();
   setInterval(() => {
@@ -1612,6 +1597,10 @@ function effectiveBinding(definition) {
 
 function openBindingEditor(agent) {
   const definition = agent.definition || {};
+  const scope = {
+    inheritMcp: definition.mcp?.installations == null,
+    inheritSkills: definition.skills?.enabled == null,
+  };
   const chosenMcp = new Set((definition.mcp && definition.mcp.installations) || []);
   const chosenSkills = new Set((definition.skills && definition.skills.enabled) || []);
   const chosenKnowledge = new Set((definition.knowledge && definition.knowledge.bases) || []);
@@ -1631,7 +1620,6 @@ function openBindingEditor(agent) {
   function renderPicks() {
     body.innerHTML = "";
 
-    body.appendChild(el("div", "field", "MCP server"));
     const mcpList = el("div", "pick-list");
     mcpList.id = "edit-mcp-picks";
     state.mcp.forEach((item) => {
@@ -1653,9 +1641,9 @@ function openBindingEditor(agent) {
       }
       mcpList.appendChild(pick);
     });
-    body.appendChild(mcpList);
+    body.append(bindingScope("MCP server",mcpList,scope,"inheritMcp"),mcpList);
 
-    body.appendChild(el("div", "field", "Skill"));
+
     const skillList = el("div", "pick-list");
     skillList.id = "edit-skill-picks";
     state.skills.forEach((item) => {
@@ -1677,7 +1665,7 @@ function openBindingEditor(agent) {
       }
       skillList.appendChild(pick);
     });
-    body.appendChild(skillList);
+    body.append(bindingScope("Skill",skillList,scope,"inheritSkills"),skillList);
 
     body.appendChild(el("div", "field", "知识库"));
     const kbList = el("div", "pick-list");
@@ -1715,10 +1703,7 @@ function openBindingEditor(agent) {
   const save = el("button", "btn primary", "保存并重新发布");
   save.onclick = async () => {
     const next = JSON.parse(JSON.stringify(definition));
-    if (chosenMcp.size) next.mcp = { installations: Array.from(chosenMcp) };
-    else delete next.mcp;
-    if (chosenSkills.size) next.skills = { enabled: Array.from(chosenSkills) };
-    else delete next.skills;
+    applyToolBindings(next, scope, chosenMcp, chosenSkills);
     if (chosenKnowledge.size) next.knowledge = { bases: Array.from(chosenKnowledge) };
     else delete next.knowledge;
 

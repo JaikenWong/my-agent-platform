@@ -1,0 +1,172 @@
+{
+  "schema": 2,
+  "time": "2026-12-19T08:05:33.691012+00:00",
+  "model": "deepseek-flash",
+  "trials": [
+    {
+      "case": "lookup",
+      "sandbox": "local",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 988.65,
+      "tool_ms": 72.65,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "deerflow",
+      "build": "sha256:73254f26214cb2b4cac41f180cec2a15d7a797b6349f57b602a20686428b0359",
+      "environment": {
+        "executor": "Python",
+        "runtime": "host"
+      },
+      "elapsed_ms": 6357.24
+    },
+    {
+      "case": "lookup",
+      "sandbox": "local",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 801.89,
+      "tool_ms": 77.75,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "dsh",
+      "build": "loop-sha256:1ca83637892559e88c43b815e8d5d7b065951751e73eee7a7bef99d65a71ad6c",
+      "environment": {
+        "executor": "Python",
+        "runtime": "host"
+      },
+      "elapsed_ms": 989.09
+    },
+    {
+      "case": "lookup",
+      "sandbox": "local",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 920.37,
+      "tool_ms": 77.11,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "pi",
+      "build": "loop-sha256:804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
+      "environment": {
+        "executor": "Python",
+        "runtime": "host"
+      },
+      "elapsed_ms": 1098.0
+    },
+    {
+      "case": "lookup",
+      "sandbox": "seatbelt",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 859.76,
+      "tool_ms": 84.38,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "deerflow",
+      "build": "sha256:73254f26214cb2b4cac41f180cec2a15d7a797b6349f57b602a20686428b0359",
+      "environment": {
+        "executor": "Python",
+        "runtime": "macOS Seatbelt"
+      },
+      "elapsed_ms": 5798.1
+    },
+    {
+      "case": "lookup",
+      "sandbox": "seatbelt",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 786.44,
+      "tool_ms": 94.02,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "dsh",
+      "build": "loop-sha256:1ca83637892559e88c43b815e8d5d7b065951751e73eee7a7bef99d65a71ad6c",
+      "environment": {
+        "executor": "Python",
+        "runtime": "macOS Seatbelt"
+      },
+      "elapsed_ms": 996.61
+    },
+    {
+      "case": "lookup",
+      "sandbox": "seatbelt",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 915.35,
+      "tool_ms": 91.33,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "pi",
+      "build": "loop-sha256:804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
+      "environment": {
+        "executor": "Python",
+        "runtime": "macOS Seatbelt"
+      },
+      "elapsed_ms": 1120.92
+    },
+    {
+      "case": "lookup",
+      "sandbox": "docker",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 900.97,
+      "tool_ms": 329.86,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "deerflow",
+      "build": "sha256:73254f26214cb2b4cac41f180cec2a15d7a797b6349f57b602a20686428b0359",
+      "environment": {
+        "executor": "Docker",
+        "runtime": "runc",
+        "image": "sha256:4eee15a53627d0220cd72cc3e8f7ddb6470faa49caac1cfcaba4902b88fb617f"
+      },
+      "elapsed_ms": 6413.87
+    },
+    {
+      "case": "lookup",
+      "sandbox": "docker",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 1472.47,
+      "tool_ms": 240.42,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "dsh",
+      "build": "loop-sha256:1ca83637892559e88c43b815e8d5d7b065951751e73eee7a7bef99d65a71ad6c",
+      "environment": {
+        "executor": "Docker",
+        "runtime": "runc",
+        "image": "sha256:4eee15a53627d0220cd72cc3e8f7ddb6470faa49caac1cfcaba4902b88fb617f"
+      },
+      "elapsed_ms": 1895.94
+    },
+    {
+      "case": "lookup",
+      "sandbox": "docker",
+      "passed": true,
+      "model_calls": 2,
+      "tool_calls": 1,
+      "model_ms": 807.6,
+      "tool_ms": 261.07,
+      "input_tokens": 762,
+      "output_tokens": 41,
+      "harness": "pi",
+      "build": "loop-sha256:804c6b15e67f265cb1fe5f09b4e0c7a3fd502e3e5f086ae0378ca6864436b75e",
+      "environment": {
+        "executor": "Docker",
+        "runtime": "runc",
+        "image": "sha256:4eee15a53627d0220cd72cc3e8f7ddb6470faa49caac1cfcaba4902b88fb617f"
+      },
+      "elapsed_ms": 1252.67
+    }
+  ]
+}

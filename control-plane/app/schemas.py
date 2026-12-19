@@ -81,6 +81,16 @@ class RuntimeOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     memory_enabled: bool = True
+    harness: Literal["deerflow", "dsh", "pi"] = "deerflow"
+    sandbox: Literal["gateway", "disabled", "seatbelt", "docker"] = "gateway"
+
+    @model_validator(mode="after")
+    def compatible(self):
+        if (self.harness == "deerflow") != (self.sandbox == "gateway"):
+            raise ValueError("DeerFlow 使用 gateway，DSH 和 Pi 需选择 disabled、seatbelt 或 docker")
+        if self.harness != "deerflow" and self.memory_enabled:
+            raise ValueError("DSH 和 Pi 只支持会话上下文，请设置 memory_enabled=false")
+        return self
 
 
 class TokenBudget(BaseModel):
@@ -337,6 +347,23 @@ class AgentDefinition(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=32)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def check_native(self):
+        if not self.runtime or self.runtime.harness == "deerflow":
+            return self
+        if self.visibility != "private" or len(self.system_prompt) > 16000:
+            raise ValueError("DSH 和 Pi 仅支持私有 Agent，系统提示词最多 16000 字")
+        if not self.model or not self.model.ref or any(
+            (self.model.overrides, self.model.thinking_enabled, self.model.reasoning_effort)
+        ):
+            raise ValueError("请选择执行进程提供的模型，不支持模型参数覆盖")
+        if any((
+            self.tools, self.skills, self.subagents, self.mcp, self.knowledge, self.limits,
+            self.confirmation, self.authz, self.prompt_overlays,
+        )):
+            raise ValueError("DSH 和 Pi 暂不支持 DeerFlow 绑定、审批或自定义策略")
+        return self
+
 
 class AgentRecord(BaseModel):
     """A stored agent: platform metadata plus its definition."""
@@ -519,6 +546,7 @@ class RunState(BaseModel):
     error: str | None = None
     trace_id: str | None = None
     paused_at: str | None = None
+    execution: dict[str, Any] | None = None
     created_at: str
     updated_at: str
 

@@ -43,7 +43,10 @@ from app.services import budget
 logger = logging.getLogger(__name__)
 
 QUEUED = "queued"
+NATIVE_QUEUED = "native_queued"
+NATIVE_RUNNING = "native_running"
 RUNNING = "running"
+NATIVE_STATES = {NATIVE_QUEUED: QUEUED, NATIVE_RUNNING: RUNNING}
 SUCCEEDED = "succeeded"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
@@ -75,6 +78,7 @@ class RunState:
     error: str | None = None
     trace_id: str | None = None
     paused_at: str | None = None
+    execution: dict[str, Any] | None = None
     created_at: str = ""
     updated_at: str = ""
 
@@ -82,7 +86,8 @@ class RunState:
 def to_record(run: PlatformRun) -> RunState:
     return RunState(
         id=str(run.id),
-        status=run.status,
+        status=NATIVE_STATES.get(run.status, run.status),
+        execution=getattr(run, "native_target", None),
         agent=run.agent_name,
         thread_id=run.thread_id,
         reply=run.reply,
@@ -175,6 +180,7 @@ async def submit(
     message: str,
     thread_id: str | None = None,
     trace_id: str | None = None,
+    native_target: dict[str, Any] | None = None,
     channel_context: dict[str, Any] | None = None,
     after_run_id: uuid.UUID | None = None,
 ) -> PlatformRun:
@@ -201,15 +207,20 @@ async def submit(
         agent_name=agent.deerflow_agent_name or agent.name,
         deerflow_user_id=deerflow_user_id,
         thread_id=thread_id,
-        status=QUEUED,
+        native_target=native_target,
+        status=NATIVE_QUEUED if native_target else QUEUED,
         message=message,
         trace_id=trace_id,
         channel_context=channel_context or None,
         after_run_id=after_run_id,
     )
     session.add(run)
-    await session.commit()
-    await session.refresh(run)
+    if native_target:
+        # Do not expose a claimable native run before its first event.
+        await session.flush()
+    else:
+        await session.commit()
+        await session.refresh(run)
     await append_event(
         session,
         run,
@@ -217,6 +228,7 @@ async def submit(
         agent=agent.name,
         thread_id=thread_id,
         chars=len(message),
+        **({"execution": native_target} if native_target else {}),
         **({"after_run": str(after_run_id)} if after_run_id else {}),
     )
     event(
