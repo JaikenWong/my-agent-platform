@@ -121,6 +121,8 @@ async def stack(ledger_db, tmp_path, monkeypatch):
         stop_file = tmp_path / f"stop-{model}"
         env = {
             **os.environ,
+            # The upstream virtualenv need not install this checkout's middleware.
+            "PYTHONPATH": str(SERVER_FILE.parents[1]),
             "E2E_PORT_FILE": str(port_file),
             "E2E_STOP_FILE": str(stop_file),
             "E2E_MODEL": model,
