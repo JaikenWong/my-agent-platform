@@ -36,7 +36,7 @@ from app.services.tenants import resolve_tenant_id
 router = APIRouter(prefix="/platform/v1", tags=["agents"])
 
 
-def _client(principal: PlatformPrincipal) -> DeerFlowClient:
+def _client(principal: PlatformPrincipal, owner_user_id: str | None = None) -> DeerFlowClient:
     token = os.environ.get("DEER_FLOW_INTERNAL_AUTH_TOKEN", "")
     if not token:
         raise HTTPException(
@@ -46,7 +46,7 @@ def _client(principal: PlatformPrincipal) -> DeerFlowClient:
     return DeerFlowClient.for_owner(
         settings.deerflow_base_url,
         internal_token=token,
-        owner_user_id=principal.deerflow_user_id,
+        owner_user_id=owner_user_id or principal.deerflow_user_id,
         timeout=settings.deerflow_timeout_seconds,
         run_timeout=settings.deerflow_run_timeout_seconds,
         service_email=settings.deerflow_service_email,
@@ -282,7 +282,10 @@ async def chat_with_agent(
     await budget.reserve(session, tenant_id=tenant_id, key=budget_key, thread_id=body.thread_id)
     await session.commit()
 
-    client = _client(principal)
+    # Published agents live in the publisher's DeerFlow bucket. Console chat
+    # has to use that owner id, the same way a queued run does, otherwise the
+    # gateway answers 422 Agent not found for a teammate's login.
+    client = _client(principal, agent.deerflow_owner_user_id)
     # Pass our trace id down so the run, its runtime events and the audit spans
     # all land on the same chain as this request.
     client.trace_id = getattr(request.state, "trace_id", None)

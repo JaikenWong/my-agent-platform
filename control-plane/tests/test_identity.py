@@ -60,3 +60,29 @@ def test_empty_parts_are_rejected() -> None:
         build_deerflow_user_id("", "u1", namespace="platform")
     with pytest.raises(ValueError):
         build_deerflow_user_id("acme", "", namespace="platform")
+
+
+def test_short_mapped_ids_stay_unchanged() -> None:
+    mapped = build_deerflow_user_id("acme", "alice", namespace="platform")
+    assert mapped == _reference("platform:acme:alice")
+    assert len(mapped) <= 64
+
+
+def test_feishu_mapped_id_fits_deerflow_user_id_column() -> None:
+    tenant = "88b48701-b72a-411a-90e7-34aaf71b11c4"
+    user = "on_7ec2b37096eb1f41dde5877ecab65d7c"
+    raw = f"platform:{tenant}:{user}"
+    assert len(_reference(raw)) > 64
+    mapped = build_deerflow_user_id(tenant, user, namespace="platform")
+    assert len(mapped) <= 64
+    assert mapped == build_deerflow_user_id(tenant, user, namespace="platform")
+    assert mapped.startswith("platform-")
+
+
+def test_long_mapped_ids_stay_distinct() -> None:
+    tenant = "88b48701-b72a-411a-90e7-34aaf71b11c4"
+    a = build_deerflow_user_id(tenant, "on_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", namespace="platform")
+    b = build_deerflow_user_id(tenant, "on_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2", namespace="platform")
+    assert a != b
+    assert len(a) <= 64
+    assert len(b) <= 64

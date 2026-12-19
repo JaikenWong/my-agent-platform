@@ -98,8 +98,10 @@ Agent 包格式：`{"format": "deerflow.custom-agent", "version": 1, "agent": {.
   上游明确要求持久化用户态的工具必须调它，而不是直接用 `get_effective_user_id()`。
 - `make_safe_user_id`：字符集归一化，LangGraph 身份（常为邮箱）-> DeerFlow 目录名。
 
-**平台做法**：租户映射为 `make_safe_user_id(f"{tenant_id}:{user_id}")`，
-结果缓存；平台中间件用 `resolve_runtime_user_id` 取值，不用别的路径。
+**平台做法**：租户映射为 `make_safe_user_id(f"{tenant_id}:{user_id}")`。
+结果若超过上游 `user_id` 的 `VARCHAR(64)`，平台改写成不超过 64 的稳定哈希，
+不改 DeerFlow 源码。短 id 保持原样。结果缓存；平台中间件用
+`resolve_runtime_user_id` 取值，不用别的路径。
 
 ## 3. 认证面
 

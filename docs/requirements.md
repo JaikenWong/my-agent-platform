@@ -109,7 +109,7 @@ flowchart TB
 | R-3.1 | 身份提供方可插拔（标准 OIDC / 飞书 / 开发头） | `app/auth/` 下的 provider 接口 | 已完成（飞书已实测，Keycloak 待补） |
 | R-3.2 | 会话由平台自己持有，可撤销、多副本共享 | 会话表 `auth_sessions`，登出即删 | 已完成 |
 | R-3.3 | 回调 state 防 CSRF | 双重提交：平台写 HttpOnly Cookie 再比对 | 已完成 |
-| R-3.4 | 外部身份映射到租户与角色 | `identity_links` + `users.role`；真实飞书登录已验（union_id → 租户 + 角色） | 已完成 |
+| R-3.4 | 外部身份映射到租户与角色 | `identity_links` + `users.role`；真实飞书登录已验（union_id → 租户 + 角色）。映射出的 DeerFlow `user_id` 不超过上游 `VARCHAR(64)` | 已完成 |
 | R-3.5 | 身份提供方不可用时不影响 DeerFlow 侧 | DeerFlow 只认内部令牌，零改动 | 已完成 |
 | R-3.6 | 标准 OIDC（Keycloak）适配器 | discovery + JWKS + PKCE + issuer 固定，实测通过 | 已完成 |
 | R-3.7 | 接口按 `users.role` 做权限判定 | `require_permission("catalog:write")`，member 写目录得 403 | 已完成 |
@@ -168,7 +168,7 @@ Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页继�
 | --- | --- | --- | --- |
 | R-8.1 | 回调必须验真：签名 / Verification Token / 解密 | 无签名 401、错签名 401、两者都没配直接拒绝 | 已完成 |
 | R-8.2 | 归属由绑定决定，不由消息决定 | 一个会话只属于一个租户；绑定里记渠道/会话/外部用户/Agent | 已完成 |
-| R-8.3 | 渠道运行用发布者的 DeerFlow 身份 | 发布时记录 `agents.deerflow_owner_user_id` | 已完成 |
+| R-8.3 | 渠道运行用发布者的 DeerFlow 身份 | 发布时记录 `agents.deerflow_owner_user_id`；控制台同步对话同样走该身份 | 已完成 |
 | R-8.4 | 同一会话保持上下文 | 绑定记 thread，第二轮复用同一个 thread | 已完成 |
 | R-8.5 | 事件幂等 | `channel_events` 唯一索引；重复事件回 `{"duplicate":true}` 且不重复回包 | 已完成 |
 | R-8.6 | 回调要快，运行放后台 | 先答 200，run 在后台任务里 | 已完成 |

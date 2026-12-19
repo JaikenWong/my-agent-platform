@@ -21,7 +21,7 @@ Langfuse 清单与接线已进仓库，**本轮未对现场集群 apply**。
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
-控制面测试现为 429 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
+控制面测试现为 432 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
 评测工具单测、`make harness-test`、沙箱矩阵为既有基线。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -154,7 +154,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 429 passed, 11 skipped（4 个需 Postgres，7 个需 DEERFLOW_SRC）
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 432 passed, 11 skipped（4 个需 Postgres，7 个需 DEERFLOW_SRC）
 make k8s-image-test                                      # 含 Langfuse 清单与 Secret 保留单测，不连集群
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
@@ -414,6 +414,14 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
     web / worker 必须设 `HOSTNAME=0.0.0.0`：Kubernetes 会把 `HOSTNAME`
     写成 Pod 名，进程只绑那个名字，kubelet 探 Pod IP 会 connection refused。
 
+16. **飞书映射出的 DeerFlow `user_id` 不能超过 64。** 上游 `threads_meta.user_id`
+    是 `VARCHAR(64)`。飞书登录用租户 UUID + union_id，旧映射会长到 90 以上，
+    控制台对话 `POST /api/threads` 返回 500。平台现在把超长 id 收成
+    `{namespace}-{sha256}`；不超过 64 的旧短 id 不动。登录和会话解析会刷新
+    `users.deerflow_user_id`。超长旧 id 写不进 DeerFlow，没有上游线程要搬。
+    控制台同步对话还要走发布者的 DeerFlow 身份，和排队 run 一样，否则
+    飞书用户会在自己的桶里找不到别人发布的 Agent。
+
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
@@ -460,7 +468,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 429 passed, 11 skipped
+- [ ] `pytest -q` 432 passed, 11 skipped
 - [ ] `make k8s-image-test` 通过
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
