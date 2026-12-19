@@ -228,8 +228,12 @@ deerflow_user_id = make_safe_user_id(f"{tenant_id}:{user_id}")
 
 - `make_safe_user_id` 是 DeerFlow 自带的字符集归一化（`runtime/user_context.py`），
   平台不自己实现，直接复用，避免两边归一化规则漂移。
-- 映射结果写入平台映射表，**由 control-plane 计算并缓存**，
-  不在每次请求里重复推导。
+- DeerFlow 的 `user_id` 列是 `VARCHAR(64)`。归一化结果不超过 64 的保持原样，
+  已有短 id 的线程和已发布 Agent 继续可用。超长结果（飞书租户 UUID +
+  union_id 常见）改写成 `{namespace}-{sha256}`，仍不超过 64。登录和会话解析
+  会把 `users.deerflow_user_id` 刷新成新值。超长旧 id 写不进 DeerFlow，
+  因此没有需要搬迁的上游线程。
+- 映射结果写入平台映射表，**由 control-plane 计算并缓存**。
 
 ### 3.3 认证链路
 

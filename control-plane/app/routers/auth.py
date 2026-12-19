@@ -90,20 +90,21 @@ async def _resolve_identity(session: AsyncSession, identity: ExternalIdentity) -
         )
     )
     role = _role_for(identity)
-    if user is None:
-        from app.identity import build_deerflow_user_id
+    from app.identity import build_deerflow_user_id
 
+    deerflow_user_id = build_deerflow_user_id(
+        str(tenant.id),
+        identity.subject,
+        namespace=settings.user_id_namespace,
+    )
+    if user is None:
         user = User(
             tenant_id=tenant.id,
             external_subject=identity.subject,
             email=identity.email,
             display_name=identity.display_name,
             role=role,
-            deerflow_user_id=build_deerflow_user_id(
-                str(tenant.id),
-                identity.subject,
-                namespace=settings.user_id_namespace,
-            ),
+            deerflow_user_id=deerflow_user_id,
         )
         session.add(user)
     else:
@@ -112,6 +113,8 @@ async def _resolve_identity(session: AsyncSession, identity: ExternalIdentity) -
         if identity.display_name and user.display_name != identity.display_name:
             user.display_name = identity.display_name
         user.role = role
+        # Existing rows may still hold a pre-cap id that DeerFlow cannot store.
+        user.deerflow_user_id = deerflow_user_id
 
     await session.commit()
     await session.refresh(user)
