@@ -141,4 +141,15 @@ python3 scripts/harness-lab/matrix.py --only pi --sandbox docker --repeat 10
 
 交叉测试独立于上述计时。每个 Harness 与每个环境跑四个用例，只有工具回传用例触发一次新建环境。订单号固定为 Q95，测试工具实际在目标环境中读写工作文件，调用者核对下一次模型请求。其余三项检验会话行为。此矩阵不代表整个 Harness 在沙箱内运行，不证明隔离强度，也不涵盖任何不可信代码执行。
 
-本地 OrbStack 的 provisioner 清单配置的是普通 Python 镜像，没有验证 AioSandbox 服务 API。gVisor、CubeSandbox、E2B 均未计入此次实测。后续测试远程服务时应额外区分服务排队、创建和销毁耗时。
+本地 OrbStack 的 provisioner 清单配置的是普通 Python 镜像。AioSandbox 已通过单独的容器生命周期测试，未接入该 provisioner。gVisor、CubeSandbox、E2B 均未计入此次实测。后续测试远程服务时应额外区分服务排队、创建和销毁耗时。
+
+### AioSandbox 单独验收
+
+使用上游建议版本的服务镜像和包含 DeerFlow 的 Gateway 镜像。准备好本机 `deerflow-gateway:platform` 或通过 `LAB_DEERFLOW_IMAGE` 指向已构建的镜像。脚本只使用本机存在的镜像。
+
+```bash
+docker pull enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0
+make aio-sandbox-test
+```
+
+服务端禁用外部网络，不挂载用户文件或发布端口。另一个容器共享其回环网络，通过未经修改的 DeerFlow AioSandbox 客户端写入中文测试数据、读回、校验命令返回字节数，并读回命令生成的文件。退出时移除两端容器与匿名卷。OrbStack arm64 两次端到端检查约 4.9 秒和 4.6 秒，包含启动和清理，不是模型或单次工具延迟。故意指定不含客户端的镜像后确认没有遗留容器。服务镜像清单为 `sha256:6328d7fd2f0ff0b4c147c3d05b3df1ce331f4a482eb6e550ecd64ed1fcf906e7`。未计入三框架横评。

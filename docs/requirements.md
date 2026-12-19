@@ -229,6 +229,7 @@ flowchart TD
 | R-10.5 | 评测中心查看快照和导入本机报告 | `/#lab` 配置组合并生成本机复跑命令，查看模型实测、耗时与用量，导入 schema 1 / 2 | 已完成 |
 | R-10.6 | 租户在线发起离线回放，进度持久化，支持取消、下载和历史对比 | `/#lab/jobs`，`/platform/v1/lab/jobs`，`test_lab.py` 和 `test_lab_postgres.py`。OrbStack 控制台两轮各 9/9，已验证取消和历史对比。隔离库 8 个并发提交仅 1 个入队 | 已完成（需要为租户启动独立评测进程，仅限合成任务） |
 | R-10.7 | OrbStack 独立回放与对话执行进程，独立框架的私有追踪 | [本机进程](native-runtime.md) · `test_native.py` · `test_orbstack_workers.py`，按租户和执行人过滤，对照模型与工具耗时、用量及本机 API 费用 | 已实现，集群验收记录见交接 |
+| R-10.8 | 实测 AioSandbox 容器生命周期 | `make aio-sandbox-test`，真实上游客户端创建后执行命令、读写文件、销毁，客户端异常时检查清理 | 已完成独立测试，不计入三框架矩阵 |
 
 ## 5. 质量约束
 
