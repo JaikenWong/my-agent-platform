@@ -852,6 +852,7 @@ flowchart TB
     Prov["sandbox-provisioner"]
     PG[("postgres")]
     RD[("redis")]
+    LF["Langfuse"]
     PVC["共享卷<br/>extensions + DEER_FLOW_HOME"]
   end
   Sandbox["沙箱 Pod（按任务动态创建）"]
@@ -860,6 +861,7 @@ flowchart TB
   CP --- PG
   GW --- PG
   GW --- RD
+  GW --> LF
   CP --- PVC
   GW --- PVC
   Prov --> Sandbox
@@ -945,6 +947,24 @@ namespace: agent-platform
 
 ## 10. 可观测性、配额与计费
 
+LLM 观测走自托管 Langfuse。DeerFlow Gateway 用环境变量打开上游 tracer，
+不改 DeerFlow 源码，也不在控制台重做一套 Langfuse。平台自己的调用链、
+Loki 日志和告警看板继续独立存在。
+
+### 10.0 Langfuse（LLM 观测）
+
+| 项 | MVP 约定 |
+| --- | --- |
+| 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死 |
+| 数据 | Postgres + ClickHouse + Redis + MinIO，都在本部署内 |
+| 项目 | 全局部署共用一个 Langfuse project。租户靠 DeerFlow user id 前缀区分（平台映射为 `tenant:user`） |
+| 谁来看 | 平台运维打开 Langfuse UI。不 iframe、不嵌进控制台 |
+| Gateway | `LANGFUSE_TRACING`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`、`LANGFUSE_BASE_URL`。密钥只在 Secret / `.env`，清单只写 key 名 `langfuse-public-key`、`langfuse-secret-key` |
+| 关联 | Langfuse `session_id` = `thread_id`；metadata `deerflow_trace_id` 对齐 `X-Trace-Id` |
+
+`scripts/k8s-secrets.sh` 在对应环境变量未设置或为空时保留现场 Langfuse 密钥，
+避免 `make k8s-up` 把 key 写成空。其它可选 Secret 键仍按原脚本整份重写。
+
 ### 10.1 调用链路
 
 平台把自己的每次 API 调用记成一个 span，并在响应里回 `X-Trace-Id`。
@@ -961,7 +981,9 @@ namespace: agent-platform
 `GET /api/threads/{tid}/runs/{rid}/events`，不改上游。
 
 接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
-看单条链路。控制台左导航的「可观测性」页消费这两个接口。
+看单条链路。控制台左导航的「可观测性」页消费这两个接口。这条链记录的是
+平台 HTTP / run 摘要 / 截断事件，用来对日志和审计；LLM generation 正文与
+嵌套工具树在 Langfuse 里看。
 
 ### 10.1.1 聚合与指标
 

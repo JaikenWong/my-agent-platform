@@ -11,8 +11,16 @@ up:
 	docker compose up -d --build
 	@echo "control plane: http://localhost:8080/readyz"
 
+.PHONY: langfuse-up langfuse-down
+langfuse-up:
+	docker compose -f docker-compose.yml -f docker-compose.langfuse.yml --profile langfuse up -d
+	@echo "Langfuse UI: http://localhost:3000"
+
+langfuse-down:
+	docker compose -f docker-compose.yml -f docker-compose.langfuse.yml --profile langfuse stop langfuse-web langfuse-worker langfuse-postgres langfuse-redis langfuse-clickhouse langfuse-minio
+
 down:
-	docker compose down
+	docker compose -f docker-compose.yml -f docker-compose.langfuse.yml --profile langfuse down
 
 test:
 	cd $(CONTROL_PLANE) && python -m pytest
@@ -67,7 +75,7 @@ k8s-up:
 
 .PHONY: k8s-image-test
 k8s-image-test:
-	cd scripts && python3 -m unittest test_k8s_images.py test_k8s_loki.py test_k8s_secrets.py -q
+	cd scripts && python3 -m unittest test_k8s_images.py test_k8s_loki.py test_k8s_secrets.py test_k8s_langfuse.py test_k8s_secrets_langfuse.py -q
 
 k8s-verify:
 	./scripts/k8s-verify.sh

@@ -14,6 +14,8 @@
 2. Agent 的能力（MCP / Skill / 知识库 / 模型）由平台统一目录管控，且改了立刻生效。
 3. 平台自己的认证可信（不是客户端自称身份）。
 4. 一次对话的每一步都能查得到（模型调了几次、调了哪个工具、花了多少 token）。
+   LLM 观测以自托管 Langfuse 为准：会话、嵌套 span、generation 正文、工具入参出参、单次 token。
+   控制台现在的「可观测性」页是平台 HTTP 调用链，不是 LLM 观测验收面。
 
 ## 2. 非目标
 
@@ -41,8 +43,9 @@ flowchart LR
   Admin["租户管理员"] --> Studio["工作室：建/绑/发布"]
   Admin --> Catalog["目录：模型 / MCP / Skill / KB"]
   Member["租户成员"] --> Chat["抽屉对话 / 渠道消息"]
-  Chat --> Trace["可观测性：Trace + 日志"]
+  Chat --> Trace["调用链 + 日志"]
   Ops["平台运维"] --> K8s["K8s + Istio + Secret"]
+  Ops --> Langfuse["Langfuse UI：LLM trace"]
   FeishuUser["飞书用户"] --> Channel["渠道回调 → Agent run"]
   Channel --> Confirm["命中 confirmation → 卡片确认"]
 ```
@@ -57,10 +60,11 @@ flowchart TB
     R1["R-1 生命周期"]
     R2["R-2 目录"]
     R3["R-3 身份"]
-    R5["R-5 可观测"]
+    R5["R-5 调用链 / 日志 / 告警"]
     R8["R-8 渠道 8.1–8.9"]
   end
   subgraph partial["部分"]
+    R57["R-5.7 Langfuse LLM 观测"]
     R29["R-2.9 Skill 审核与灰度"]
     R812["R-8.12 二次确认 A / B"]
     R813["R-8.13 运行时鉴权 Hook"]
@@ -122,14 +126,19 @@ flowchart TB
 
 ### R-5 可观测性
 
+LLM 观测（一次 Agent run 里的会话、generation、工具入参出参、单次 token）走自托管
+Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页继续展示平台 HTTP
+调用链；Loki 日志与告警看板保留。Prompt 版本管理不在本期。
+
 | # | 需求 | 验收方式 | 状态 |
 | --- | --- | --- | --- |
-| R-5.1 | 控制面与运行时的事件落在同一条 trace | `X-Trace-Id` 贯通，实测一条链上多类 span | 已完成 |
+| R-5.1 | 控制面与运行时的事件落在同一条平台调用链 | `X-Trace-Id` 贯通，实测一条链上多类 span | 已完成 |
 | R-5.2 | 每条链路给出聚合（耗时 / 失败 / token） | `GET /platform/v1/traces` 返回聚合与 overview | 已完成 |
 | R-5.3 | 支持按类型 / 状态 / Agent / 时间筛选 | 同上接口的查询参数 | 已完成 |
 | R-5.4 | Prometheus 指标端点 | `GET /platform/v1/metrics` | 已完成 |
-| R-5.5 | 控制台可观测性视图能直接看瀑布流 | 「可观测性」页的抽屉 | 已完成 |
+| R-5.5 | 控制台可查看平台调用链瀑布流 | 「可观测性」页的抽屉。这不是 LLM 观测验收 | 已完成 |
 | R-5.6 | 告警与看板 | 5 条基于落库数据的告警规则（预算接近/耗尽、run 失败率、飞书确认超时率、卡片发送失败、租约过期 interrupted），阈值走 `PLATFORM_ALERT_*`；`GET /platform/v1/alerts` + `/alerts/dashboard`、`/metrics` 增 `platform_alert_*`、控制台「告警看板」；Prometheus 规则文件 `deploy/prometheus/`；非 dev 可用 `PLATFORM_METRICS_TOKEN`（Secret key `metrics-token`）Bearer + `X-Platform-Tenant` 抓 `/metrics`（Istio SA `platform-metrics-scraper`）。见 [alerts.md](alerts.md)、`tests/test_alerts.py` / `test_metrics_auth.py` | 已完成（主动推送、按租户阈值未做） |
+| R-5.7 | LLM 观测使用自托管 Langfuse：Gateway 打开上游 tracer，数据留在本部署；平台运维用 Langfuse UI，不把该 UI 嵌进控制台 | Compose：`docker-compose.langfuse.yml` + Gateway 的 `LANGFUSE_*`；K8s：`deploy/k8s/38-langfuse.yaml`，Secret key `langfuse-public-key` / `langfuse-secret-key`。单测 `scripts/test_k8s_langfuse.py`、`scripts/test_k8s_secrets_langfuse.py`。一次真实对话后，Langfuse Sessions 出现对应 `thread_id`，trace metadata 含 `deerflow_trace_id` | 部分（部署与接线已落地；集群实测未做） |
 
 ### R-6 部署与治理
 

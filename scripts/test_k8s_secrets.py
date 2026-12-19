@@ -56,16 +56,19 @@ if args[:2] == ["create", "namespace"]:
     raise SystemExit(0)
 
 if args[:2] == ["get", "secret"]:
-    if not live_path.exists():
+    name = args[2] if len(args) > 2 else ""
+    if name != "platform-secrets" or not live_path.exists():
         raise SystemExit(1)
     if "-o" in args and "json" in args:
         sys.stdout.write(live_path.read_text(encoding="utf-8"))
     raise SystemExit(0)
 
 if args[:3] == ["create", "secret", "generic"]:
-    create_args_path.write_text(json.dumps(args), encoding="utf-8")
-    applied_path.write_text(json.dumps(literals_from(args)), encoding="utf-8")
-    sys.stdout.write("apiVersion: v1\nkind: Secret\nmetadata:\n  name: platform-secrets\n")
+    name = args[3] if len(args) > 3 else ""
+    if name == "platform-secrets":
+        create_args_path.write_text(json.dumps(args), encoding="utf-8")
+        applied_path.write_text(json.dumps(literals_from(args)), encoding="utf-8")
+    sys.stdout.write("apiVersion: v1\nkind: Secret\nmetadata:\n  name: " + name + "\n")
     raise SystemExit(0)
 
 if args[:1] == ["apply"]:

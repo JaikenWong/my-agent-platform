@@ -104,6 +104,39 @@ curl -s http://localhost:8080/readyz
 
 `deerflow_agents_api` 不是 `ok` 时，控制面无法发布 Agent。
 
+## 4.0 自托管 Langfuse（LLM 观测）
+
+控制台「可观测性」页是平台 HTTP 调用链。一次 run 里的 generation、工具入参出参
+和单次 token 在 Langfuse UI 看。Loki 与告警看板保持原样。
+
+Compose（先 `make up`，再起 Langfuse 栈）：
+
+```bash
+# 在 .env 里填写 LANGFUSE_* 。公钥以 pk-lf- 开头，私钥以 sk-lf- 开头。
+# ENCRYPTION_KEY 用 openssl rand -hex 32。
+make langfuse-up
+# UI: http://localhost:3000
+```
+
+然后把 `.env` 里的 `LANGFUSE_TRACING=true`，并保证 `LANGFUSE_PUBLIC_KEY` /
+`LANGFUSE_SECRET_KEY` 与 Langfuse 项目 key 一致，再重建网关：
+
+```bash
+docker compose up -d --force-recreate deerflow-gateway
+```
+
+K8s / OrbStack：`make k8s-up` 会 apply `deploy/k8s/38-langfuse.yaml`。
+`scripts/k8s-secrets.sh` 写入 `platform-secrets` 的 `langfuse-public-key` /
+`langfuse-secret-key`，以及 `langfuse-secrets` 里的基础设施密钥。环境变量未设置
+时保留现场值。打开 UI：
+
+```bash
+kubectl port-forward -n agent-platform svc/langfuse-web 13000:3000
+```
+
+清单和文档只出现 key 名，不写密钥值。本仓库的 Langfuse MVP 不要对别人的现场
+集群直接 apply，除非你就是在那套环境上做验收。
+
 ## 4.1 控制台
 
 控制台是**无构建步骤**的单页应用（`console/` 三个静态文件），由控制面直接托管：
@@ -372,7 +405,7 @@ make k8s-up
 ```
 
 `k8s-up.sh` 的顺序有讲究：命名空间 → Secret → 配置与共享卷 → 数据面 →
-控制面 → 网关 → 日志通道（Loki + collector）→ 控制台/provisioner → 最后 Istio 策略。
+控制面 → 网关 → 日志通道（Loki + collector）→ Langfuse → 控制台/provisioner → 最后 Istio 策略。
 网关用 initContainer 等控制面把 extensions 文档写到共享卷上，
 所以不会因为缺文件启动失败。
 Loki 挂 `loki-data`（ReadWriteOnce），Deployment 使用 `Recreate`；

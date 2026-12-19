@@ -307,8 +307,13 @@ Skill 实现：`skills/`（`parser`、`catalog`、`installer`、`projection`、
 | `token_budget` | max_tokens / warn_threshold / hard_stop_threshold | harness 层熔断 |
 | `llm_call.max_concurrent_calls` | 与 admission 独立 | 并发槽位 |
 | `X-Trace-Id` | 全链路响应头 | 平台用量与审计的关联键 |
-| Monocle tracing | 环境变量开启 | LangSmith / Langfuse 同构 |
+| Langfuse tracing | `LANGFUSE_TRACING`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`、`LANGFUSE_BASE_URL`；可选 `LANGFUSE_TRACING_ENVIRONMENT` | Gateway 启动时读取。打开后一次 run 一条 trace；`session_id`=`thread_id`，`user_id`=`get_effective_user_id()`，metadata 带 `deerflow_trace_id`。自托管时把 `LANGFUSE_BASE_URL` 指到本部署的 Langfuse。密钥只进环境 / Secret |
+| LangSmith tracing | `LANGSMITH_TRACING` + API key + project | 上游已支持；本平台 MVP 不接 |
+| Monocle tracing | `MONOCLE_TRACING` | OpenTelemetry 导出，默认写本地文件，不当产品 UI |
 | `config_version` | 示例为 69 | `make config-upgrade` 合并新字段 |
+
+钉住的 `3d02b936` 与当前上游文档都把 Langfuse 写成一等配置。平台部署只加
+Gateway 环境变量和自托管 Langfuse，不改 `deerflow/tracing/`。
 
 ## 10. Channel
 
@@ -539,6 +544,9 @@ DeerFlow 的 skill 有两条注入路径：
 
 结论：**靠请求头传播，不靠 metadata**。控制面把 trace id 放在 `X-Trace-Id` 里发过去，
 整条请求（run、事件、日志、audit）就共用同一个 id。
+
+打开 Langfuse 后，同一次 run 还会带上 `metadata.deerflow_trace_id`，可与平台
+日志里的 `trace_id` 对上。Langfuse 的 session 用 LangGraph `thread_id`。
 
 ### 15.4 CSRF 双提交保护覆盖内部调用
 

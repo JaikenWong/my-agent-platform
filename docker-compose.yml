@@ -65,8 +65,16 @@ services:
       # DeerFlow only runs npx/uvx for API-managed stdio MCP servers by
       # default. The local verification fixture needs python as well.
       DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST: ${DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST:-python,python3}
-      NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,control-plane
-      no_proxy: localhost,127.0.0.1,::1,postgres,redis,control-plane
+      # DeerFlow reads these at Gateway startup. Tracing stays off until
+      # LANGFUSE_TRACING=true and both keys are set. Values live in .env.
+      LANGFUSE_TRACING: ${LANGFUSE_TRACING:-false}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-http://langfuse-web:3000}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-development}
+      DEER_FLOW_ENV: ${DEER_FLOW_ENV:-development}
+      NO_PROXY: localhost,127.0.0.1,::1,postgres,redis,control-plane,langfuse-web
+      no_proxy: localhost,127.0.0.1,::1,postgres,redis,control-plane,langfuse-web
     volumes:
       - ./deploy/local/config.yaml:/app/backend/config.yaml:ro
       - deerflow-extensions:/app/backend/extensions
