@@ -1,4 +1,4 @@
-"""Fixed, synthetic workload only. Never accept source code or paths from the UI."""
+"""Fixed lab and text workloads. Never accept source code or paths from the UI."""
 
 import json
 import os
@@ -24,6 +24,13 @@ for line in sys.stdin:
 """
 
 
+TEXT_STATS = """
+import json,sys
+value = json.loads(sys.stdin.readline())
+print(json.dumps({"characters":len(value),"lines":len(value.splitlines()),"utf8_bytes":len(value.encode())}), flush=True)
+"""
+
+
 def prepare(name):
     if name == "docker":
         image = subprocess.check_output(
@@ -38,7 +45,7 @@ def prepare(name):
 
 
 @contextmanager
-def worker(name, config):
+def worker(name, config, *, text_stats=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         env = {"HOME": str(root), "PATH": os.environ["PATH"]}
@@ -55,7 +62,7 @@ def worker(name, config):
                    "-w", "/work", config["image"], "python"]
         elif name != "local":
             raise ValueError(name)
-        with subprocess.Popen([*cmd, "-I", "-S", "-u", "-c", WORKLOAD], cwd=root, env=env,
+        with subprocess.Popen([*cmd, "-I", "-S", "-u", "-c", TEXT_STATS if text_stats else WORKLOAD], cwd=root, env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             try:
                 yield process

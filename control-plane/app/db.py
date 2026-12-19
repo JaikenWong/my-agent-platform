@@ -57,6 +57,7 @@ async def _apply_column_migrations() -> None:
     from app.models import SCHEMA
 
     statements = [
+        f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS native_target JSONB",
         f"ALTER TABLE {SCHEMA}.agents ADD COLUMN IF NOT EXISTS deerflow_owner_user_id VARCHAR(128)",
         # Skill review (R-2.9). Rows that exist before the review flow were
         # already live, so they are grandfathered as approved for every

@@ -210,11 +210,14 @@ async function loadAgents() {
 
 /* ------------------------------ wizard ------------------------------ */
 
-const WIZARD_STEPS = ["选择模型", "提示词", "能力", "确认"];
+const runtimeSandboxes = {disabled:"关闭工具", seatbelt:"macOS Seatbelt", docker:"Docker · runc"};
+const WIZARD_STEPS = ["框架与模型", "提示词", "能力", "确认"];
 
 function openWizard() {
   state.wizard = {
     step: 0,
+    harness: "deerflow",
+    sandbox: "gateway",
     model: state.models.length ? state.models[0].name : null,
     name: "",
     desc: "",
@@ -228,6 +231,14 @@ function openWizard() {
   overlay.appendChild(buildWizardShell());
   overlay.classList.remove("hidden");
   renderWizard();
+  const wiz = state.wizard;
+  api("GET", "/platform/v1/runtime/targets").then(targets => {
+    wiz.targets = targets;
+  }).catch(error => {
+    wiz.loadError = error.message;
+  }).finally(() => {
+    if (wiz === state.wizard && wiz.step === 0 && $("wizard-body")) renderWizard();
+  });
 }
 
 function closeWizard() {
@@ -240,7 +251,7 @@ function buildWizardShell() {
 
   const head = el("div", "wizard-head");
   head.appendChild(el("h2", "wizard-title", "创建 Agent"));
-  head.appendChild(el("p", "wizard-sub", "按顺序配置：模型、提示词、能力，确认后写入平台并发布到 DeerFlow。"));
+  head.appendChild(el("p", "wizard-sub", "先选择执行框架，再配置模型、提示词和可用工具。"));
   box.appendChild(head);
 
   const steps = el("div", "steps");
@@ -294,6 +305,33 @@ function renderWizard() {
 }
 
 function buildStepModel(body) {
+  const wiz = state.wizard;
+  const native = wiz.targets?.can_write && wiz.targets.native;
+  const choices = el("div", "tabs");
+  for (const [id, title] of Object.entries(harnessNames)) {
+    const option = el("button", "", title);
+    option.setAttribute("aria-pressed", id === wiz.harness);
+    option.disabled = id !== "deerflow" && !native?.harnesses?.[id];
+    option.onclick = () => {
+      if (id === wiz.harness) return;
+      wiz.harness = id;
+      wiz.sandbox = id === "deerflow" ? "gateway" : "disabled";
+      wiz.model = id === "deerflow" ? state.models[0]?.name : native.model;
+      wiz.mcp.clear();
+      wiz.skills.clear();
+      wiz.knowledge.clear();
+      renderWizard();
+    };
+    choices.append(option);
+  }
+  body.append(choices);
+  if (wiz.harness !== "deerflow") {
+    body.append(el("div", "hint", "仅创建者可见。使用该租户执行机提供的模型，支持多轮文本对话。"),
+      el("strong", "", wiz.model));
+    return;
+  }
+  if (!native) body.append(el("div","hint", wiz.loadError || (!wiz.targets ? "正在检查独立执行框架…" :
+    wiz.targets.can_write ? "DSH 和 Pi 需要本租户的执行机上线。" : "DSH 和 Pi 仅向租户管理员开放。")));
   body.appendChild(el("div", "hint", "选择 Agent 运行时使用的模型 profile。"));
   const grid = el("div", "choice-grid");
   if (!state.models.length) {
@@ -343,10 +381,24 @@ function buildStepPrompt(body) {
   promptField.appendChild(el("span", null, ""));
   promptField.appendChild(prompt);
   body.appendChild(promptField);
-  body.appendChild(el("div", "hint", "系统提示词会写成 DeerFlow 的 SOUL.md。"));
+  body.appendChild(el("div", "hint", state.wizard.harness === "deerflow" ? "系统提示词会写成 DeerFlow 的 SOUL.md。" : "系统提示词最多 16000 字，每轮携带最近 8 轮成功对话。"));
 }
 
 function buildStepCapabilities(body) {
+  const wiz = state.wizard;
+  if (wiz.harness !== "deerflow") {
+    body.append(el("strong", "", "工具执行环境"),
+      el("div", "hint", "沙箱只运行只读的 text_stats 工具，统计本轮消息的字数、行数和字节数。框架和模型请求由执行机处理。"));
+    const grid = el("div", "choice-grid");
+    for (const id of wiz.targets.native.sandboxes) {
+      const option = el("button", "choice" + (id === wiz.sandbox ? " selected" : ""), runtimeSandboxes[id]);
+      option.setAttribute("aria-pressed", id === wiz.sandbox);
+      option.onclick = () => { wiz.sandbox = id; renderWizard(); };
+      grid.append(option);
+    }
+    body.append(grid, el("div", "hint", "MCP、Skill、知识库和审批仅在 DeerFlow 中可用。"));
+    return;
+  }
   body.appendChild(el("div", "hint", "勾选这个 Agent 可以使用的 MCP server 与 Skill。发布时写进 Agent 的白名单；不勾选则继承部署默认。已在中心停用的项不可选。"));
 
   body.appendChild(el("div", "field", "MCP server"));
@@ -440,6 +492,9 @@ function buildStepConfirm(body) {
     ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "继承部署默认"],
     ["知识库", state.wizard.knowledge.size ? Array.from(state.wizard.knowledge).join(", ") : "不启用检索"],
   ];
+  const wiz = state.wizard;
+  if (wiz.harness !== "deerflow") rows.splice(3, 3, ["工具环境", runtimeSandboxes[wiz.sandbox]]);
+  rows.unshift(["框架", harnessNames[wiz.harness]]);
   const summary = el("div", "summary");
   rows.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -448,7 +503,7 @@ function buildStepConfirm(body) {
     summary.appendChild(row);
   });
   body.appendChild(summary);
-  body.appendChild(el("div", "hint", "创建后会写入平台目录，并立即发布到 DeerFlow。"));
+  body.appendChild(el("div", "hint", "创建后会写入平台目录，并发布到所选执行框架。"));
 }
 
 function wizardNext() {
@@ -484,6 +539,9 @@ async function createFromWizard() {
   // Only send a whitelist when the user made one. An empty list means
   // "disable everything" to DeerFlow, while an absent field means
   // "inherit the deployment default".
+  if (wiz.harness !== "deerflow") {
+    definition.runtime = {harness: wiz.harness, sandbox: wiz.sandbox, memory_enabled: false};
+  }
   if (wiz.mcp.size) definition.mcp = { installations: Array.from(wiz.mcp) };
   if (wiz.skills.size) definition.skills = { enabled: Array.from(wiz.skills) };
   if (wiz.knowledge.size) definition.knowledge = { bases: Array.from(wiz.knowledge) };
@@ -537,6 +595,8 @@ async function openAgent(name) {
   const body = el("div", "drawer-body");
 
   const def = agent.definition || {};
+  const runtime = def.runtime || {};
+  const native = runtime.harness && runtime.harness !== "deerflow";
   const info = [
     ["模型", (def.model && def.model.ref) || "-"],
     ["描述", def.description || "-"],
@@ -545,6 +605,8 @@ async function openAgent(name) {
     ["二次确认", describeConfirmation(def.confirmation)],
     ["运行时鉴权", describeAuthz(def.authz)],
   ];
+  if (native) info.splice(2, 4, ["工具环境", runtimeSandboxes[runtime.sandbox]]);
+  info.unshift(["框架", harnessNames[runtime.harness || "deerflow"]]);
   info.forEach(([key, value]) => {
     const row = el("div", "summary-row");
     row.appendChild(el("div", "summary-key", key));
@@ -559,35 +621,37 @@ async function openAgent(name) {
   promptBox.appendChild(promptText);
   body.appendChild(promptBox);
 
-  // The binding that actually takes effect is the whitelist intersected
-  // with the deployment state, so show that rather than the raw definition.
-  const effective = effectiveBinding(def);
-  const bindBox = el("div", "field");
-  bindBox.appendChild(el("span", null, "生效的绑定（白名单 ∩ 部署启用状态）"));
-  const bindRows = el("div", "summary");
-  [["MCP", effective.mcp.join(", ") || "无"], ["Skill", effective.skills.join(", ") || "无"]].forEach(([k, v]) => {
-    const row = el("div", "summary-row");
-    row.appendChild(el("div", "summary-key", k));
-    row.appendChild(el("div", "summary-val", v));
-    bindRows.appendChild(row);
-  });
-  bindBox.appendChild(bindRows);
-  body.appendChild(bindBox);
-
   const actions = el("div", "panel-foot");
-  const editBind = el("button", "btn sm", "编辑绑定");
-  editBind.onclick = () => openBindingEditor(agent);
-  actions.appendChild(editBind);
-  const editConfirm = el("button", "btn sm", "二次确认");
-  editConfirm.id = "edit-confirmation";
-  editConfirm.onclick = () => openConfirmationEditor(agent);
-  actions.appendChild(editConfirm);
-  const editAuthz = el("button", "btn sm", "鉴权");
-  editAuthz.id = "edit-authz";
-  editAuthz.onclick = () => openAuthzEditor(agent);
-  actions.appendChild(editAuthz);
+  if (!native) {
+    // The binding that actually takes effect is the whitelist intersected
+    // with the deployment state, so show that rather than the raw definition.
+    const effective = effectiveBinding(def);
+    const bindBox = el("div", "field");
+    bindBox.appendChild(el("span", null, "生效的绑定（白名单 ∩ 部署启用状态）"));
+    const bindRows = el("div", "summary");
+    [["MCP", effective.mcp.join(", ") || "无"], ["Skill", effective.skills.join(", ") || "无"]].forEach(([k, v]) => {
+      const row = el("div", "summary-row");
+      row.appendChild(el("div", "summary-key", k));
+      row.appendChild(el("div", "summary-val", v));
+      bindRows.appendChild(row);
+    });
+    bindBox.appendChild(bindRows);
+    body.appendChild(bindBox);
+
+    const editBind = el("button", "btn sm", "编辑绑定");
+    editBind.onclick = () => openBindingEditor(agent);
+    actions.appendChild(editBind);
+    const editConfirm = el("button", "btn sm", "二次确认");
+    editConfirm.id = "edit-confirmation";
+    editConfirm.onclick = () => openConfirmationEditor(agent);
+    actions.appendChild(editConfirm);
+    const editAuthz = el("button", "btn sm", "鉴权");
+    editAuthz.id = "edit-authz";
+    editAuthz.onclick = () => openAuthzEditor(agent);
+    actions.appendChild(editAuthz);
+  }
   if (agent.status !== "published") {
-    const pub = el("button", "btn primary sm", "发布到 DeerFlow");
+    const pub = el("button", "btn primary sm", "发布到 " + harnessNames[runtime.harness || "deerflow"]);
     pub.onclick = async () => {
       try {
         await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
@@ -654,6 +718,17 @@ function appendBubble(who, text, kind) {
   return bubble;
 }
 
+async function nativeChat(path, body, input) {
+  const {run_id} = await api("POST", path + "/runs", body);
+  for (let i = 0; i < 420 && input.isConnected; i++) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const run = await api("GET", path + "/runs/" + run_id);
+    if (run.status === "succeeded") return run;
+    if (["failed", "interrupted"].includes(run.status)) throw new Error(run.error || "执行中断");
+  }
+  throw new Error("等待超时，请先查询任务 " + run_id + " 的状态。");
+}
+
 async function sendChat() {
   const input = $("chat-input");
   const text = input.value.trim();
@@ -668,11 +743,16 @@ async function sendChat() {
   try {
     const body = { message: text };
     if (state.threadId) body.thread_id = state.threadId;
-    const out = await api("POST", "/platform/v1/agents/" + state.current.name + "/chat", body);
+    const path = "/platform/v1/agents/" + state.current.name;
+    const harness = state.current.definition.runtime?.harness;
+    const out = harness && harness !== "deerflow" ? await nativeChat(path, body, input) : await api("POST", path + "/chat", body);
     if (!input.isConnected) return;
     state.threadId = out.thread_id;
     if (pending) pending.remove();
-    appendBubble(state.current.display_name || state.current.name, out.reply || "(空回复)", "assistant");
+    appendBubble(state.current.definition.display_name || state.current.name, out.reply || "(空回复)", "assistant");
+    const exec = out.execution;
+    if (exec) appendBubble("", harnessNames[exec.harness] + " · " + runtimeSandboxes[exec.sandbox] +
+      " · 模型 " + exec.model_calls + " 次 · 工具 " + exec.tool_calls + " 次", "system");
   } catch (e) {
     if (pending) pending.remove();
     if (input.isConnected) appendBubble("系统", "调用失败: " + e.message, "system");

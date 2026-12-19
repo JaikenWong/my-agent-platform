@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from typing import Any
@@ -27,7 +28,7 @@ from app.schemas import (
 )
 from app.security import PlatformPrincipal, get_principal, require_permission
 from app.services import authz as authz_service
-from app.services import budget
+from app.services import budget, native, runs
 from app.services import confirmations as confirm_service
 from app.services.agents import AgentServiceError, BindingError, archive, create_draft, publish
 from app.services.conversation import ConversationError, run_conversation
@@ -75,7 +76,7 @@ async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name:
     agent = await session.scalar(
         select(Agent).where(Agent.tenant_id == tenant_id, Agent.name == name)
     )
-    if agent is None:
+    if agent is None or not native.visible(agent, principal):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
     return agent
 
@@ -116,9 +117,14 @@ async def create_agent(
     if definition.authz is not None:
         _require_authz_write(principal)
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    native_owner = None
+    if definition.runtime and definition.runtime.harness != "deerflow":
+        await native.require_target(session, tenant_id, definition, principal)
+        native_owner = principal.deerflow_user_id
     try:
         agent = await create_draft(
             session,
+            native_owner=native_owner,
             tenant_id=tenant_id,
             actor_id=None,
             definition=definition,
@@ -137,7 +143,7 @@ async def list_agents(
     result = await session.scalars(
         select(Agent).where(Agent.tenant_id == tenant_id).order_by(Agent.name)
     )
-    return [_to_record(a) for a in result]
+    return [_to_record(a) for a in result if native.visible(a, principal)]
 
 
 @router.get("/agents/{name}", response_model=AgentRecord)
@@ -171,6 +177,17 @@ async def update_agent(
             detail="the agent name cannot be changed",
         )
 
+    original = AgentDefinition.model_validate(agent.definition)
+    old_framework = original.runtime.harness if original.runtime else "deerflow"
+    new_framework = definition.runtime.harness if definition.runtime else "deerflow"
+    if new_framework != old_framework:
+        raise HTTPException(409, "请创建新 Agent 切换框架，已有会话不会跨框架迁移。")
+    if native.selected(agent):
+        native.check_writer(principal)
+        await session.refresh(agent, with_for_update=True)
+        if agent.status == "archived":
+            raise HTTPException(409, "已归档的 Agent 不可修改。")
+
     if definition.confirmation != confirm_service.read_config(agent).confirmation:
         _require_confirmation_write(principal)
     if definition.authz != authz_service.read_config(agent).authz:
@@ -188,6 +205,8 @@ async def update_agent(
             created_by=None,
         )
     )
+    if native.selected(agent):
+        return _to_record(await native.publish(session, agent, principal))
     await session.commit()
     await session.refresh(agent)
 
@@ -210,6 +229,11 @@ async def publish_agent(
 ) -> AgentRecord:
     agent = await _find_agent(session, principal, name)
 
+    if native.selected(agent):
+        await session.refresh(agent, with_for_update=True)
+        if agent.status == "archived":
+            raise HTTPException(409, "已归档的 Agent 不可发布。")
+        return _to_record(await native.publish(session, agent, principal))
     client = _client(principal)
     client.trace_id = getattr(request.state, "trace_id", None)
     try:
@@ -268,6 +292,18 @@ async def chat_with_agent(
     DeerFlow Gateway, which selects the agent through its assistant_id.
     """
     agent = await _find_agent(session, principal, name)
+    if native.selected(agent):
+        row = await native.submit(session, agent, principal, body, getattr(request.state, "trace_id", None))
+        # Keep the synchronous API compatible. The run remains durable on disconnect.
+        for _ in range(150):
+            await asyncio.sleep(0.5)
+            await session.refresh(row)
+            await session.commit()
+            if row.status in runs.TERMINAL:
+                if row.status != runs.SUCCEEDED:
+                    raise HTTPException(502, row.error or "独立运行时执行失败")
+                return ChatResponse(status=row.status, thread_id=row.thread_id, reply=row.reply)
+        raise HTTPException(504, f"任务 {row.id} 仍在后台执行，请查询任务状态，不要重复提交。")
     if agent.status != "published" or not agent.deerflow_agent_name:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -345,6 +381,9 @@ async def archive_agent(
 ) -> AgentRecord:
     agent = await _find_agent(session, principal, name)
 
+    if native.selected(agent):
+        await session.refresh(agent, with_for_update=True)
+        return _to_record(await native.publish(session, agent, principal, archive=True))
     client = _client(principal)
     try:
         agent = await archive(session, agent=agent, client=client, actor_id=None)
@@ -353,6 +392,17 @@ async def archive_agent(
     finally:
         await client.aclose()
     return _to_record(agent)
+
+
+@router.get("/runtime/targets")
+async def runtime_targets(
+    principal: PlatformPrincipal = Depends(require_permission("runtime:read")),
+    session: AsyncSession = Depends(get_session),
+):
+    """Only expose the current tenant's opt-in native profiles."""
+    tenant = await resolve_tenant_id(session, principal.tenant_slug)
+    worker = await native.slot(session, tenant)
+    return {"can_write": can(principal.role, "runtime:write"), "native": worker.targets if worker else None}
 
 
 @router.get("/runtime/tool-groups")
@@ -416,6 +466,8 @@ async def put_confirmation(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"agent {name!r} is archived; its confirmation policy can no longer be changed",
         )
+    if native.selected(agent):
+        raise HTTPException(409, "该策略需要 DeerFlow 网关。")
     agent = await confirm_service.update_policy(
         session, agent=agent, policy=body.confirmation, actor_id=None
     )
@@ -450,6 +502,8 @@ async def put_authz(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"agent {name!r} is archived; its authz policy can no longer be changed",
         )
+    if native.selected(agent):
+        raise HTTPException(409, "该策略需要 DeerFlow 网关。")
     agent = await authz_service.update_policy(
         session, agent=agent, policy=body.authz, actor_id=None
     )

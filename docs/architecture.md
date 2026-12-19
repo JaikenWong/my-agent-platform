@@ -9,7 +9,7 @@
 ## 1. 目标与范围
 
 做一个多租户 Agent 平台，让用户通过配置（提示词、工具、MCP、Skill、模型）创建 Agent，
-Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框架，而是
+Agent 默认由 DeerFlow 2.0 Harness 运行。平台不是另一个 Agent 框架，而是
 **DeerFlow 之上的产品化控制面**。
 
 明确不做的：
@@ -20,7 +20,11 @@ Agent 的运行由 DeerFlow 2.0 Harness 承担。平台不是另一个 Agent 框
 
 ## 2. 总体架构
 
-当前线上执行接口面向 DeerFlow。独立的 [Harness 对照测试](harness-lab.md)在本地启动各框架核心，
+DeerFlow 是默认执行框架。按租户启用的 [DSH / Pi 独立执行进程](native-runtime.md)复用平台运行表和预算账本。
+`native_runners` 保存在线租约和允许的模型、框架及工具环境。`runs.native_target` 保存每轮执行配置。
+独立队列状态 `native_queued` 和 `native_running` 只供专用进程领取，API 映射为既有的 queued / running。控制面负责准入、结算和超时清扫。
+
+独立的 [Harness 对照测试](harness-lab.md)在本地启动各框架核心，
 默认用合成任务和脚本模型。显式运行 `compare.py --live` 时，父进程将各框架的用户输入和工具回传与固定任务逐项比对，再用统一提示、工具定义和采样参数调用 DeepSeek。各框架自行执行工具循环。独立 CLI 不访问平台数据库或复用业务会话，不改变 Agent 的运行路由，也不计入业务租户的预算账本。
 
 独立的矩阵脚本通过标准输入输出转交固定的订单查询参数，只有测试工具在被测环境内执行。

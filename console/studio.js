@@ -85,6 +85,7 @@ function renderAgents() {
     copy.append(el("strong","acard-name",d.display_name || a.name),el("span","acard-model",d.model?.ref || "默认模型"));
     top.append(avatar(a.name),copy,el("span","badge " + a.status,statuses[a.status] || a.status));
     const tags = el("div","tags");
+    if (d.runtime?.harness && d.runtime.harness !== "deerflow") tags.append(el("span", "tag", harnessNames[d.runtime.harness]));
     if (d.description) tags.append(el("span","acard-desc",d.description));
     else {
       const bindings = [["mcp","MCP",d.mcp?.installations],["skills","Skill",d.skills?.enabled],["knowledge","知识库",d.knowledge?.bases]];

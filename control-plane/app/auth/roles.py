@@ -44,7 +44,9 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "confirmations:write",
             "authz:read",
             "authz:write",
+            "runtime:write",
             "lab:write",
+            "runtime:read",
             "lab:read",
             "logs:read",
         }
@@ -70,7 +72,9 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "confirmations:write",
             "authz:read",
             "authz:write",
+            "runtime:write",
             "lab:write",
+            "runtime:read",
             "lab:read",
             "logs:read",
         }
@@ -91,6 +95,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "channels:read",
             "confirmations:read",
             "authz:read",
+            "runtime:read",
             "lab:read",
             "logs:read",
         }

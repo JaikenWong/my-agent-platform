@@ -18,10 +18,10 @@
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可提交离线回放和比较历史，也可生成本机命令。命令带 `--live` 才调用付费模型。
 回放需要为每个租户启动独立的 `scripts/harness-lab/worker.py --tenant <slug>`，连接控制面数据库。当前只在隔离测试库验收，未部署到共享集群。
-详见 [harness-lab.md](harness-lab.md)。多任务重复实测、工作室选择执行框架、
+详见 [harness-lab.md](harness-lab.md)。工作室 DSH 和 Pi 需要另启[独立对话执行进程](native-runtime.md)。临时 PostgreSQL + 模拟模型已验证两种框架和三种工具环境的两轮对话。该进程与评测回放互相独立，默认关闭。多任务重复实测、工作室并排对比、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
-控制面常规测试 448 项，另有 5 个 Postgres 并发用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 17 项，`make harness-test` 12 项，沙箱矩阵 36 项。
+控制面常规测试 462 项，另有 5 个 Postgres 并发用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 17 项，`make harness-test` 12 项，沙箱矩阵 36 项。
 集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -154,7 +154,7 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 448 passed, 12 skipped（5 个需 Postgres，7 个需 DEERFLOW_SRC）
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 462 passed, 12 skipped（5 个需 Postgres，7 个需 DEERFLOW_SRC）
 make k8s-image-test                                      # 含 Langfuse 清单与 Secret 保留单测，不连集群
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
@@ -362,7 +362,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    (c) 同一会话里 run 暂停时，新消息会带 `after_run_id` 排在它后面（上游不会拦同线程的新 run，会悄悄丢掉暂停），所以"点之前再发一句话"会等到点完才处理。
    (d) 中间件版本必须与控制面配套：旧中间件不带 `capabilities`，控制面会自动按路径 A 处理，不会出错，只是没有暂停。
    (e) 真实 Gateway E2E（`make gateway-confirm-e2e DEERFLOW_SRC=<上游 checkout>`）借用上游 `tests/test_hitl_approval_api.py` 的夹具，
-   升级上游版本后先跑它：夹具改名或 interrupt 契约变了会在这里先红。上游 checkout 里要 `uv sync` 并 `uv pip install -e` 本仓库的 `platform-middlewares`。
+   升级上游版本后先跑它：夹具改名或 interrupt 契约变了会在这里先红。上游 checkout 里先 `uv sync`。若网关报找不到 `platform_middlewares`，从本仓库根目录用 `PYTHONPATH="$PWD/extensions/platform-middlewares" make gateway-confirm-e2e DEERFLOW_SRC=/path/to/deer-flow`。
    (f) 多副本 Gateway 的 resume 没验证过：恢复请求必须到达能读到该线程检查点的 Gateway——**验证通过后再考虑把默认改回 `resume`**。
    (g) 按 Agent 打开路径 B：设 `confirmation.mode: resume`；全局打开：`PLATFORM_CONFIRMATION_DEFAULT_MODE=resume`。
 
@@ -470,7 +470,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 448 passed, 12 skipped
+- [ ] `pytest -q` 462 passed, 12 skipped
 - [ ] `make k8s-image-test` 通过
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`

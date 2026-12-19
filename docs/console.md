@@ -35,9 +35,11 @@
 | --- | --- |
 | 顶部汇总条 | Agent 总数、已发布数、本租户 token、可用模型数 |
 | 卡片列表 | 每个 Agent 的名字、模型、状态（`PUBLISHED` / `DRAFT` / `ARCHIVED`）与最后修改时间 |
-| 右上「创建 Agent」 | 走四步向导：选模型 → 写提示词 → 挂能力 → 确认，确认后直接发布 |
+| 右上「创建 Agent」 | 走四步向导：选框架和模型 → 写提示词 → 挂能力 → 确认，确认后直接发布 |
 
-点开一张卡片是 Agent 抽屉：
+默认框架为 DeerFlow。管理员启用[独立执行进程](native-runtime.md)后，创建向导还会提供 DSH 或 Pi。独立框架只展示该租户允许的模型及只读工具环境，对话后显示模型和工具实际调用次数。
+
+下图展示 DeerFlow 的 Agent 抽屉。
 
 ![Agent 抽屉](screenshots/console-agent-drawer.png)
 
