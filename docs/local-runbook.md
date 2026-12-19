@@ -126,6 +126,7 @@ docker compose up -d --force-recreate deerflow-gateway
 ```
 
 K8s / OrbStack：`make k8s-up` 会 apply `deploy/k8s/38-langfuse.yaml`。
+web / worker 清单里有 `HOSTNAME=0.0.0.0`；缺了它进程只绑 Pod 名，探针失败。
 `scripts/k8s-secrets.sh` 写入 `platform-secrets` 的 `langfuse-public-key` /
 `langfuse-secret-key`，以及 `langfuse-secrets` 里的基础设施密钥。环境变量未设置
 时保留现场值。打开 UI：

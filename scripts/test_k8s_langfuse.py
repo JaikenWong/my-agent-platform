@@ -81,6 +81,19 @@ class LangfuseManifestTest(unittest.TestCase):
         for name in ("langfuse-postgres", "langfuse-clickhouse", "langfuse-minio"):
             self.assertEqual(deployments[name]["spec"]["strategy"]["type"], "Recreate")
 
+    def test_web_and_worker_bind_all_interfaces(self):
+        deployments = {
+            doc["metadata"]["name"]: doc
+            for doc in load_docs(LANGFUSE_MANIFEST)
+            if doc.get("kind") == "Deployment"
+        }
+        for name in ("langfuse-web", "langfuse-worker"):
+            env = {
+                item["name"]: item
+                for item in deployments[name]["spec"]["template"]["spec"]["containers"][0]["env"]
+            }
+            self.assertEqual(env["HOSTNAME"]["value"], "0.0.0.0", name)
+
     def test_langfuse_pods_stay_out_of_the_mesh(self):
         for doc in load_docs(LANGFUSE_MANIFEST):
             if doc.get("kind") != "Deployment":
@@ -171,6 +184,8 @@ class ComposeLangfuseTest(unittest.TestCase):
         self.assertIn("@sha256:", services["langfuse-minio"]["image"])
         for name, service in services.items():
             self.assertEqual(service["profiles"], ["langfuse"], name)
+        self.assertEqual(services["langfuse-worker"]["environment"]["HOSTNAME"], "0.0.0.0")
+        self.assertEqual(services["langfuse-web"]["environment"]["HOSTNAME"], "0.0.0.0")
 
     def test_gateway_compose_reads_langfuse_env_from_the_host(self):
         payload = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))

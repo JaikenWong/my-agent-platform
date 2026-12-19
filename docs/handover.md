@@ -411,6 +411,8 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
     Langfuse Pod 不注入 sidecar，和 Loki 一样。UI 用
     `kubectl port-forward -n agent-platform svc/langfuse-web 13000:3000`，
     不要嵌进控制台。ClickHouse / Postgres / MinIO 的 RWO 卷走 Recreate。
+    web / worker 必须设 `HOSTNAME=0.0.0.0`：Kubernetes 会把 `HOSTNAME`
+    写成 Pod 名，进程只绑那个名字，kubelet 探 Pod IP 会 connection refused。
 
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 

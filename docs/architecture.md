@@ -955,7 +955,7 @@ Loki 日志和告警看板继续独立存在。
 
 | 项 | MVP 约定 |
 | --- | --- |
-| 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死 |
+| 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死。web / worker 设 `HOSTNAME=0.0.0.0`，否则进程只绑容器主机名 |
 | 数据 | Postgres + ClickHouse + Redis + MinIO，都在本部署内 |
 | 项目 | 全局部署共用一个 Langfuse project。租户靠 DeerFlow user id 前缀区分（平台映射为 `tenant:user`） |
 | 谁来看 | 平台运维打开 Langfuse UI。不 iframe、不嵌进控制台 |
