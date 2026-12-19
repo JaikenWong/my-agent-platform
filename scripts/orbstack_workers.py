@@ -129,6 +129,12 @@ def run(args, folder):
                     time.sleep(1)
                 else:
                     raise TimeoutError("Local model was not ready in 120 seconds")
+            if args.model == "gpt-oss-20b":
+                link = folder / "gpt-oss-20b.sock"
+                alias = Path(tmp) / "active.sock"
+                alias.symlink_to(sock)
+                alias.replace(link)
+                stack.callback(link.unlink, missing_ok=True)
             os.environ["NATIVE_MODEL_SOCKET"] = str(sock)
             script = ROOT / "extensions/native-runtime/worker.py"
             options = [
@@ -142,6 +148,8 @@ def run(args, folder):
         else:
             script = ROOT / "scripts/harness-lab/worker.py"
             options = []
+            if args.local_model:
+                options.extend(["--local-socket", str(CACHE / f"{args.tenant}-native" / "gpt-oss-20b.sock")])
         os.environ["PLATFORM_DATABASE_URL"] = stack.enter_context(database())
         sys.argv = [str(script), "--tenant", args.tenant, *options]
         sys.path.insert(0, str(script.parent))
@@ -163,6 +171,9 @@ def main():
     parser.add_argument("action", choices=["start", "stop", "status", "run"])
     parser.add_argument("kind", choices=["lab", "native"])
     parser.add_argument("--tenant", required=True)
+    parser.add_argument(
+        "--local-model", action="store_true", help="allow lab to use the tenant local GPT-OSS socket"
+    )
     parser.add_argument("--server", type=Path)
     parser.add_argument("--gguf", type=Path)
     parser.add_argument("--model")
@@ -223,6 +234,8 @@ def main():
                 args.model,
             ]
         )
+    if args.local_model and args.kind == "lab":
+        cmd.append("--local-model")
     config = {
         "Label": label,
         "ProgramArguments": cmd,

@@ -46,7 +46,7 @@ async def submit(
     if not runner:
         raise HTTPException(503, "当前租户的评测进程未连接，请先启动 lab worker。")
     if not plan.supported(runner):
-        raise HTTPException(409, "评测进程没有提供所选框架或环境，请刷新后重新选择。")
+        raise HTTPException(409, "评测进程没有提供所选模型、框架或环境，请刷新后重新选择。")
     if await session.scalar(select(LabJob.id).where(LabJob.tenant_id == tenant, LabJob.status.in_(lab.ACTIVE))):
         raise HTTPException(409, "当前租户已有评测任务，请等它结束或先取消。")
     job = LabJob(tenant_id=tenant, actor=principal.user_id, plan=plan.model_dump())

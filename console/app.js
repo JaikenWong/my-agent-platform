@@ -1472,7 +1472,7 @@ $("reload").onclick = async () => {
   $("reload").disabled = true;
   try {
     if (state.view === "traces") return await showObservations(!$("lf-view").hidden);
-    if (state.view === "lab") { labReport = modelReport = null; return await loadLab(); }
+    if (state.view === "lab") { labReport = modelReport = null; snapshotPath ||= "/lab-local.json"; return await loadLab(); }
     await Promise.all([loadCatalogs(),loadAgents()]);
     switchView(state.view);
   } finally { $("reload").disabled = false; }

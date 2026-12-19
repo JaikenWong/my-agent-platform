@@ -15,6 +15,7 @@ IMAGE = "python:3.12-slim-bookworm"
 WORKLOAD = """
 import json, pathlib, sys
 file = pathlib.Path("orders.json")
+print("ready", flush=True)
 for line in sys.stdin:
     exists = file.exists()
     if not exists:
@@ -65,6 +66,11 @@ def worker(name, config, *, text_stats=False):
         with subprocess.Popen([*cmd, "-I", "-S", "-u", "-c", TEXT_STATS if text_stats else WORKLOAD], cwd=root, env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             try:
+                if not text_stats:
+                    with selectors.DefaultSelector() as selector:
+                        selector.register(process.stdout, selectors.EVENT_READ)
+                        if not selector.select(timeout=15) or process.stdout.readline().strip() != b"ready":
+                            raise RuntimeError("sandbox did not reach the order loop")
                 yield process
             finally:
                 process.stdin.close()

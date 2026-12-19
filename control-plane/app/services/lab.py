@@ -21,6 +21,7 @@ class Plan(BaseModel):
 
     harnesses: list[Literal["deerflow", "dsh", "pi"]] = Field(min_length=1, max_length=3)
     sandboxes: list[Literal["local", "seatbelt", "docker"]] = Field(min_length=1, max_length=3)
+    model: Literal["replay", "gpt-oss-20b"] = "replay"
     case: Literal["lookup", "missing", "clarify", "deny"]
     repeat: int = Field(default=1, ge=1, le=3)
 
@@ -39,6 +40,8 @@ class Plan(BaseModel):
                     yield harness, box, self.case
 
     def supported(self, runner: LabRunner) -> bool:
+        if self.model != "replay" and runner.targets.get("local_model") != self.model:
+            return False
         return set(self.harnesses) <= set(runner.targets["harnesses"]) and set(self.sandboxes) <= set(
             runner.targets["sandboxes"]
         )
@@ -69,17 +72,23 @@ class LeaseLost(Exception):
     pass
 
 
-async def tick(session, tenant_id, token, *, job_id=None, result=None) -> LabJob | None:
+async def tick(session, tenant_id, token, *, job_id=None, result=None, targets=None) -> LabJob | None:
     """Renew, claim or append a result atomically. Never hold a lock during execution."""
     runner = await online(session, tenant_id, lock=True)
     if not runner or runner.token != token:
         raise LeaseLost
     now = await session.scalar(select(func.now()))
     runner.expires_at = now + LEASE
+    if targets is not None:
+        runner.targets = targets
     stmt = select(LabJob).where(LabJob.tenant_id == tenant_id).with_for_update()
     if job_id is None:
         job = await session.scalar(stmt.where(LabJob.status == "queued").order_by(LabJob.created_at).limit(1))
         if job:
+            if not Plan.model_validate(job.plan).supported(runner):
+                job.status = "interrupted"
+                job.finished_at = now
+                return None
             job.status = "running"
         return job
     job = await session.scalar(stmt.where(LabJob.id == job_id, LabJob.status == "running"))
@@ -104,7 +113,7 @@ def record(job: LabJob, *, connected: bool, detail: bool = False) -> dict:
     data = {
         "id": str(job.id),
         "actor": job.actor,
-        "plan": job.plan,
+        "plan": plan.model_dump(),
         "status": state,
         "created_at": job.created_at,
         "finished_at": job.finished_at,
@@ -113,5 +122,7 @@ def record(job: LabJob, *, connected: bool, detail: bool = False) -> dict:
         "passed": sum(1 for t in job.trials if t["passed"]),
     }
     if detail:
-        data["report"] = {"schema": 2, "model": "replay", "time": job.created_at, "trials": job.trials}
+        data["report"] = {"schema": 2, "model": plan.model, "time": job.created_at, "trials": job.trials}
+        if plan.model == "gpt-oss-20b":
+            data["report"]["billing"] = "local"
     return data

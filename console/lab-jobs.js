@@ -6,6 +6,7 @@ const jobActive = job => ["queued","running"].includes(job.status);
 let pollTimer, jobRequest = 0;
 
 function unsupportedPlan(plan,targets) {
+  if (plan.model === "gpt-oss-20b" && targets.local_model !== plan.model) return "租户本机模型未连接，请改用离线回放或联系管理员。";
   const missing = [
     ...plan.harnesses.filter(h=>!targets.harnesses.includes(h)).map(h=>harnessNames[h]),
     ...plan.sandboxes.filter(b=>!targets.sandboxes.includes(b)).map(b=>sandboxNames[b]),
@@ -42,12 +43,12 @@ async function loadJobs() {
     const {targets,can_write,jobs} = await api("GET",jobsPath);
     if (!current()) return;
     const panel = el("section","lab-panel jobs-panel"), head = el("div","lab-toolbar");
-    head.append(el("h2","","离线回放"),el("span","badge "+(targets?"ok":"mute"),targets?"进程在线":"未连接"),
+    head.append(el("h2","","评测任务"),el("span","badge "+(targets?"ok":"mute"),targets?"进程在线":"未连接"),
       el("span","spacer"),el("span","hint","本租户最近 30 项"));
     const hint = targets ? targets.harnesses.map(h=>harnessNames[h]).join("、")+"  ×  "+
       targets.sandboxes.map(b=>sandboxNames[b]).join("、") :
       "请在评测机为此租户启动 worker。仍可查看历史或使用本机命令。";
-    panel.append(head,el("p","hint",hint));
+    panel.append(head,el("p","hint",hint+(targets?.local_model?" · 本机模型 "+targets.local_model:"")));
     if (!jobs.length) panel.append(el("p","job-empty","暂无回放记录，点击「配置评测」选择框架和环境。"));
     for (const job of jobs) {
       const card = el("div","job-line"), info = el("div","job-info");
@@ -56,7 +57,7 @@ async function loadJobs() {
       const color = job.status==="succeeded" ? "ok" : jobActive(job) ? "draft" :
         job.status==="cancelled" ? "mute" : "err";
       label.append(el("b","",caseNames[plan.case]), el("span","badge "+color,jobNames[job.status]));
-      const summary = plan.harnesses.map(h=>harnessNames[h]).join("、")+" × "+
+      const summary = (plan.model==="gpt-oss-20b"?"GPT-OSS 20B 实测 · ":"离线回放 · ")+plan.harnesses.map(h=>harnessNames[h]).join("、")+" × "+
         plan.sandboxes.map(b=>sandboxNames[b]).join("、")+" · 每组 "+plan.repeat+" 次";
       info.append(label,el("p","job-config",summary),el("p","hint",jobTime(job)+" · "+job.actor+" · "+job.id.slice(0,8)));
       if (job.status==="interrupted") info.append(el("p","hint","评测进程已断开，已完成的结果保留。"));
@@ -108,7 +109,7 @@ async function viewJob(job,jobs) {
     el("b","",caseNames[job.plan.case]+" · "+job.id.slice(0,8)),
     el("span","hint",jobNames[detail.status]+" · 已完成 "+detail.completed+" / "+detail.total),
     el("span","spacer"));
-  const others = jobs.filter(j=>j.id!==job.id && j.completed && j.plan.case===job.plan.case);
+  const others = jobs.filter(j=>j.id!==job.id && j.completed && j.plan.case===job.plan.case && j.plan.model===job.plan.model);
   const delta = el("section","lab-panel");
   delta.hidden = true;
   if (others.length) {

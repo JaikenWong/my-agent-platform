@@ -744,3 +744,22 @@ td:first-child {font-weight:550}
   #trace-pager .btn {font-size:12px;padding:0 6px}
   #trace-pager .hint {max-width:38%}
 }
+
+/* Compare one task and tool environment across execution frameworks. */
+.round-question {font-size:14px;color:var(--text);margin:18px 0 12px}
+.round-wrap {overflow-x:auto;margin-bottom:14px}
+.round-table {width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.round-table :is(td,th) {padding:11px 14px;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:13px;border-bottom:1px solid var(--border)}
+.round-table th {color:var(--text-2);font-weight:500;background:white}
+.round-table th:first-child {width:155px}
+.round-table tr:first-child th {background:#f5f6fb;color:var(--text);font-weight:600}
+.round-table strong {color:var(--primary)}
+.plan-live select {display:block;margin-top:6px}
+@media(max-width:860px) {
+  .round-table {min-width:640px;display:table}
+  .round-table tbody {display:table-row-group}
+  .round-table tr {display:table-row}
+  .round-table td::before {content:none}
+  .round-table :is(th,td) {display:table-cell}
+  .round-table th:first-child {width:114px;position:sticky;left:0}
+}

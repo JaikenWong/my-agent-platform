@@ -148,3 +148,22 @@ def test_mesh_allows_lab_for_console():
     policy = (Path(__file__).parents[2] / "deploy/istio/20-authorization-policy.yaml").read_text()
     console = policy.split("/sa/platform-console", 1)[1].split("- from:", 1)[0]
     assert f'"{PATH}"' in console and f'"{PATH}/*"' in console
+
+
+async def test_local_model_opt_in_and_loss_never_downgrades_to_replay(api):
+    client, _, factory, tenant, token = api
+    plan = {**PLAN, "model": "gpt-oss-20b"}
+    assert (await client.post(PATH, json={**PLAN, "model": "deepseek-flash"})).status_code == 422
+    assert (await client.post(PATH, json=plan)).status_code == 409
+    local = {**TARGETS, "local_model": plan["model"]}
+    async with factory.begin() as session:
+        await lab.tick(session, tenant, token, targets=local)
+    response = await client.post(PATH, json=plan)
+    assert response.status_code == 202
+    async with factory.begin() as session:
+        assert await lab.tick(session, tenant, token, targets=TARGETS) is None
+    handle = PATH + "/" + response.json()["id"]
+    record = (await client.get(handle)).json()
+    assert record["status"] == "interrupted"
+    assert record["report"]["model"] == "gpt-oss-20b"
+    assert record["completed"] == 0

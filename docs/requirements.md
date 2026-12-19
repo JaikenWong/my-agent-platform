@@ -218,8 +218,8 @@ flowchart TD
 | 编号 | 需求 | 验收方式 | 状态 |
 | --- | --- | --- | --- |
 | R-10.1 | 同一套离线用例检查不同执行框架的上下文与工具结果 | `make harness-test`，逐次比较实际模型输入、回复与工具实参 | 已完成（DeerFlow、DSH、Pi 本地核心） |
-| R-10.2 | 同模型、同任务、同工具权限对比真实表现，保留可复核的用量与质量结果 | [评测方案](harness-lab.md) · [实测报告](../console/lab-model.json)，3 个框架 × 3 种工具环境，检查实参、工具结果回传和最终答案 | 部分（单一合成查询每组 1 次，9/9 通过。多任务重复实测与费用核算待做） |
-| R-10.3 | 工作室可选择已授权 Harness 并查看对比结果 | [独立执行进程](native-runtime.md) · `test_native.py`。保留既有会话，私有 Agent 绑定框架，逐轮记录版本、工具环境和用量 | 部分（DSH / Pi × 关闭工具、Seatbelt、Docker 本地模拟模型联调通过。工作室并排对比和线上验收待做） |
+| R-10.2 | 同模型、同任务、同工具权限对比真实表现，保留可复核的用量与质量结果 | [评测方案](harness-lab.md) · [实测报告](../console/lab-model.json)，3 个框架 × 3 种工具环境，检查实参、工具结果回传和最终答案 | 部分（[本机四任务各两轮](../console/lab-local.json) 72/72，DeepSeek 单任务 9/9。已有首字、缓存和环境启动数据，外部费用缺少账单依据） |
+| R-10.3 | 工作室可选择已授权 Harness 并查看对比结果 | [独立执行进程](native-runtime.md) · `test_native.py`。保留既有会话，私有 Agent 绑定框架，逐轮记录版本、工具环境和用量 | 部分（DSH / Pi × 关闭工具、Seatbelt、Docker 本地模拟模型联调通过。OrbStack 本机模型 DSH + Docker、Pi + Seatbelt 两轮私有对话通过，工作室并排入口待做） |
 | R-10.4 | 比较新建和复用环境，验证每个框架都能收到工具结果 | `make sandbox-test`，对比本机基线、macOS Seatbelt、Docker runc | 已完成（合成查询） |
 | R-10.5 | 评测中心查看快照和导入本机报告 | `/#lab` 配置组合并生成本机复跑命令，查看模型实测、耗时与用量，导入 schema 1 / 2 | 已完成 |
 | R-10.6 | 租户在线发起离线回放，进度持久化，支持取消、下载和历史对比 | `/#lab/jobs`，`/platform/v1/lab/jobs`，`test_lab.py` 和 `test_lab_postgres.py`。OrbStack 控制台两轮各 9/9，已验证取消和历史对比。隔离库 8 个并发提交仅 1 个入队 | 已完成（需要为租户启动独立评测进程，仅限合成任务） |

@@ -108,7 +108,13 @@
               <label>任务<select id="plan-case"></select></label>
               <label>每组次数<select id="plan-repeat"><option>1</option><option>2</option><option>3</option></select></label>
             </div>
-            <label class="plan-live"><input id="plan-live" type="checkbox">使用 DeepSeek 真实模型（可能计费）</label>
+            <label class="plan-live">评测方式
+              <select id="plan-source">
+                <option value="replay">离线回放 · 固定回复</option>
+                <option value="gpt-oss-20b">本机实测 · GPT-OSS 20B</option>
+                <option value="deepseek-flash">DeepSeek · 仅生成命令，可能计费</option>
+              </select>
+            </label>
             <p id="plan-size" aria-live="polite"></p>
             <details id="plan-local">
               <summary>本机命令与报告导入</summary>

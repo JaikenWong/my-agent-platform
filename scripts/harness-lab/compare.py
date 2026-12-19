@@ -76,6 +76,7 @@ class Trial:
         self.calls, self.usage, self.lookups = [], [], []
         self.pending = self.finished = False
         self.final_text = None
+        self.start = monotonic()
         self.metrics = {"case": case, "sandbox": backend, "passed": False, "model_calls": 0,
                         "tool_calls": 0, "model_ms": 0, "tool_ms": None,
                         "input_tokens": None, "output_tokens": None}
@@ -93,10 +94,15 @@ class Trial:
             try:
                 response = self.provider(self.messages)
                 self.usage[-1] = response.get("usage") or {}
+                if (first := response.get("first_text")) is not None:
+                    self.metrics.setdefault("first_text_ms", round((first - self.start) * 1000, 2))
             finally:
                 self.metrics["model_ms"] = round(self.metrics["model_ms"] + now_ms(before), 2)
                 self.metrics["input_tokens"] = tokens(self.usage, "prompt_tokens")
                 self.metrics["output_tokens"] = tokens(self.usage, "completion_tokens")
+                self.metrics["cached_tokens"] = tokens([
+                    u.get("prompt_tokens_details") or {"cached_tokens": u.get("prompt_cache_hit_tokens")}
+                    for u in self.usage], "cached_tokens")
             choice = response["choices"][0]
             message = choice["message"]
             calls = message.get("tool_calls") or []
@@ -124,6 +130,7 @@ class Trial:
         self.metrics["tool_calls"] += 1
         before = monotonic()
         with sandbox.worker(self.backend, self.config) as child:
+            self.metrics["sandbox_ms"] = now_ms(before)
             value = sandbox.lookup(child, code, False)
             self.metrics["tool_ms"] = now_ms(before)
         self.history = [self.message, value]
@@ -180,7 +187,7 @@ def evaluate(harness, backend, case, provider):
     try:
         row["build"], args = run.command(harness)
         row["environment"] = trial.config = sandbox.prepare(backend)
-        start = monotonic()
+        start = trial.start = monotonic()
         trial.drive(args)
         row["passed"] = True
     except Failure as exc:
@@ -190,6 +197,8 @@ def evaluate(harness, backend, case, provider):
     except (AttributeError, TypeError, ValueError, KeyError, IndexError):
         row["error"] = "invalid_response"
     row["elapsed_ms"] = now_ms(start)
+    row["answer"] = trial.final_text[:200] if trial.final_text is not None else None
+    row["lookup"] = trial.lookups[0] if trial.lookups else None
     return row
 
 
@@ -199,7 +208,9 @@ def main():
     parser.add_argument("--sandbox", action="append", choices=sandbox.BACKENDS)
     parser.add_argument("--case", action="append", choices=TASKS)
     parser.add_argument("--repeat", type=int, choices=range(1, 4), default=1)
-    parser.add_argument("--live", action="store_true", help="use DeepSeek, up to 18 paid requests")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--local-socket", type=Path, help="stream local GPT-OSS via a private Unix socket")
+    source.add_argument("--live", action="store_true", help="use DeepSeek, up to 18 paid requests")
     parser.add_argument("--export", type=Path, required=True)
     args = parser.parse_args()
     loops = list(dict.fromkeys(args.only or run.HARNESSES))
@@ -217,6 +228,21 @@ def main():
     report = {"schema": 2, "time": datetime.now(timezone.utc).isoformat(),
               "model": MODEL if args.live else "replay", "trials": []}
     provider = (lambda messages: complete(key, messages)) if args.live else None
+    if args.local_socket:
+        if not args.local_socket.is_socket():
+            parser.error("expected the native local model socket")
+        import httpx
+        import local_model
+
+        with httpx.Client(transport=httpx.HTTPTransport(uds=str(args.local_socket)), timeout=40) as client:
+            models = client.get("http://localhost/v1/models").raise_for_status().json()["data"]
+        if len(models) != 1 or models[0]["id"] != "gpt-oss-20b":
+            parser.error("expected the configured local gpt-oss-20b server")
+        report.update(model="gpt-oss-20b", billing="local")
+
+        def provider(messages):
+            return local_model.complete(args.local_socket, report["model"], messages, TOOL, Failure)
+
     for harness, backend, case in plan:
         row = evaluate(harness, backend, case, provider)
         report["trials"].append(row)
