@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
 from app.security import PlatformPrincipal, require_permission
-from app.services import budget
+from app.services import budget, usage_report
 from app.services.tenants import resolve_tenant_id
 
 router = APIRouter(prefix="/platform/v1", tags=["usage"])
@@ -71,3 +73,14 @@ async def list_reservations(
         }
         for row in rows
     ]
+
+
+@router.get("/usage/breakdown")
+async def get_breakdown(
+    principal: Annotated[PlatformPrincipal, Depends(require_permission("usage:read"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    """Return tenant snapshot totals without exposing other users' private agents."""
+    tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
+    report = await usage_report.breakdown(session, tenant_id, principal.deerflow_user_id)
+    return {"tenant": principal.tenant_slug, **report}

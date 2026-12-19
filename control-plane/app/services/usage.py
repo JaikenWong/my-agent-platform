@@ -48,7 +48,7 @@ async def fetch_thread_usage(client, thread_id: str | None) -> ThreadUsage | Non
     return ThreadUsage(
         input_tokens=int(usage.get("total_input_tokens") or 0),
         output_tokens=int(usage.get("total_output_tokens") or 0),
-        model=next(iter(by_model), None),
+        model=next(iter(by_model)) if isinstance(by_model, dict) and len(by_model) == 1 else None,
     )
 
 
@@ -73,6 +73,7 @@ async def record_thread_usage(
     input_tokens: int,
     output_tokens: int,
     model: str | None,
+    cost: float | None = None,
     commit: bool = True,
 ) -> None:
     """Upsert the cumulative usage snapshot for one thread.
@@ -87,6 +88,7 @@ async def record_thread_usage(
         existing.input_tokens = input_tokens
         existing.output_tokens = output_tokens
         existing.model = model
+        existing.cost = cost
         existing.agent_id = agent_id
         if commit:
             await session.commit()
@@ -98,6 +100,7 @@ async def record_thread_usage(
             agent_id=agent_id,
             run_id=thread_id,
             model=model,
+            cost=cost,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
         )

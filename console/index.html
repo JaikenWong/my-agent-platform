@@ -217,6 +217,18 @@
           <button class="btn" id="reload-alerts">刷新</button>
         </div>
         <div class="stat-strip" id="alerts-stats"></div>
+        <section class="panel usage-panel" aria-label="用量与费用">
+          <div class="usage-heading">
+            <div><h2>用量与费用</h2><div id="usage-summary" class="hint" aria-live="polite"></div></div>
+            <div class="tabs" id="usage-tabs" aria-label="用量分组">
+              <button data-axis="agent" aria-pressed="true">Agent</button>
+              <button data-axis="model" aria-pressed="false">模型</button>
+              <button data-axis="harness" aria-pressed="false">框架</button>
+            </div>
+          </div>
+          <div id="usage-rows" class="table-wrap"></div>
+          <p class="hint">按首次入账时间统计。DeerFlow 按会话累计，独立框架按轮记录。预算另计未能确认用量时扣留的额度和在途预留。本机推理的外部 API 费用为 0，未提供账单的费用未知。</p>
+        </section>
         <h3 class="board-title">告警规则</h3>
         <div class="panel-grid" id="alerts-rules"></div>
         <h3 class="board-title">run 结果（按时间）</h3>
@@ -313,6 +325,7 @@
 <script src="/traces.js"></script>
 <script src="/langfuse.js"></script>
 <script src="/versions.js"></script>
+<script src="/usage.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

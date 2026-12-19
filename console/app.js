@@ -164,7 +164,7 @@ const VIEW_META = {
   skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
-  alerts: ["告警看板", "预算、run 失败、飞书确认与租约过期的告警规则和看板"],
+  alerts: ["告警看板", "查看用量、费用、预算和运行告警"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
   logs: ["日志", "独立于调用链的日志通道"],
 };
@@ -1237,6 +1237,7 @@ function renderAlertSide(board) {
 }
 
 async function loadAlerts() {
+  loadUsage();
   let board = null;
   try {
     board = await api("GET", "/platform/v1/alerts/dashboard");

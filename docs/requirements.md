@@ -214,6 +214,7 @@ flowchart TD
 | R-9.8 | 发布以成功回执为准 | `make k8s-up` 把本地镜像改写成 `k8s-build` 的版本 tag 再 apply + `make k8s-verify` 的矩阵 | 已完成 |
 | R-9.9 | 目录同步带消费证据（下发成功 ≠ 已生效） | `GET /catalog/verify` 读回三个目录逐条比对（missing / enabled_mismatch / model_mismatch / unexpected）；`POST /catalog/sync?verify=true` 一次调用同时给结论。集群实测：干净时 `verified: true`，注入不一致后报 `enabled_mismatch` | 已完成 |
 | R-9.10 | 追踪与日志是两条独立链路 | 追踪在 Postgres；日志一行一个 JSON 对象进 Loki（Compose 与 K8s 两套采集拓扑），`GET /logs` 按租户过滤。集群实测 `{service="platform-control-plane"}` 命中，标签含 level / logger | 已完成 |
+| R-9.11 | 按租户、Agent、模型、框架核对用量与费用 | 告警看板、`GET /usage/breakdown`，沿用 `usage:read`。见 `test_usage_report.py`、`test_budget_postgres.py`，独立连接读取同一账本 | 已实现快照汇总，未接供应商账单，缺失费用显示未知 |
 
 ### R-10 多 Harness 评测
 
