@@ -1,3 +1,4 @@
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -13,6 +14,7 @@ from app.routers import runs as run_api
 from app.security import PlatformPrincipal, get_principal
 from app.services import alerts, runs
 from app.services.tenants import resolve_tenant_id
+from app.workers import runner
 
 ROOT = "/platform/v1/agents/example/a2a"
 CARD = ROOT + "/.well-known/agent-card.json"
@@ -123,9 +125,22 @@ async def test_claimed_cannot_be_canceled_and_result_is_readable(client, ledger_
         row.status = runs.RUNNING
         await db.commit()
         assert (await http.post(path + ":cancel")).status_code == 409
-        row.status = runs.SUCCEEDED
-        row.reply = "测试回复"
-        await db.commit()
+        gateway = AsyncMock()
+        gateway.create_thread.return_value = {"thread_id": "a2a-thread"}
+        gateway.create_run.return_value = {"run_id": "a2a-downstream"}
+        gateway.get_run.return_value = {"run_id": "a2a-downstream", "status": "success"}
+        gateway.get_thread.return_value = {
+            "thread_id": "a2a-thread",
+            "status": "idle",
+            "interrupts": {},
+            "values": {"messages": [{"type": "ai", "content": "测试回复"}]},
+        }
+        gateway.get_thread_token_usage.return_value = {"total_input_tokens": 10, "total_output_tokens": 5}
+        await runner.execute_run(db, row, client_factory=lambda _: gateway, poll_interval=0.001)
+        assert row.thread_id == "a2a-thread" and row.deerflow_run_id == "a2a-downstream"
+        assert row.status == runs.SUCCEEDED
+        assert (await db.scalars(select(BudgetReservation))).one().charged_tokens == 15
+        gateway.create_run.assert_awaited_once()
     result = (await http.get(path)).json()
     assert result["artifacts"][0]["parts"] == [{"text": "测试回复"}]
     payload = message()

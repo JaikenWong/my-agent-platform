@@ -58,7 +58,7 @@ sequenceDiagram
 | `platform-console` | 无构建步骤的单页应用（规划中迁 Next.js） | Agent 创建器、模型目录、发布、对话 | 是 |
 | `platform-control-plane` | FastAPI + Postgres | 租户/RBAC、Agent 注册表、目录、配置下发、配额计量、审计 | 是 |
 | `deerflow-gateway` | 原生 DeerFlow | Agent 定义 CRUD、执行运行时、沙箱、记忆、子 Agent | **否，直接复用** |
-| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 规划中（知识库的平台侧与 **Channel 适配层**已在控制面实现） |
+| `platform-adapters` | FastAPI | 知识库接入、A2A 适配、Channel 桥接 | 独立服务规划中。知识库目录、Channel 与 A2A 单轮文本适配已在控制面实现 |
 | `platform-middlewares` | DeerFlow AgentMiddleware | 租户守卫、配额熔断、工具二次确认、审计埋点 | 是（以插件注入） |
 
 控制台的六个视图（工作室 / 渠道 / 可观测性 / 知识库 / 模型 / MCP / Skill）、
