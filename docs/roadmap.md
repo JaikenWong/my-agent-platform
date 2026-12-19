@@ -72,7 +72,8 @@
 - [x] Channel：**平台侧已完成** —— 可插拔适配层（飞书）、验真（签名 / Verification Token /
   解密）、绑定路由、事件去重、平台对话与回包、控制台「渠道」页。
   设计取舍见 [adr/0007](adr/0007-channel-adapter-layer.md)
-- [ ] A2A：`platform-adapters/a2a`，A2A Task <-> thread/run 映射
+- [x] A2A 单轮任务到 thread/run 的映射、能力发现、幂等和排队取消。
+- [ ] A2A 独立适配服务、流式推送与服务身份。
 
 ## P5 — 执行面与发布的一致性
 

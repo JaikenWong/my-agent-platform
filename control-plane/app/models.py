@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -362,6 +362,8 @@ class PlatformRun(Base):
     __table_args__ = (
         Index("ix_runs_tenant_created", "tenant_id", "created_at"),
         Index("ix_runs_status_created", "status", "created_at"),
+        Index("uq_a2a_message", "tenant_id", "agent_id", "deerflow_user_id", "a2a_message_id", unique=True,
+              postgresql_where=text("a2a_message_id IS NOT NULL")),
         {"schema": SCHEMA},
     )
 
@@ -378,6 +380,7 @@ class PlatformRun(Base):
     reply: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     trace_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    a2a_message_id: Mapped[str | None] = mapped_column(String(128))
     native_target: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     # Where the answer has to go back to, when the run came from a channel.
     channel_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.logs import event
-from app.models import Agent, PlatformRun, PlatformRunEvent
+from app.models import Agent, AuditLog, PlatformRun, PlatformRunEvent
 from app.services import budget
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,9 @@ INTERRUPTED = "interrupted"
 # Waiting for a person; holds no lease. Not terminal and not claimable.
 PAUSED = "paused"
 
-TERMINAL = frozenset({SUCCEEDED, FAILED, INTERRUPTED})
+CANCELED = "canceled"
+EXECUTED = frozenset({SUCCEEDED, FAILED, INTERRUPTED})
+TERMINAL = EXECUTED | {CANCELED}
 
 # The step names are the ones the log lane writes too, so a single query
 # shape finds a step in either lane.
@@ -181,6 +183,7 @@ async def submit(
     thread_id: str | None = None,
     trace_id: str | None = None,
     native_target: dict[str, Any] | None = None,
+    a2a_message_id: str | None = None,
     channel_context: dict[str, Any] | None = None,
     after_run_id: uuid.UUID | None = None,
 ) -> PlatformRun:
@@ -208,6 +211,7 @@ async def submit(
         deerflow_user_id=deerflow_user_id,
         thread_id=thread_id,
         native_target=native_target,
+        a2a_message_id=a2a_message_id,
         status=NATIVE_QUEUED if native_target else QUEUED,
         message=message,
         trace_id=trace_id,
@@ -215,8 +219,13 @@ async def submit(
         after_run_id=after_run_id,
     )
     session.add(run)
-    if native_target:
-        # Do not expose a claimable native run before its first event.
+    if a2a_message_id:
+        session.add(AuditLog(
+            tenant_id=tenant_id, resource_type="a2a_task", resource_id=str(run_id), action="a2a.submit",
+            detail={"actor": deerflow_user_id, "version": agent.version},
+        ))
+    if native_target or a2a_message_id:
+        # Commit the first event and its claimable run together.
         await session.flush()
     else:
         await session.commit()

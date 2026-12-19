@@ -814,6 +814,8 @@ flowchart LR
 
 ### 7.5 A2A
 
+首版[单轮文本接口](a2a.md)已放在控制面的独立路由，复用身份、预算与任务队列。下面为后续独立适配服务的目标。
+
 - A2A（agent-to-agent）需要 Agent 卡片、任务生命周期、推送通知。
 - DeerFlow 侧现成可用的是 OpenAI 兼容的 assistants 兼容层与 run 事件流
   （`contracts/run_event_stream_contract.json`）。

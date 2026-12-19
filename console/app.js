@@ -732,6 +732,35 @@ async function openAgent(name) {
   const items = [...body.children];
   meta.append(el("summary", "", "配置与系统提示词"), ...items.slice(0,-1));
   body.prepend(meta);
+  if (agent.status === "published" && !native && canWriteCatalog()) {
+    const discovery = el("details","drawer-details");
+    discovery.append(el("summary","","A2A 接入 · 单轮文本任务"));
+    const content = el("div","field");
+    discovery.append(content);
+    discovery.ontoggle = async () => {
+      if (!discovery.open) return;
+      content.replaceChildren(el("p","hint","正在核对发布者身份…"));
+      try {
+        const path = "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/a2a/.well-known/agent-card.json";
+        const card = await api("GET",path);
+        const endpoint = card.supportedInterfaces[0];
+        const url = endpoint.url + "/.well-known/agent-card.json";
+        const input = el("input");
+        input.readOnly = true;
+        input.value = url;
+        input.setAttribute("aria-label","A2A 能力卡地址");
+        const copy = el("button","btn sm","复制能力卡地址");
+        copy.onclick = async () => {
+          try { await navigator.clipboard.writeText(url); toast("已复制能力卡地址"); }
+          catch { input.select(); toast("请手动复制选中的地址"); }
+        };
+        const label = card.name + " · v" + card.version + " · " + endpoint.protocolBinding + " " + endpoint.protocolVersion;
+        content.replaceChildren(el("strong","",label),input,copy,
+          el("p","hint","需要发布者的平台身份。向该接口发送任务会调用模型。仅排队中可取消。"));
+      } catch (e) { content.replaceChildren(el("p","hint",e.message)); }
+    };
+    body.append(discovery);
+  }
   const messages = el("div", "messages");
   messages.append(el("div","chat-intro", agent.status === "published" ? "发送消息，开始测试对话" : "发布后可测试对话"));
   messages.id = "chat-messages";
