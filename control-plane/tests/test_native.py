@@ -140,3 +140,19 @@ async def test_private_observation_visibility_and_accounting(setup):
     assert len(await load_spans(db, tenant, viewer=OWNER.deerflow_user_id, kind="model")) == 1
     assert not await load_spans(db, tenant, viewer=OWNER.deerflow_user_id, agent_name="other")
     assert overview(summarise_traces(await load_spans(db, tenant, aggregate=True))) == trace["overview"]
+
+
+async def test_long_turn_renews_lease_and_preserves_reservation(setup):
+    db, agent, tenant, token = setup
+    run = await native.submit(db, agent, OWNER, ChatRequest(message="hello"), "long")
+    await native.claim(db, tenant, token)
+    run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=8)
+    await db.commit()
+    await native.renew(db, tenant, token, run.id)
+    await db.commit()
+    assert run.lease_expires_at.replace(tzinfo=UTC) > datetime.now(UTC) + timedelta(seconds=35)
+    await native.sweep(db)
+    assert run.status == runs.NATIVE_RUNNING
+    assert (await db.scalar(select(BudgetReservation))).state == "reserved"
+    await native.finish(db, tenant, token, run.id, {"usage": [3, 7], "calls": 1, "tools": 0, "reply": "ok"})
+    assert (await db.scalar(select(BudgetReservation))).charged_tokens == 10

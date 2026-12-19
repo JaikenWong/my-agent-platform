@@ -108,3 +108,9 @@ def test_token_budget_is_never_projected() -> None:
     assert "token_budget" not in config
     assert "limits" not in config
     assert "max_tokens" not in config
+
+
+def test_explicit_empty_mcp_and_skills_do_not_inherit():
+    config, _ = project_to_deerflow(_definition(mcp={"installations": []}, skills={"enabled": []}))
+    assert config["mcp_plugins"] == []
+    assert config["skills"] == []

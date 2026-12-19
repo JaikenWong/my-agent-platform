@@ -763,3 +763,8 @@ td:first-child {font-weight:550}
   .round-table :is(th,td) {display:table-cell}
   .round-table th:first-child {width:114px;position:sticky;left:0}
 }
+
+.binding-scope {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.binding-scope label {margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+.binding-scope input {width:15px;height:15px;accent-color:var(--primary)}
+.binding-scope + .pick-list[hidden] {display:none}

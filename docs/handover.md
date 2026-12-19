@@ -18,14 +18,16 @@
 首次接入时控制面 revision 35、控制台 revision 11，上一个版本分别为 34 和 10。网关和 Langfuse 未重新发布。未登录访问 Langfuse API 返回 401，非控制台服务身份被网格拒绝（403）。本机默认 istioctl 1.18 无法解析集群 1.31.4 的代理配置，本次直接读取 Envoy 证书、监听器和上游 TLS 配置复核。
 后续仅更新控制台到 `v20261219-a4dac5b`（revision 13）。已在登录态核对 Langfuse 列表与详情、平台运行明细与汇总，均使用工作室当前展示名。平台调用链可按展示名或内部标识搜索，汇总仍按内部标识区分 Agent。owner / admin 默认进入 Langfuse，member 默认进入平台调用链。`/#traces/platform` 可直接打开请求明细和按操作汇总。每次最多加载 500 条，按当前筛选结果计算失败调用数和 P95。已验证 8080 和 18090 的资源版本、飞书登录态下的默认标签与列表。前端回归测试用 `node --test scripts/test_console_traces.mjs`。
 
+控制面与控制台随后更新至 `v20261219-41d7322`。 acme 在当前 Mac 登录会话中启用 [评测与对话执行机](native-runtime.md)，提供本机 GPT-OSS 模型。控制台从页面提交本机合成查询 9/9 通过，下载并导入后仍为 9/9。
+
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可提交离线回放和比较历史，也可生成本机命令。命令带 `--live` 才调用付费模型。
 回放需要为每个租户启动独立的 `scripts/harness-lab/worker.py --tenant <slug>`，连接控制面数据库。回放 API 已发布。acme 进程已在 OrbStack 接通，浏览器两轮各 9/9，取消和历史对比均验收。
-详见 [harness-lab.md](harness-lab.md)。工作室 DSH 和 Pi 需要另启[独立对话执行进程](native-runtime.md)。临时 PostgreSQL + 模拟模型已验证两种框架和三种工具环境的两轮对话。该进程与评测回放互相独立，默认关闭。本机真实模型已测 DSH + Docker、Pi + Seatbelt 的双轮对话，两者均正确记忆前一轮标记。平台调用链读私有运行记录，Pi 382 Token 对上了预算账本。四个任务各两轮本机实测 72/72，详见[评测中心](harness-lab.md)。工作室并排对比、
+详见 [harness-lab.md](harness-lab.md)。工作室 DSH 和 Pi 需要另启[独立对话执行进程](native-runtime.md)。临时 PostgreSQL + 模拟模型已验证两种框架和三种工具环境的两轮对话。该进程与评测回放互相独立，默认关闭。本机真实模型已测 DSH + Docker、Pi + Seatbelt 的双轮对话，两者均正确记忆前一轮标记。平台调用链读私有运行记录，Pi 382 Token 对上了预算账本。四个任务各两轮本机实测 72/72，详见[评测中心](harness-lab.md)。工作室已增加合成评测入口。
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
-控制面常规测试 464 项，另有 5 个 Postgres 并发用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 20 项，`make harness-test` 12 项，沙箱矩阵 36 项。
+控制面常规测试 466 项，另有 5 个 Postgres 并发用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 20 项，`make harness-test` 12 项，沙箱矩阵 36 项。
 集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 

@@ -218,6 +218,9 @@ function openWizard() {
     sandbox: "gateway",
     model: state.models.length ? state.models[0].name : null,
     name: "",
+    displayName: "",
+    inheritMcp: false,
+    inheritSkills: false,
     desc: "",
     prompt: "",
     mcp: new Set(),
@@ -315,6 +318,7 @@ function buildStepModel(body) {
       wiz.harness = id;
       wiz.sandbox = id === "deerflow" ? "gateway" : "disabled";
       wiz.model = id === "deerflow" ? state.models[0]?.name : native.model;
+      wiz.inheritMcp = wiz.inheritSkills = false;
       wiz.mcp.clear();
       wiz.skills.clear();
       wiz.knowledge.clear();
@@ -351,12 +355,21 @@ function buildStepModel(body) {
 }
 
 function buildStepPrompt(body) {
+  const display = el("input");
+  display.id = "w-display-name";
+  display.maxLength = 100;
+  display.value = state.wizard.displayName;
+  display.placeholder = "例如 渠道机器人";
+  const label = el("label","field");
+  label.append(el("span","","展示名称（选填）"),display);
+  body.append(label);
   const name = el("input");
   name.id = "w-name";
+  name.maxLength = 63;
   name.placeholder = "research-bot";
   name.value = state.wizard.name || "";
   const nameField = el("label", "field");
-  nameField.appendChild(el("span", null, "名称"));
+  nameField.appendChild(el("span", null, "内部标识（小写英文、数字和连字符）"));
   nameField.appendChild(name);
   body.appendChild(nameField);
 
@@ -382,6 +395,32 @@ function buildStepPrompt(body) {
   body.appendChild(el("div", "hint", state.wizard.harness === "deerflow" ? "系统提示词会写成 DeerFlow 的 SOUL.md。" : "系统提示词最多 16000 字，每轮携带最近 8 轮成功对话。"));
 }
 
+function bindingScope(label, list, options, field) {
+  const row = el("div","binding-scope");
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = options[field];
+  const toggle = el("label");
+  toggle.append(input,"继承部署默认");
+  const summary = el("span","hint");
+  function sync() {
+    options[field] = input.checked;
+    list.hidden = input.checked;
+    summary.textContent = input.checked ? "跟随部署" : list.querySelector(".pick.on") ? "仅所选项" : "全部禁用";
+  }
+  input.onchange = sync;
+  sync();
+  row.append(el("strong","",label),summary,toggle);
+  return row;
+}
+
+function applyToolBindings(definition, options, mcp, skills) {
+  if (options.inheritMcp) delete definition.mcp;
+  else definition.mcp = {installations:[...mcp]};
+  if (options.inheritSkills) delete definition.skills;
+  else definition.skills = {enabled:[...skills]};
+}
+
 function buildStepCapabilities(body) {
   const wiz = state.wizard;
   if (wiz.harness !== "deerflow") {
@@ -397,9 +436,9 @@ function buildStepCapabilities(body) {
     body.append(grid, el("div", "hint", "MCP、Skill、知识库和审批仅在 DeerFlow 中可用。"));
     return;
   }
-  body.appendChild(el("div", "hint", "勾选这个 Agent 可以使用的 MCP server 与 Skill。发布时写进 Agent 的白名单；不勾选则继承部署默认。已在中心停用的项不可选。"));
+  body.appendChild(el("div", "hint", "只允许勾选的能力，空列表表示全部禁用。继承部署默认后，未来启用的能力也可能生效。"));
 
-  body.appendChild(el("div", "field", "MCP server"));
+
   const mcpList = el("div", "pick-list");
   mcpList.id = "mcp-picks";
   if (!state.mcp.length) {
@@ -425,9 +464,9 @@ function buildStepCapabilities(body) {
     }
     mcpList.appendChild(pick);
   });
-  body.appendChild(mcpList);
+  body.append(bindingScope("MCP server",mcpList,wiz,"inheritMcp"),mcpList);
 
-  body.appendChild(el("div", "field", "Skill"));
+
   const skillList = el("div", "pick-list");
   skillList.id = "skill-picks";
   if (!state.skills.length) {
@@ -451,7 +490,7 @@ function buildStepCapabilities(body) {
     }
     skillList.appendChild(pick);
   });
-  body.appendChild(skillList);
+  body.append(bindingScope("Skill",skillList,wiz,"inheritSkills"),skillList);
 
   body.appendChild(el("div", "field", "知识库"));
   const kbList = el("div", "pick-list");
@@ -484,15 +523,15 @@ function buildStepCapabilities(body) {
 function buildStepConfirm(body) {
   const rows = [
     ["模型", state.wizard.model || "-"],
-    ["名称", state.wizard.name || "-"],
+    ["名称", state.wizard.displayName || state.wizard.name],
     ["描述", state.wizard.desc || "-"],
-    ["MCP", state.wizard.mcp.size ? Array.from(state.wizard.mcp).join(", ") : "继承部署默认"],
-    ["Skill", state.wizard.skills.size ? Array.from(state.wizard.skills).join(", ") : "继承部署默认"],
+    ["MCP", state.wizard.inheritMcp ? "继承部署默认" : [...state.wizard.mcp].join(", ") || "全部禁用"],
+    ["Skill", state.wizard.inheritSkills ? "继承部署默认" : [...state.wizard.skills].join(", ") || "全部禁用"],
     ["知识库", state.wizard.knowledge.size ? Array.from(state.wizard.knowledge).join(", ") : "不启用检索"],
   ];
   const wiz = state.wizard;
   if (wiz.harness !== "deerflow") rows.splice(3, 3, ["工具环境", runtimeSandboxes[wiz.sandbox]]);
-  rows.unshift(["框架", harnessNames[wiz.harness]]);
+  rows.unshift(["框架", harnessNames[wiz.harness]], ["内部标识",wiz.name]);
   const summary = el("div", "summary");
   rows.forEach(([key, value]) => {
     const row = el("div", "summary-row");
@@ -512,10 +551,13 @@ function wizardNext() {
   }
   if (wiz.step === 1) {
     // The body is rebuilt on every step change, so keep what was typed.
+    wiz.displayName = $("w-display-name").value.trim();
     wiz.name = (($("w-name") || {}).value || "").trim();
     wiz.desc = (($("w-desc") || {}).value || "").trim();
     wiz.prompt = (($("w-prompt") || {}).value || "").trim();
-    if (!wiz.name) { toast("请填写 Agent 名称", true); return; }
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(wiz.name)) {
+      toast("请填写内部标识，使用小写字母或数字开头和结尾，中间可用连字符。",true); return;
+    }
     if (!wiz.prompt) { toast("请填写系统提示词", true); return; }
     wiz.step = 2; renderWizard(); return;
   }
@@ -528,26 +570,21 @@ async function createFromWizard() {
   const definition = {
     schema_version: "1.0",
     name: wiz.name,
-    display_name: wiz.name,
+    display_name: wiz.displayName || wiz.name,
     description: wiz.desc,
     system_prompt: wiz.prompt,
     model: { ref: wiz.model, thinking_enabled: false },
     visibility: "private",
   };
-  // Only send a whitelist when the user made one. An empty list means
-  // "disable everything" to DeerFlow, while an absent field means
-  // "inherit the deployment default".
   if (wiz.harness !== "deerflow") {
     definition.runtime = {harness: wiz.harness, sandbox: wiz.sandbox, memory_enabled: false};
-  }
-  if (wiz.mcp.size) definition.mcp = { installations: Array.from(wiz.mcp) };
-  if (wiz.skills.size) definition.skills = { enabled: Array.from(wiz.skills) };
+  } else applyToolBindings(definition, wiz, wiz.mcp, wiz.skills);
   if (wiz.knowledge.size) definition.knowledge = { bases: Array.from(wiz.knowledge) };
   try {
     const agent = await api("POST", "/platform/v1/agents", definition);
     await api("POST", "/platform/v1/agents/" + agent.name + "/publish");
     closeWizard();
-    toast("已创建并发布: " + agent.name);
+    toast("已创建并发布 " + (agent.definition.display_name || agent.name));
     await loadAgents();
     renderStats();
     openAgent(agent.name);
@@ -598,8 +635,8 @@ async function openAgent(name) {
   const info = [
     ["模型", (def.model && def.model.ref) || "-"],
     ["描述", def.description || "-"],
-    ["白名单 MCP", (def.mcp && def.mcp.installations || []).join(", ") || "继承全部"],
-    ["白名单 Skill", (def.skills && def.skills.enabled || []).join(", ") || "继承全部"],
+    ["白名单 MCP", def.mcp?.installations == null ? "继承部署默认" : def.mcp.installations.join(", ") || "全部禁用"],
+    ["白名单 Skill", def.skills?.enabled == null ? "继承部署默认" : def.skills.enabled.join(", ") || "全部禁用"],
     ["二次确认", describeConfirmation(def.confirmation)],
     ["运行时鉴权", describeAuthz(def.authz)],
   ];
@@ -661,6 +698,15 @@ async function openAgent(name) {
     };
     actions.appendChild(pub);
   }
+  const compare = el("button","btn sm","对比框架");
+  compare.title = "在评测中心运行同一合成任务，不使用当前对话或提示词";
+  compare.onclick = () => {
+    closeDrawer();
+    labTab = "model";
+    switchView("lab");
+    $("lab-plan").click();
+  };
+  actions.appendChild(compare);
   const arch = el("button", "btn sm danger", "归档");
   arch.onclick = async () => {
     if (!confirm("确定归档 " + agent.name + "？归档后将无法发起对话。")) return;
@@ -1543,6 +1589,10 @@ function effectiveBinding(definition) {
 
 function openBindingEditor(agent) {
   const definition = agent.definition || {};
+  const scope = {
+    inheritMcp: definition.mcp?.installations == null,
+    inheritSkills: definition.skills?.enabled == null,
+  };
   const chosenMcp = new Set((definition.mcp && definition.mcp.installations) || []);
   const chosenSkills = new Set((definition.skills && definition.skills.enabled) || []);
   const chosenKnowledge = new Set((definition.knowledge && definition.knowledge.bases) || []);
@@ -1562,7 +1612,6 @@ function openBindingEditor(agent) {
   function renderPicks() {
     body.innerHTML = "";
 
-    body.appendChild(el("div", "field", "MCP server"));
     const mcpList = el("div", "pick-list");
     mcpList.id = "edit-mcp-picks";
     state.mcp.forEach((item) => {
@@ -1584,9 +1633,9 @@ function openBindingEditor(agent) {
       }
       mcpList.appendChild(pick);
     });
-    body.appendChild(mcpList);
+    body.append(bindingScope("MCP server",mcpList,scope,"inheritMcp"),mcpList);
 
-    body.appendChild(el("div", "field", "Skill"));
+
     const skillList = el("div", "pick-list");
     skillList.id = "edit-skill-picks";
     state.skills.forEach((item) => {
@@ -1608,7 +1657,7 @@ function openBindingEditor(agent) {
       }
       skillList.appendChild(pick);
     });
-    body.appendChild(skillList);
+    body.append(bindingScope("Skill",skillList,scope,"inheritSkills"),skillList);
 
     body.appendChild(el("div", "field", "知识库"));
     const kbList = el("div", "pick-list");
@@ -1646,10 +1695,7 @@ function openBindingEditor(agent) {
   const save = el("button", "btn primary", "保存并重新发布");
   save.onclick = async () => {
     const next = JSON.parse(JSON.stringify(definition));
-    if (chosenMcp.size) next.mcp = { installations: Array.from(chosenMcp) };
-    else delete next.mcp;
-    if (chosenSkills.size) next.skills = { enabled: Array.from(chosenSkills) };
-    else delete next.skills;
+    applyToolBindings(next, scope, chosenMcp, chosenSkills);
     if (chosenKnowledge.size) next.knowledge = { bases: Array.from(chosenKnowledge) };
     else delete next.knowledge;
 
