@@ -118,6 +118,9 @@ services:
       langfuse-minio:
         condition: service_healthy
     environment: &langfuse-env
+      # Next.js / the worker bind to HOSTNAME. Compose sets HOSTNAME to
+      # the container id, so a healthcheck against 127.0.0.1 would miss.
+      HOSTNAME: "0.0.0.0"
       NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL:-http://localhost:3000}
       DATABASE_URL: postgresql://langfuse:${LANGFUSE_POSTGRES_PASSWORD}@langfuse-postgres:5432/langfuse
       SALT: ${LANGFUSE_SALT:?set LANGFUSE_SALT in .env}
