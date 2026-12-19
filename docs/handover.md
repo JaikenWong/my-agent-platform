@@ -3,7 +3,7 @@
 > 写给接手的 AI（或下一个开发者）：本文只讲**现在是什么状态、从哪下手、哪里有坑**。
 > 设计与取舍不在这里，见 [architecture.md](architecture.md) 与 [adr/](adr/)。
 >
-> 最后更新 2026-12-18，含 Tool/Skill/MCP 运行时鉴权 Hook MVP（R-8.13）、Skill 审核态与租户灰度 MVP（R-2.9）、预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A（后备）与**路径 B（同 run 暂停 / 恢复，默认）**
+> 最后更新 2026-12-19，含自托管 Langfuse LLM 观测 MVP（R-5.7）、Tool/Skill/MCP 运行时鉴权 Hook MVP（R-8.13）、Skill 审核态与租户灰度 MVP（R-2.9）、预算预留 → 结算（run 级，`services/budget.py`）、飞书二次确认路径 A（后备）与**路径 B（同 run 暂停 / 恢复，默认）**
 > （`confirmation` + `PlatformConfirmMiddleware` + run 状态 `paused`）、控制台编辑二次确认与「卡片发送失败即拒绝」；告警与看板（R-5.6，`services/alerts.py`）；
 > 拓扑 / 确认流 / 鉴权流见文内 Mermaid 与 [architecture.md](architecture.md)。
 
@@ -12,13 +12,16 @@
 ## 1. 一句话现状
 
 控制面 + 控制台 + 网关中间件已经能在 OrbStack 的 K8s 集群上完整跑通：多租户、目录热生效、
-身份、观测（调用链 + 日志双通道）、渠道、异步执行面都有实测记录。
+身份、平台调用链 + Loki 日志、渠道、异步执行面都有实测记录。
+LLM 观测走自托管 Langfuse（R-5.7）：Gateway 打开上游 tracer，运维看 Langfuse UI。
+控制台「可观测性」页仍是平台 HTTP 调用链，不要把它当成 generation / 工具树验收。
+Langfuse 清单与接线已进仓库，**本轮未对现场集群 apply**。
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
-控制面测试现为 419 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
+控制面测试现为 429 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
 评测工具单测、`make harness-test`、沙箱矩阵为既有基线。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
@@ -28,7 +31,7 @@ flowchart LR
     MT["多租户 / RBAC"]
     Cat["目录热生效"]
     Id["飞书 SSO"]
-    Obs["Trace + Loki"]
+    Obs["调用链 + Loki"]
     Ch["飞书渠道"]
     Run["异步 run 队列"]
     CF["二次确认路径 A / B"]
@@ -40,6 +43,7 @@ flowchart LR
   subgraph todo["仍待做"]
     A2A["A2A"]
     Eval["真实模型评测"]
+    LF["Langfuse 集群实测"]
   end
   done -.-> todo
 ```
@@ -150,7 +154,8 @@ done
 ## 3. 三十秒自检
 
 ```bash
-cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 419 passed, 11 skipped（4 个需 Postgres，7 个需 DEERFLOW_SRC）
+cd control-plane && ./.venv/bin/python -m pytest -q      # 期望 429 passed, 11 skipped（4 个需 Postgres，7 个需 DEERFLOW_SRC）
+make k8s-image-test                                      # 含 Langfuse 清单与 Secret 保留单测，不连集群
 kubectl get pods -n agent-platform                        # 期望全部 2/2 Running
 kubectl port-forward -n agent-platform svc/platform-control-plane 18081:8080 &
 curl -s http://127.0.0.1:18081/healthz                    # 期望 200
@@ -205,7 +210,8 @@ extensions/platform-middlewares/platform_middlewares/
 
 console/             无构建步骤的单页应用（app.js / index.html / styles.css）
 deploy/local/        compose 用的 DeerFlow 配置 + Loki/Promtail 配置
-deploy/k8s/          K8s 清单（编号即应用顺序）
+deploy/k8s/          K8s 清单（编号即应用顺序；38-langfuse.yaml 是自托管 Langfuse）
+docker-compose.langfuse.yml  本地 Langfuse 栈（profile langfuse）
 deploy/istio/        网格策略（**授权白名单在这里**）
 schema/              Agent 定义公开契约（与 schemas.py 有契约测试）
 scripts/             构建 / 下发 / 验证脚本
@@ -255,6 +261,7 @@ sequenceDiagram
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
 | 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |
 | 低 | digest 固定清单 | 仓库镜像（Loki / Postgres / Redis 等）已钉 digest；本地构建镜像保持 tag，等推进仓库后再钉 | 本地 digest 会让 OrbStack `ImagePullBackOff` |
+| 中 | Langfuse 集群实测 | **MVP 已落地（R-5.7）**：自托管清单、Gateway `LANGFUSE_*`、Secret key `langfuse-public-key` / `langfuse-secret-key`。未在现场集群 apply，也未跑真实对话验收 | 需要一次 `make k8s-up` 或 Compose Langfuse 栈，并在 Langfuse UI 核对 session / generation |
 
 ---
 
@@ -388,6 +395,15 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    清单未声明 strategy 时，`kubectl apply` 会保留集群上已有的手工 Recreate，
    所以仓库清单必须自己写上 Recreate。
 
+14. **Langfuse 密钥空环境变量不能覆盖现场 Secret。** `k8s-secrets.sh` 对
+    `langfuse-public-key` / `langfuse-secret-key` 以及 `langfuse-secrets` 里的键：
+    环境变量非空才覆盖，未设置或空则保留现场值；两边都空才生成。
+    其它可选键仍按旧行为整份重写（PR #15 若未合并，不要指望它先落地）。
+    Gateway 清单把 `LANGFUSE_TRACING` 设为 `true`，key 缺失时 DeerFlow 会拒绝启动。
+    Langfuse Pod 不注入 sidecar，和 Loki 一样。UI 用
+    `kubectl port-forward -n agent-platform svc/langfuse-web 13000:3000`，
+    不要嵌进控制台。ClickHouse / Postgres / MinIO 的 RWO 卷走 Recreate。
+
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
@@ -420,6 +436,7 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 | 运行时鉴权 Auth Hook | [architecture.md §7.4](architecture.md#74-运行时鉴权tool--skill--mcp-auth-hook) + [adr/0013](adr/0013-tool-skill-mcp-auth-hooks.md) |
 | 和 DeerFlow 的接口事实与限制 | [deerflow-integration.md](deerflow-integration.md) |
 | 怎么跑、怎么验、踩过什么坑 | [local-runbook.md](local-runbook.md) |
+| 自托管 Langfuse 怎么起来 | [architecture.md §10.0](architecture.md#100-langfusellm-观测)、[local-runbook.md](local-runbook.md) |
 | 控制台每页干什么 | [console.md](console.md)（真实截图在 `docs/screenshots/`） |
 | 告警规则、阈值、Prometheus 对接 | [alerts.md](alerts.md) |
 | 做到哪一步、接下来做什么 | [roadmap.md](roadmap.md) |
@@ -433,7 +450,8 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 
 ## 11. 交接检查清单
 
-- [ ] `pytest -q` 419 passed, 11 skipped
+- [ ] `pytest -q` 429 passed, 11 skipped
+- [ ] `make k8s-image-test` 通过
 - [ ] `kubectl get pods -n agent-platform` 全部 Ready（`log-collector`、`loki` 无 sidecar，为 1/1；其余 2/2）
 - [ ] `/readyz` 返回 `deerflow_agents_api: ok`
 - [ ] 确认 `PLATFORM_IDENTITY_PROVIDER` 是你要的模式（**当前是 dev，要改回 feishu**）

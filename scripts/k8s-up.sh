@@ -66,6 +66,15 @@ kubectl apply -f deploy/k8s/37-log-collector.yaml
 # Recreate has a short window with no Ready Loki Pod; wait on the Deployment.
 kubectl rollout status deployment/loki -n "$NAMESPACE" --timeout=180s
 
+echo "==> self-hosted Langfuse"
+kubectl apply -f deploy/k8s/38-langfuse.yaml
+kubectl rollout status deployment/langfuse-postgres -n "$NAMESPACE" --timeout=180s
+kubectl rollout status deployment/langfuse-clickhouse -n "$NAMESPACE" --timeout=300s
+kubectl rollout status deployment/langfuse-redis -n "$NAMESPACE" --timeout=180s
+kubectl rollout status deployment/langfuse-minio -n "$NAMESPACE" --timeout=180s
+kubectl rollout status deployment/langfuse-web -n "$NAMESPACE" --timeout=300s
+kubectl rollout status deployment/langfuse-worker -n "$NAMESPACE" --timeout=300s
+
 echo "==> the console and the sandbox provisioner"
 apply_local deploy/k8s/25-console.yaml
 apply_local deploy/k8s/31-sandbox-provisioner.yaml
