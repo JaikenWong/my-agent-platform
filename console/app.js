@@ -4,6 +4,7 @@ const state = {
   agents: [],
   agentsReady: null,
   models: [],
+  catalogsPending: true,
   mcp: [],
   liveMcp: [],
   skills: [],
@@ -337,7 +338,7 @@ function buildStepModel(body) {
   body.appendChild(el("div", "hint", "选择 Agent 运行时使用的模型 profile。"));
   const grid = el("div", "choice-grid");
   if (!state.models.length) {
-    body.appendChild(el("div", "hint", "部署里还没有模型，请先在「模型」页加入。"));
+    body.appendChild(el("div", "hint", state.catalogsPending ? "正在加载模型目录…" : "未读取到模型，请检查模型目录。"));
     return;
   }
   state.models.forEach((model) => {
@@ -1550,7 +1551,14 @@ $("lab-file").onchange = importLab;
   const view = source ? "traces" : hash === "#lab/jobs" ? "lab" : hash.slice(1);
   state.agentsReady = loadAgents();
   if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view, source);
-  await Promise.all([loadCatalogs(),state.agentsReady]);
+  await Promise.all([loadCatalogs().finally(() => {
+    state.catalogsPending = false;
+    // The wizard can open as soon as agents arrive, before the model catalog.
+    if (state.wizard.harness === "deerflow" && state.wizard.step === 0 && $("wizard-body")) {
+      state.wizard.model ||= state.models[0]?.name;
+      renderWizard();
+    }
+  }),state.agentsReady]);
   if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);
   refreshAlertsCount();
   setInterval(() => {
