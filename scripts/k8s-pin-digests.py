@@ -6,12 +6,15 @@
 实际拿不回旧版本。可回滚的前提是"发布物有不可变的身份"。
 
 用法：
-    scripts/k8s-pin-digests.py --check     # CI 用：没固定就退出码 1
-    scripts/k8s-pin-digests.py --write     # 就地改写清单为 image@sha256:...
+    scripts/k8s-pin-digests.py --check     # CI 用：仓库镜像没固定就退出码 1
+    scripts/k8s-pin-digests.py --write     # 就地改写已推送镜像为 image@sha256:...
 
 digest 从本地 Docker 守护进程解析：
   * 已推送到仓库的镜像取 ``RepoDigests[0]``；
-  * 只有本地构建的镜像取镜像 ID（config digest），并在旁边留下原 tag 的注释。
+  * 只有本地构建、从未推送的镜像**不钉 digest**。kubelet 拿到
+    ``name:tag@sha256:…`` 会去仓库拉，OrbStack 上会 ImagePullBackOff。
+    本地发布走版本 tag，由 ``scripts/k8s-apply-local-images.py`` 在
+    ``make k8s-up`` 时写入。
 """
 
 from __future__ import annotations
@@ -22,6 +25,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from k8s_images import is_local_image
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_DIR = ROOT / "deploy" / "k8s"
@@ -49,18 +56,22 @@ def docker_inspect(image: str) -> dict | None:
     return payload[0] if payload else None
 
 
-def digest_of(image: str) -> str | None:
-    """The immutable identity of an image, or None when it cannot be resolved."""
+def digest_of(image: str) -> tuple[str, bool] | None:
+    """Return ``(digest, from_registry)``, or None when it cannot be resolved.
+
+    ``from_registry`` is True only when Docker reports a RepoDigest. A local
+    image ID is not pullable by digest on OrbStack.
+    """
     info = docker_inspect(image)
     if not info:
         return None
     digests = info.get("RepoDigests") or []
     for entry in digests:
         if "@sha256:" in entry:
-            return entry.split("@", 1)[1]
+            return entry.split("@", 1)[1], True
     image_id = info.get("Id") or ""
     if image_id.startswith("sha256:"):
-        return image_id
+        return image_id, False
     return None
 
 
@@ -85,9 +96,18 @@ def process(path: Path, write: bool) -> None:
             out.append(line)
             continue
 
-        digest = digest_of(reference)
-        if digest is None:
+        resolved = digest_of(reference)
+        if resolved is None:
             print(f"{path.name}: {reference} (本地没有这个镜像，解析不出 digest)")
+            out.append(line)
+            continue
+
+        digest, from_registry = resolved
+        if is_local_image(reference) and not from_registry:
+            print(
+                f"{path.name}: {reference} "
+                "(本地镜像未推送，保持 tag；digest 引用会 ImagePullBackOff)"
+            )
             out.append(line)
             continue
 
@@ -119,6 +139,15 @@ def scan_unpinned() -> list[tuple[str, str]]:
     return found
 
 
+def scan_unpinned_registry() -> list[tuple[str, str]]:
+    """Unpinned images that are expected to carry a registry digest."""
+    return [
+        (name, reference)
+        for name, reference in scan_unpinned()
+        if not is_local_image(reference)
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="pin the manifests to immutable digests")
     parser.add_argument("--write", action="store_true", help="rewrite the manifests")
@@ -128,16 +157,28 @@ def main() -> int:
     for manifest in sorted(MANIFEST_DIR.glob("*.yaml")):
         process(manifest, args.write)
 
-    remaining = scan_unpinned()
-    if args.check and remaining:
-        print(f"\n{len(remaining)} 个镜像引用不是不可变的:", file=sys.stderr)
-        for name, reference in remaining:
+    remaining_registry = scan_unpinned_registry()
+    remaining_local = [
+        (name, reference)
+        for name, reference in scan_unpinned()
+        if is_local_image(reference)
+    ]
+    if args.check and remaining_registry:
+        print(f"\n{len(remaining_registry)} 个仓库镜像引用不是不可变的:", file=sys.stderr)
+        for name, reference in remaining_registry:
             print(f"  {name}: {reference}", file=sys.stderr)
         return 1
-    if not remaining:
-        print("\n所有镜像引用都已固定到不可变 digest")
+    if remaining_local:
+        print(
+            f"\n本地镜像保持 tag（{len(remaining_local)} 个）；"
+            "未推送前不要钉 digest。make k8s-up 会改写成刚构建的版本 tag。"
+        )
+        for name, reference in remaining_local:
+            print(f"  {name}: {reference}")
+    if not remaining_registry:
+        print("\n仓库镜像引用都已固定到不可变 digest")
     elif not args.write:
-        print(f"\n（只读检查：{len(remaining)} 个引用可变；加 --write 就地改写）")
+        print(f"\n（只读检查：{len(remaining_registry)} 个仓库镜像引用可变；加 --write 就地改写）")
     return 0
 
 

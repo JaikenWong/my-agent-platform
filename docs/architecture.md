@@ -930,9 +930,11 @@ namespace: agent-platform
 - **发布身份**：`scripts/k8s-build.sh` 给每个镜像额外打一个不可变版本 tag
   （`v<日期>-<git 短 sha>`），回滚有具体目标。
 - **digest 固定**：`scripts/k8s-pin-digests.py --check`（CI 卡关）/ `--write`（就地改写）。
-  **现在还不能启用**——实测过：本地构建、没推到仓库的镜像，
+  仓库镜像（Postgres / Redis / Loki / Promtail）已经按 digest 固定。
+  **本地构建、没推到仓库的镜像还不能钉**——实测过：
   用 `image@sha256:…` 引用会 `ImagePullBackOff`，用 tag 才起得来。
-  镜像进仓库之后 digest 固定才成立。
+  `make k8s-up` 会把本地镜像改写成 `k8s-build` 刚打上的版本 tag。
+  镜像进仓库之后，本地镜像的 digest 固定才成立。
 - **回滚分四张面**：schema（本平台**没有**这一面：无 schema 迁移）、
   配置（Secret / ConfigMap）、运行时数据（共享 PVC、DeerFlow 的 agent storage、
   Sandbox 归属）、仓库外入口（公网 ALB / 证书 / DNS，平台管不了）。

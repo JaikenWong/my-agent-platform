@@ -199,8 +199,8 @@ flowchart TD
 | R-9.4 | 预算先预留后结算：run 提交前预留额度，终态按实际结算并返还差额；失败 / 中断 / 超时回补预留；控制面不可达有明确策略 | `services/budget.py` + `budget_reservations`：预留与 run 行同一事务（无额度 → 429、不落 run；账本不可用 → 503，准入 fail-closed）；结算矩阵 released / settled / forfeited，幂等、租户级 advisory lock；`reap` 兜底漏网预留；暂停态（R-8.12 路径 B）`hold` 不记用量；网关中间件 429 带 reason、生产默认 `fail_open: false`（与 Authz/Confirm 对齐）。验收：`tests/test_budget.py`（51 项，含结算矩阵 / 幂等 / worker 与 reaper 路径）、`tests/test_budget_postgres.py`（真并发，需 `PLATFORM_TEST_DATABASE_URL`）、`extensions/platform-middlewares/tests/test_quota.py` | 部分（run 级已实现；**cap 永不下发 DeerFlow** 已锁定；模型调用层占用未做，见 [adr/0009](adr/0009-预算预留结算.md)） |
 | R-9.5 | `charged` 与 `reserved` 分列统计 | `GET /usage`、`GET /quota/{user}`、`/metrics` 的 `platform_budget_tokens{kind}` 都分开给出 `charged` / `reserved` / `available`；`GET /usage/reservations` 列出每笔预留及结算原因；全部从落库行算，多副本一致 | 已完成 |
 | R-9.6 | 发布物有不可变身份 | 镜像带 `v<日期>-<sha>` 版本 tag | 已完成 |
-| R-9.7 | 清单按 digest 固定，回滚拿得回旧版本 | `scripts/k8s-pin-digests.py --check/--write` | 部分（机制就绪，等镜像进仓库） |
-| R-9.8 | 发布以成功回执为准 | `make k8s-up` + `make k8s-verify` 的矩阵 | 已完成 |
+| R-9.7 | 清单按 digest 固定，回滚拿得回旧版本 | `scripts/k8s-pin-digests.py --check/--write`。仓库镜像已钉 digest；本地构建镜像保持 tag，`--write` 不钉未推送镜像 | 部分（本地镜像等进仓库后再钉） |
+| R-9.8 | 发布以成功回执为准 | `make k8s-up` 把本地镜像改写成 `k8s-build` 的版本 tag 再 apply + `make k8s-verify` 的矩阵 | 已完成 |
 | R-9.9 | 目录同步带消费证据（下发成功 ≠ 已生效） | `GET /catalog/verify` 读回三个目录逐条比对（missing / enabled_mismatch / model_mismatch / unexpected）；`POST /catalog/sync?verify=true` 一次调用同时给结论。集群实测：干净时 `verified: true`，注入不一致后报 `enabled_mismatch` | 已完成 |
 | R-9.10 | 追踪与日志是两条独立链路 | 追踪在 Postgres；日志一行一个 JSON 对象进 Loki（Compose 与 K8s 两套采集拓扑），`GET /logs` 按租户过滤。集群实测 `{service="platform-control-plane"}` 命中，标签含 level / logger | 已完成 |
 

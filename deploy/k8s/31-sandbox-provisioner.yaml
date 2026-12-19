@@ -85,8 +85,7 @@ spec:
       serviceAccountName: sandbox-provisioner
       containers:
         - name: provisioner
-          image: deerflow-provisioner:local@sha256:ca83209d8c96b3cbd3267f7a84efe96f8df4020f3a35839404b1e6617f611f52
-          # pinned from deerflow-provisioner:local
+          image: deerflow-provisioner:local
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

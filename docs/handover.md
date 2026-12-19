@@ -71,8 +71,10 @@ OrbStack 重启后 `deerflow-gateway` 的 liveness/readiness 曾返回 500 并�
 Token 格显示“…”占位，`/usage` 回来再补数字，失败显示“—”；
 `#stat-strip` 的 HTML 里就带四块骨架占位（`aria-busy`，`renderStats` 后替换并清除），
 首屏不会先空一下。
-Deployment 的变更发生在本机集群，仓库部署清单仍使用默认标签。
-执行 `make k8s-build` 和 `make k8s-up` 可按仓库默认流程重新构建部署。
+Deployment 的变更发生在本机集群。仓库清单里本地镜像用 convenience tag
+（`:latest` / `:platform` / `:local`）；`make k8s-up` 会改写成 `k8s-build`
+刚打上的 `v<日期>-<sha>`。不要把未推送的本地镜像钉成 `@sha256:`，
+OrbStack 重建后会 `ImagePullBackOff`。
 本轮未更新控制面镜像，直接访问控制面的静态页面可能仍为旧版。
 
 ### 2.1 身份提供方是**飞书**（值在 Secret 的 `identity-provider` 里）
@@ -252,7 +254,7 @@ sequenceDiagram
 相关代码：`services/confirmations.py`、`routers/confirmations.py`、`platform_middlewares/confirm.py`、`channels/feishu.py`。
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
 | 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |
-| 低 | digest 固定清单 | 机制就绪（`scripts/k8s-pin-digests.py`） | 等镜像推进仓库 |
+| 低 | digest 固定清单 | 仓库镜像（Loki / Postgres / Redis 等）已钉 digest；本地构建镜像保持 tag，等推进仓库后再钉 | 本地 digest 会让 OrbStack `ImagePullBackOff` |
 
 ---
 
@@ -304,6 +306,10 @@ kubectl rollout status deploy/platform-control-plane -n agent-platform --timeout
 ```
 
 全量（网关 / console / provisioner）用 `make k8s-build && make k8s-up`。
+`k8s-build` 把版本写进 `.platform-image-version`（不入库），`k8s-up` 按这个
+版本 tag 下发本地镜像；缺镜像会直接报 `missing local image …; run make k8s-build`。
+同一天同一 commit 再构建时 tag 不变，若要强制滚动可设
+`PLATFORM_IMAGE_VERSION=v<日期>-<sha>-rebuild` 后再 build / up。
 
 ### 验证一次真实运行
 
@@ -367,6 +373,12 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
 11. **提交审核会把「登记前就在线」的 skill 关掉。** 部署自带、没有 `skill_catalog` 行的 skill 默认在线；
    第一次 `submit` 会建行并把部署开关推成 off，直到 owner 批准并重新启用（R-2.9）。
    上线前已有的行被迁移成 `approved` + 灰度 `all`，不受影响。灰度收窄不追溯已发布 Agent，要重新发布。
+
+12. **本地镜像不要钉 digest。** `fbd851e` 曾把 `k8s-pin-digests.py --write` 的结果写进清单，
+   本地镜像只有 config digest、没有 RepoDigest。OrbStack 重建后 kubelet 按 digest 去拉，
+   四个本地工作负载 `ImagePullBackOff`。验收时靠 `kubectl set image` 改回
+   `v20261219-ddf8493` 才起来。现在清单恢复 tag，`make k8s-up` 改写成刚构建的版本 tag；
+   仓库镜像的 digest 钉扎不动。`scripts/k8s-pin-digests.py --write` 也不会再钉未推送的本地镜像。
 
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 

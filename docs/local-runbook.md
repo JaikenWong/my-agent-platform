@@ -376,6 +376,12 @@ make k8s-up
 网关用 initContainer 等控制面把 extensions 文档写到共享卷上，
 所以不会因为缺文件启动失败。
 
+本地镜像（控制面 / 控制台 / 网关 / provisioner）在清单里写 convenience tag。
+`k8s-build` 额外打 `v<日期>-<sha>`，并把版本写入 `.platform-image-version`；
+`k8s-up` 下发前把这四个镜像改写成该版本 tag。未推送的本地镜像不要写成
+`@sha256:`，OrbStack 会 `ImagePullBackOff`。Postgres / Redis / Loki 等仓库
+镜像继续用 digest。
+
 镜像有三个：
 
 | 镜像 | 构成 |
@@ -1006,6 +1012,8 @@ kubelet 拿到 digest 引用会去找仓库拉，本地镜像无法按 digest �
 | `image: my-agent-platform-console:latest@sha256:51d2b3…` | ❌ `ImagePullBackOff` |
 
 所以**镜像进仓库之前用版本 tag 兜底**，进仓库之后再启用 digest 固定。
+仓库镜像可以钉 digest；`k8s-pin-digests.py --write` 遇到没有 RepoDigest 的
+本地镜像会跳过。`make k8s-up` 负责把本地引用改成刚构建的版本 tag。
 
 ### 14.3 回滚分四张面
 
