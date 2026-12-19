@@ -189,7 +189,7 @@ function switchView(view, source) {
   if (view === "models") renderModels();
   if (view === "mcp") renderMcp();
   if (view === "skills") renderSkills();
-  if (view === "knowledge") renderKnowledge();
+  if (view === "knowledge") { renderKnowledge(); loadReviews(); }
   if (view === "channels") loadChannels();
   if (view === "alerts") loadAlerts();
   if (view === "traces") showObservations(source === "langfuse" || (!source && canReadLangfuse()));

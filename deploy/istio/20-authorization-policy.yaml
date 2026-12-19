@@ -71,6 +71,7 @@ spec:
               - "/platform/v1/agents*"
               # Also covers the skill review paths (R-2.9): .../skills/{name}/
               # submit | approve | reject | rollout | reviews.
+              # Also covers /catalog/knowledge-reviews and its sharing and replay paths.
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
