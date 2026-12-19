@@ -18,6 +18,7 @@
     const doc = document.getElementById("app").contentDocument;
     const button = doc.querySelector('[data-view="' + view + '"]');
     if (button) button.click();
+    if (view === "traces") doc.getElementById("platform-tab")?.click();
     if (view === "lab") doc.getElementById("lab-sandbox")?.click();
     if (open !== null) {
       setTimeout(() => {

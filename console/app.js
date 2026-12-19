@@ -11,10 +11,7 @@ const state = {
   logs: [],
   channelBindings: [],
   channelChats: [],
-  traces: [],
-  traceOverview: null,
   identity: null,
-  traceFilter: { kind: "", status: "", window: "" },
   toolGroups: [],
   current: null,
   view: "agents",
@@ -170,7 +167,7 @@ const VIEW_META = {
   logs: ["日志", "独立于调用链的日志通道"],
 };
 
-function switchView(view) {
+function switchView(view, source) {
   state.view = view;
   $("new-agent").hidden = view !== "agents";
   $("crumb-title").textContent = view === "agents" ? "工作室" : VIEW_META[view][0];
@@ -193,7 +190,7 @@ function switchView(view) {
   if (view === "knowledge") renderKnowledge();
   if (view === "channels") loadChannels();
   if (view === "alerts") loadAlerts();
-  if (view === "traces") showObservations(!$("lf-view").hidden);
+  if (view === "traces") showObservations(source === "langfuse" || (!source && canReadLangfuse()));
   if (view === "logs") loadLogs();
 }
 
@@ -1239,103 +1236,6 @@ async function refreshAlertsCount() {
 
 /* ------------------------------ traces ------------------------------ */
 
-function traceQuery() {
-  const params = new URLSearchParams();
-  const filter = state.traceFilter;
-  if (filter.kind) params.set("kind", filter.kind);
-  if (filter.status) params.set("status", filter.status);
-  if (filter.window) {
-    const hours = Number(filter.window);
-    params.set("since", new Date(Date.now() - hours * 3600 * 1000).toISOString());
-  }
-  const query = params.toString();
-  return query ? "?" + query : "";
-}
-
-function renderTraceStats() {
-  const strip = $("trace-stats");
-  const data = state.traceOverview || {};
-  const duration = data.duration_ms || {};
-  const tokens = data.tokens || {};
-  const fragment = document.createDocumentFragment();
-  const items = [
-    [String(data.traces || 0), "调用链"],
-    [String(data.runs || 0), "运行"],
-    [String(data.errors || 0), "失败 span"],
-    [formatTokens(tokens.total), "token"],
-    [(duration.p95 || 0) + " ms", "p95 耗时"],
-    [String(data.spans || 0), "span"],
-  ];
-  items.forEach(([value, label]) => {
-    const box = el("div", "stat");
-    box.appendChild(el("div", "stat-value", value));
-    box.appendChild(el("div", "stat-label", label));
-    fragment.appendChild(box);
-  });
-  strip.replaceChildren(fragment);
-}
-
-async function loadTraces() {
-  let data = {};
-  try {
-    data = await api("GET", "/platform/v1/traces" + traceQuery());
-    state.traces = data.traces || [];
-    state.traceOverview = data.overview || null;
-  } catch (e) {
-    state.traces = [];
-    state.traceOverview = null;
-    toast("加载调用链失败: " + e.message, true);
-  }
-  renderTraceStats();
-
-  const grid = $("trace-list");
-  grid.innerHTML = "";
-  if (!state.traces.length) {
-    grid.appendChild(el("div", "hint", "还没有记录。发一次对话就会出现在这里。"));
-    return;
-  }
-  state.traces.forEach((trace) => {
-    const panel = el("div", "panel");
-    const top = el("div", "panel-top");
-    top.appendChild(el("div", "panel-icon", "#"));
-    const names = el("div");
-    names.appendChild(el("div", "panel-name", trace.trace_id.slice(0, 12)));
-    names.appendChild(el("div", "panel-sub",
-      (trace.agent_name || "-") + " · " + trace.span_count + " 个 span · "
-      + (trace.duration_ms || 0) + " ms"));
-    top.appendChild(names);
-    panel.appendChild(top);
-
-    const kinds = Object.entries(trace.kinds || {})
-      .map(([kind, count]) => kind + " " + count).join(" · ");
-    if (kinds) panel.appendChild(el("div", "panel-detail", kinds));
-
-    const foot = el("div", "panel-foot");
-    if (trace.run_status) {
-      foot.appendChild(el("span", "badge " + (trace.run_status === "error" ? "err" : "ok"), trace.run_status));
-    }
-    if (trace.tokens && trace.tokens.total) {
-      foot.appendChild(el("span", "hint", formatTokens(trace.tokens.total) + " token"));
-    }
-    if (trace.error_count) {
-      foot.appendChild(el("span", "badge err", trace.error_count + " 失败"));
-    }
-    const spacer = el("span");
-    spacer.style.flex = "1";
-    foot.appendChild(spacer);
-    const open = el("button", "link-btn", "查看链路");
-    if (trace.kinds?.run && canWriteCatalog()) {
-      const lf = el("button", "link-btn", "Langfuse");
-      lf.onclick = () => showObservations(true, trace.trace_id);
-      foot.append(lf);
-    }
-    open.onclick = () => openTrace(trace);
-    foot.appendChild(open);
-    panel.appendChild(foot);
-    grid.appendChild(panel);
-  });
-}
-
 async function openMetrics() {
   const drawer = $("drawer");
   drawer.innerHTML = "";
@@ -1364,67 +1264,6 @@ async function openMetrics() {
   }
 }
 
-async function openTrace(trace) {
-  const drawer = $("drawer");
-  drawer.innerHTML = "";
-  const head = el("div", "drawer-head");
-  head.appendChild(el("div", "drawer-title", "调用链 " + trace.trace_id.slice(0, 12)));
-  const right = el("div", "panel-foot");
-  const close = el("button", "btn sm ghost", "关闭");
-  close.onclick = closeDrawer;
-  right.appendChild(close);
-  head.appendChild(right);
-  drawer.appendChild(head);
-
-  const body = el("div", "drawer-body");
-
-  const summary = el("div", "panel-foot");
-  summary.appendChild(el("span", "hint", (trace.agent_name || "-") + " · "
-    + trace.span_count + " 个 span · " + (trace.duration_ms || 0) + " ms"));
-  if (trace.tokens && trace.tokens.total) {
-    summary.appendChild(el("span", "hint", formatTokens(trace.tokens.total) + " token"));
-  }
-  if (trace.error_count) {
-    summary.appendChild(el("span", "badge err", trace.error_count + " 失败"));
-  }
-  body.appendChild(summary);
-
-  // A waterfall: every span drawn against the slowest one, so the shape of
-  // the call chain is readable at a glance.
-  const durations = trace.spans
-    .map((span) => span.duration_ms)
-    .filter((value) => typeof value === "number");
-  const slowest = durations.length ? Math.max.apply(null, durations) : 0;
-  const waterfall = el("div", "trace-waterfall");
-  trace.spans.forEach((span) => {
-    const row = el("div", "wf-row");
-    row.appendChild(el("div", "trace-kind", span.kind));
-    const track = el("div", "wf-track");
-    const bar = el("div", "wf-bar"
-      + (span.status === "error" ? " err" : "")
-      + (span.kind === "run" ? " run" : ""));
-    const ratio = slowest && typeof span.duration_ms === "number"
-      ? Math.max(0.02, span.duration_ms / slowest) : 0.02;
-    bar.style.width = Math.round(ratio * 100) + "%";
-    track.appendChild(bar);
-    row.appendChild(track);
-    row.appendChild(el("div", "wf-dur", span.duration_ms != null ? span.duration_ms + " ms" : ""));
-    waterfall.appendChild(row);
-
-    const detail = span.detail || {};
-    const text = JSON.stringify(detail);
-    if (text && text !== "{}") {
-      const note = el("div", "hint", text.slice(0, 400));
-      note.style.padding = "0 0 6px 60px";
-      waterfall.appendChild(note);
-    }
-  });
-  body.appendChild(waterfall);
-
-  drawer.appendChild(body);
-  $("drawer-veil").hidden = false;
-  drawer.classList.remove("hidden");
-}
 /* ------------------------------ forms ------------------------------ */
 
 function openForm(title, fields, onSubmit) {
@@ -1571,13 +1410,13 @@ $("add-knowledge").onclick = () => addKnowledgeForm();
 $("sync-models").onclick = () => syncEverything("模型已同步");
 $("sync-mcp").onclick = () => syncEverything("MCP 已同步");
 $("sync-skills").onclick = () => syncEverything("Skill 已同步");
-$("reload-traces").onclick = () => loadTraces();
+setupTraceTable();
 $("reload-alerts").onclick = () => loadAlerts();
 $("login-button") && ($("login-button").onclick = () => {
   // The identity provider always redirects to /. Restore only this known local view.
   try {
-    if (location.hash === "#traces/langfuse") sessionStorage.setItem("returnToLangfuse", "1");
-    else sessionStorage.removeItem("returnToLangfuse");
+    if (location.hash.startsWith("#traces")) sessionStorage.setItem("observationView", location.hash);
+    else sessionStorage.removeItem("observationView");
   } catch { /* Storage may be unavailable in private browsing. */ }
   window.location.href = "/platform/v1/auth/login";
 });
@@ -1589,19 +1428,6 @@ $("logout-link") && ($("logout-link").onclick = async (event) => {
   window.location.href = "/";
 });
 $("open-metrics").onclick = () => openMetrics();
-["trace-kind", "trace-status", "trace-window"].forEach((id) => {
-  const node = $(id);
-  if (!node) return;
-  node.onchange = () => {
-    state.traceFilter = {
-      kind: $("trace-kind").value,
-      status: $("trace-status").value,
-      window: $("trace-window").value,
-    };
-    loadTraces();
-  };
-});
-
 $("global-search").addEventListener("input", (ev) => {
   state.filter = ev.target.value.trim();
   if (state.view !== "agents") switchView("agents");
@@ -1642,6 +1468,7 @@ document.addEventListener("keydown", ev => {
 $("reload").onclick = async () => {
   $("reload").disabled = true;
   try {
+    if (state.view === "traces") return await showObservations(!$("lf-view").hidden);
     if (state.view === "lab") { labReport = modelReport = null; return await loadLab(); }
     await Promise.all([loadCatalogs(),loadAgents()]);
     switchView(state.view);
@@ -1664,14 +1491,15 @@ $("lab-file").onchange = importLab;
     $(id).hidden = !canWriteCatalog();
   }
   if (location.hash === "#lab/jobs") labTab = "jobs";
-  let langfuse = location.hash === "#traces/langfuse";
+  let hash = location.hash;
   try {
-    if (!location.hash && sessionStorage.getItem("returnToLangfuse") === "1") langfuse = true;
-    sessionStorage.removeItem("returnToLangfuse");
+    const saved = sessionStorage.getItem("observationView");
+    if (!hash && ["#traces", "#traces/platform", "#traces/langfuse"].includes(saved)) hash = saved;
+    sessionStorage.removeItem("observationView");
   } catch { /* Direct hash navigation still works. */ }
-  if (langfuse) $("lf-view").hidden = false;
-  const view = langfuse ? "traces" : location.hash === "#lab/jobs" ? "lab" : location.hash.slice(1);
-  if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
+  const source = hash === "#traces/platform" ? "platform" : hash === "#traces/langfuse" ? "langfuse" : null;
+  const view = source ? "traces" : hash === "#lab/jobs" ? "lab" : hash.slice(1);
+  if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view, source);
   await Promise.all([loadCatalogs(),loadAgents()]);
   if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);
   refreshAlertsCount();

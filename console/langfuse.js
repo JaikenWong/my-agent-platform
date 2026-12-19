@@ -1,9 +1,13 @@
 /* Only platform run IDs are used to fetch details. No Langfuse credentials in the browser. */
 let observationRequest = 0;
 
+function canReadLangfuse() {
+  return ["owner", "admin"].includes(state.identity?.role) || (state.identity?.provider === "dev" && !state.identity.role);
+}
+
 function showObservations(active, traceId = "") {
   const request = ++observationRequest;
-  const hash = active ? "#traces/langfuse" : "#traces";
+  const hash = active ? "#traces/langfuse" : "#traces/platform";
   if (location.hash !== hash) history.replaceState(null, "", hash);
   $("platform-tab").onclick = () => showObservations(false);
   $("langfuse-tab").onclick = () => showObservations(true);
@@ -11,6 +15,7 @@ function showObservations(active, traceId = "") {
   $("langfuse-tab").setAttribute("aria-pressed", active);
   $("platform-traces").hidden = active;
   $("lf-view").hidden = !active;
+  $("page-sub").textContent = active ? "查看模型调用、工具执行与 Token 用量" : "排查接口错误和慢请求，查看 Agent 运行过程";
   if (!active) return loadTraces();
   $("lf-scope").textContent = traceId ? "平台 Trace · " + traceId :
     "最近 30 次 DeerFlow 运行，最多查看 8 个会话。仅展示已匹配的观测。";
@@ -18,13 +23,13 @@ function showObservations(active, traceId = "") {
   $("lf-clear").onclick = () => showObservations(true);
   $("lf-refresh").onclick = () => showObservations(true, traceId);
   const content = $("lf-content");
-  if (!canWriteCatalog()) {
+  if (!canReadLangfuse()) {
     content.replaceChildren(el("div", "panel", "Langfuse 调用详情仅向租户所有者和管理员开放。"));
     return;
   }
   content.replaceChildren(el("div", "panel", "正在匹配 Langfuse 追踪…"));
   const query = traceId ? "?trace_id=" + encodeURIComponent(traceId) : "";
-  api("GET", "/platform/v1/langfuse" + query).then(({runs}) => {
+  return api("GET", "/platform/v1/langfuse" + query).then(({runs}) => {
     if (request !== observationRequest) return;
     if (!runs.length) {
       content.replaceChildren(el("div", "panel", "还没有匹配的 Langfuse 追踪。请确认 DeerFlow 已开启追踪，数据写入后刷新。"));
