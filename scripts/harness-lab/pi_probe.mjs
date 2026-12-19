@@ -1,10 +1,10 @@
 // Use the installed Pi Agent core with the SDK's in-memory model provider.
-import { lookup, turns } from "./broker.mjs";
+import { lookup, predict, turns } from "./broker.mjs";
 import { pathToFileURL } from "node:url";
 
 const load = name => import(pathToFileURL(process.argv[2] + "/" + name + "/dist/index.js"));
 const { Agent } = await load("pi-agent-core");
-const { createFauxCore, fauxAssistantMessage, fauxToolCall } = await load("pi-ai");
+const { getCurrentTools, createFauxCore, fauxAssistantMessage, fauxToolCall } = await load("pi-ai");
 const model = createFauxCore({});
 const lookups = [];
 const tool = {
@@ -24,14 +24,18 @@ const agents = new Map();
 for (const turn of await turns()) {
   const calls = [];
   lookups.length = 0;
-  function respond({ messages }) {
+  async function respond({ messages, tools }) {
     calls.push(messages.filter(m => m.role !== "system").map(textOf).filter(Boolean));
-    if (turn.lookup && calls.length === 1) {
-      return fauxAssistantMessage(fauxToolCall(tool.name, { code: turn.lookup }), { stopReason: "toolUse" });
+    if (turn.predict && !(tools ?? getCurrentTools(messages)).some(t => t.name === tool.name)) {
+      throw new Error("tool missing");
     }
-    return fauxAssistantMessage(turn.response);
+    const step = turn.predict ? await predict(calls.at(-1)) : (calls.length === 1 ? turn : { response: turn.response });
+    if (step.lookup) {
+      return fauxAssistantMessage(fauxToolCall(tool.name, { code: step.lookup }), { stopReason: "toolUse" });
+    }
+    return fauxAssistantMessage(step.response);
   }
-  model.setResponses(turn.lookup ? [respond, respond] : [respond]);
+  model.setResponses(turn.lookup || turn.predict ? [respond, respond] : [respond]);
   if (!agents.has(turn.thread)) {
     agents.set(turn.thread, new Agent({
       initialState: { model: model.getModel(), tools: [tool] },

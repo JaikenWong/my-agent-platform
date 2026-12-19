@@ -1226,4 +1226,4 @@ messages[4] type=tool len=162                 <- 工具的输出（模型要问�
 | 模型 | `docs/screenshots/console-models.png` | 是 |
 
 除评测中心外，其余截图的数据来自本地开发栈；换环境重跑会得到内容不同、版式一致的图。
-评测中心那张读的是随前端打包的离线快照（`console/lab-results.json`），不随本地栈的数据变化。
+评测中心默认读随前端打包的模型实测快照（`console/lab-model.json`）。截图脚本选择 Sandbox 对比，使用 `console/lab-results.json`，不随本地栈的数据变化。

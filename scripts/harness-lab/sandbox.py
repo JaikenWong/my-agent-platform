@@ -20,7 +20,7 @@ for line in sys.stdin:
     if not exists:
         file.write_text(json.dumps({"Q95": "已发货"}))
     code = json.loads(line)
-    print(json.dumps([exists, code + "/" + json.loads(file.read_text())[code]]), flush=True)
+    print(json.dumps([exists, code + "/" + json.loads(file.read_text()).get(code, "无记录")]), flush=True)
 """
 
 
@@ -71,8 +71,8 @@ def worker(name, config):
 
 
 def lookup(process, code, warm):
-    if code != "Q95":
-        raise ValueError("only synthetic order Q95 is permitted")
+    if code not in ("Q95", "Q96"):
+        raise ValueError("only synthetic orders Q95 and Q96 are permitted")
     process.stdin.write(json.dumps(code).encode() + b"\n")
     process.stdin.flush()
     with selectors.DefaultSelector() as selector:
@@ -80,7 +80,7 @@ def lookup(process, code, warm):
         if not selector.select(timeout=15):
             raise TimeoutError("order lookup timed out")
     reused, value = json.loads(process.stdout.readline())
-    if reused is not warm or value != "Q95/已发货":
+    if reused is not warm or value != {"Q95": "Q95/已发货", "Q96": "Q96/无记录"}[code]:
         raise ValueError("workspace or result mismatch")
     return value
 

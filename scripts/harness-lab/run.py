@@ -74,7 +74,7 @@ def evaluate(name, cases, broker=None):
         raise ValueError(f"expected {len(cases)} turns, got {len(rows)}")
     histories = {}
     results = []
-    for turn, row in zip(cases, rows, strict=True):
+    for turn, row in zip(cases, rows):
         history = histories.setdefault(turn["thread"], [])
         errors = check(turn, history, row)
         history.extend([turn["message"], turn["response"]])

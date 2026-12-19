@@ -156,32 +156,7 @@ function validateReport(r) {
   }
   return r;
 }
-async function loadLab() {
-  try {
-    if (!labReport) {
-      const result = validateReport(await (await fetch("/lab-results.json",{cache:"no-store"})).json());
-      labReport ??= result;
-    }
-    showLab($("lab-sandbox").getAttribute("aria-pressed")==="true");
-  } catch {
-    $("lab-body").textContent = "未找到评测快照，请导入 matrix.py 生成的 JSON 报告。";
-  }
-}
-async function importLab(ev) {
-  const file = ev.target.files[0];
-  if (!file) return;
-  try {
-    if (file.size > 1024*1024) throw Error("文件过大");
-    labReport = validateReport(JSON.parse(await file.text()));
-    showLab(true);
-    toast("已在本地载入报告，刷新可恢复内置快照");
-  } catch { toast("无法读取报告，请选择 matrix.py 导出的 JSON 文件",true); }
-  finally { ev.target.value = ""; }
-}
 function showLab(sandbox) {
-  $("lab-sandbox").setAttribute("aria-pressed",sandbox);
-  $("lab-harness").setAttribute("aria-pressed",!sandbox);
-  if (!labReport) return;
   const {time,sandboxes,matrix} = labReport;
   $("lab-date").textContent = "离线快照 · "+new Date(time).toLocaleString("zh-CN");
   const body = $("lab-body");

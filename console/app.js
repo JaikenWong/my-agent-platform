@@ -159,7 +159,7 @@ function toast(message, isError) {
 
 const VIEW_META = {
   agents: ["Agent 工作室", "创建、配置和管理工作区中的智能体"],
-  lab: ["评测中心", "比较执行框架与沙箱的离线测试结果"],
+  lab: ["评测中心", "在相同任务下对比执行框架与沙箱的表现"],
   models: ["模型", "平台的模型目录，下发后立即在 DeerFlow 生效"],
   mcp: ["MCP 中心", "工具来源的注册与下发"],
   skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
@@ -1552,13 +1552,15 @@ document.addEventListener("keydown", ev => {
 $("reload").onclick = async () => {
   $("reload").disabled = true;
   try {
-    if (state.view === "lab") { labReport = null; return await loadLab(); }
+    if (state.view === "lab") { labReport = modelReport = null; return await loadLab(); }
     await Promise.all([loadCatalogs(),loadAgents()]);
     switchView(state.view);
   } finally { $("reload").disabled = false; }
 };
-$("lab-sandbox").onclick = () => showLab(true);
-$("lab-harness").onclick = () => showLab(false);
+for (const tab of ["model","sandbox","harness"]) {
+  $("lab-"+tab).onclick = () => loadLab(tab);
+}
+setupLabPlan();
 $("import-lab").onclick = () => $("lab-file").click();
 $("lab-file").onchange = importLab;
 (async function boot() {

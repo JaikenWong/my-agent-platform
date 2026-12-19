@@ -88,14 +88,32 @@
       <section class="view hidden" id="view-lab">
         <div class="lab-toolbar">
           <div class="tabs">
-            <button id="lab-sandbox" aria-pressed="true">Sandbox 对比</button>
+            <button id="lab-model" aria-pressed="true">模型实测</button>
+            <button id="lab-sandbox" aria-pressed="false">Sandbox 对比</button>
             <button id="lab-harness" aria-pressed="false">Harness 对比</button>
           </div>
           <span class="spacer"></span>
           <span class="hint" id="lab-date"></span>
           <button id="import-lab" class="btn" data-icon="upload">导入报告</button>
+          <button id="lab-plan" class="btn primary" data-icon="plus">配置评测</button>
           <input id="lab-file" type="file" accept=".json" hidden>
         </div>
+        <dialog id="lab-dialog" aria-labelledby="plan-title">
+          <form method="dialog">
+            <div class="lab-toolbar"><h2 id="plan-title">配置评测</h2><span class="spacer"></span><button class="btn sm">关闭</button></div>
+            <fieldset id="plan-harness"><legend>执行框架</legend></fieldset>
+            <fieldset id="plan-sandbox"><legend>工具执行环境</legend></fieldset>
+            <div class="plan-options">
+              <label>任务<select id="plan-case"></select></label>
+              <label>每组次数<select id="plan-repeat"><option>1</option><option>2</option><option>3</option></select></label>
+            </div>
+            <label class="plan-live"><input id="plan-live" type="checkbox">使用 DeepSeek 真实模型（可能计费）</label>
+            <p id="plan-size" aria-live="polite"></p>
+            <pre id="plan-command"></pre>
+            <p class="hint">在本机项目根目录执行命令，再导入生成的 JSON 文件。真实模型需预先设置 DEEPSEEK_API_KEY。页面不会发起模型调用。</p>
+            <div class="plan-footer"><button type="button" id="plan-copy" class="btn primary">复制命令</button></div>
+          </form>
+        </dialog>
         <div id="lab-body" aria-live="polite"></div>
       </section>
 
@@ -250,6 +268,7 @@
 <div id="drawer" class="drawer hidden"></div>
 <div id="toast" class="toast"></div>
 <script src="/studio.js"></script>
+<script src="/lab.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

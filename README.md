@@ -82,7 +82,7 @@ make help         # 全部目标
 就绪探针 `/readyz` 会实际探测 DeerFlow 的 agent 管理 API 是否可用。
 
 控制台按工作空间、资源管理、监控与运维分组。工作室管理 Agent，评测中心对照
-Harness 和 Sandbox 的离线结果。资源页管理模型、MCP、Skill、知识库和渠道。
+Harness 和 Sandbox 的离线检查与 DeepSeek 实测结果，支持生成复跑命令。资源页管理模型、MCP、Skill、知识库和渠道。
 可观测性和日志页用于排障。复跑方式见[评测说明](docs/harness-lab.md)。
 
 创建 Agent 走分步向导：**选模型 → 写提示词 → 挂 MCP、Skill 与知识库 → 确认**，

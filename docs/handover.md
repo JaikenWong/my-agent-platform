@@ -18,11 +18,12 @@ LLM 观测走自托管 Langfuse（R-5.7）：Gateway 打开上游 tracer，运�
 Langfuse 清单与接线已进仓库，**本轮未对现场集群 apply**。
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
-详见 [harness-lab.md](harness-lab.md)。真实模型评测、工作室选择执行框架、
+另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可生成复跑命令，默认离线，`--live` 才会计费。
+详见 [harness-lab.md](harness-lab.md)。多任务重复实测、工作室选择执行框架、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
 控制面测试现为 429 项（另 4 个并发用例需 Postgres，设 `PLATFORM_TEST_DATABASE_URL`；另 7 个真实 Gateway E2E 需 `DEERFLOW_SRC`，见第 5 节）、中间件 30 项（含 authz）；
-评测工具单测、`make harness-test`、沙箱矩阵为既有基线。集群同日恢复连接，Pod 与 `/readyz`
+评测工具单测 17 项，`make harness-test` 12 项，沙箱矩阵 36 项。集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 
 ```mermaid
@@ -42,7 +43,7 @@ flowchart LR
   end
   subgraph todo["仍待做"]
     A2A["A2A"]
-    Eval["真实模型评测"]
+    Eval["多任务重复实测"]
     LF["Langfuse 集群实测"]
   end
   done -.-> todo

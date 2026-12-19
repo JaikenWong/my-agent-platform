@@ -1,4 +1,4 @@
-"""Offline adapter for the embedded DeerFlow client, run inside the gateway image."""
+"""Lab adapter for the embedded DeerFlow client, run inside the gateway image."""
 
 import json
 import sys
@@ -48,13 +48,18 @@ class FixtureModel(BaseChatModel):
         if len(calls) >= 2:
             raise RuntimeError("unexpected extra step")
         calls.append([text_of(m) for m in messages if m.type in ("human", "ai", "tool") and m.content])
-        if turn.get("lookup") and len(calls) == 1:
+        if turn.get("predict"):
+            print(json.dumps({"predict": calls[-1]}), flush=True)
+            step = json.loads(sys.stdin.readline())
+        else:
+            step = turn if len(calls) == 1 else {"response": turn["response"]}
+        if step.get("lookup"):
             if "lab_lookup" not in kwargs["tool_names"]:
                 raise RuntimeError("tool missing")
-            call = {"name": "lab_lookup", "args": {"code": turn["lookup"]}, "id": "order1"}
+            call = {"name": "lab_lookup", "args": {"code": step["lookup"]}, "id": "order1"}
             reply = AIMessage(content="", tool_calls=[call])
         else:
-            reply = AIMessage(content=turn["response"])
+            reply = AIMessage(content=step["response"])
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
 
