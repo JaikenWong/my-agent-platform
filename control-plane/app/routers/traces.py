@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.models import TraceRecord
-from app.security import PlatformPrincipal, get_principal, require_permission
+from app.security import PlatformPrincipal, require_permission
 from app.services.observability import load_spans, overview, summarise_traces
 from app.services.tenants import resolve_tenant_id
 
@@ -32,8 +30,8 @@ def _parse_since(value: str | None) -> datetime | None:
 
 @router.get("")
 async def list_traces(
-    principal: PlatformPrincipal = Depends(require_permission("traces:read")),
-    session: AsyncSession = Depends(get_session),
+    principal: Annotated[PlatformPrincipal, Depends(require_permission("traces:read"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
     limit: int = Query(default=100, ge=1, le=500),
     kind: str | None = Query(default=None),
     status: str | None = Query(default=None),
@@ -51,6 +49,7 @@ async def list_traces(
         session,
         tenant_id,
         limit=2000,
+        viewer=principal.deerflow_user_id,
         kind=kind,
         status=status,
         agent_name=agent,
@@ -80,55 +79,25 @@ async def list_traces(
 @router.get("/{trace_id}")
 async def get_trace(
     trace_id: str,
-    principal: PlatformPrincipal = Depends(require_permission("traces:read")),
-    session: AsyncSession = Depends(get_session),
+    principal: Annotated[PlatformPrincipal, Depends(require_permission("traces:read"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, Any]:
     """Return every span of one trace."""
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    rows = list(
-        await session.scalars(
-            select(TraceRecord)
-            .where(TraceRecord.tenant_id == tenant_id, TraceRecord.trace_id == trace_id)
-            .order_by(TraceRecord.started_at)
-        )
+    spans = await load_spans(
+        session,
+        tenant_id,
+        viewer=principal.deerflow_user_id,
+        trace_id=trace_id,
+        limit=None,
     )
-    if not rows:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"trace {trace_id!r} not found",
-        )
-    spans = [
-        {
-            "kind": row.kind,
-            "title": row.title,
-            "status": row.status,
-            "duration_ms": row.duration_ms,
-            "thread_id": row.thread_id,
-            "run_id": row.run_id,
-            "started_at": row.started_at.isoformat() if row.started_at else None,
-            "detail": row.detail or {},
-        }
-        for row in rows
-    ]
-    agent_name = next((row.agent_name for row in rows if row.agent_name), None)
-    summary = summarise_traces(
-        [
-            {
-                "trace_id": trace_id,
-                "kind": span["kind"],
-                "title": span["title"],
-                "status": span["status"],
-                "duration_ms": span["duration_ms"],
-                "agent_name": agent_name,
-                "started_at": span["started_at"],
-                "detail": span["detail"],
-            }
-            for span in spans
-        ]
-    )
+    if not spans:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"trace {trace_id!r} not found")
+    spans.sort(key=lambda item: item["started_at"] or "")
+    summary = summarise_traces(spans)
     return {
         "trace_id": trace_id,
-        "agent_name": agent_name,
+        "agent_name": summary[0]["agent_name"],
         "spans": spans,
         "overview": overview(summary),
     }

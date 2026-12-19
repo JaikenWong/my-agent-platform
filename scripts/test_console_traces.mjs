@@ -79,3 +79,14 @@ test("missing or blank Studio names fall back to the recorded agent", () => {
   assert.equal(ui.observationAgentName("archived"),"archived");
   assert.equal(ui.observationAgentName(null),"DeerFlow");
 });
+
+test("private execution is searchable by harness, model and tool environment", () => {
+  ui.harnessNames = {pi:"Pi Agent"};
+  const row = ui.describeTrace({trace_id:"native",agent_name:"demo",spans:[
+    {kind:"run",status:"succeeded",detail:{harness:"pi",model:"gpt-oss",sandbox:"seatbelt"}}]});
+  assert.equal(row.runtime,"pi");
+  assert.equal(row.label,"Pi Agent");
+  assert.match(row.search,/seatbelt/);
+  assert.match(row.search,/gpt-oss/);
+  assert.equal(row.outcome,"ok");
+});

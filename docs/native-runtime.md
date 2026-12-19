@@ -22,7 +22,7 @@ python extensions/native-runtime/worker.py --tenant acme --model "$MODEL_ID" --o
 - 每轮单独启动框架进程。Python 进程负责模型通信和核对工具回传，每轮最多请求模型两次。沙箱仅承载无参数的只读工具 `text_stats`，统计本轮消息的字符、行和 UTF-8 字节数。框架进程在宿主运行。MCP、Skill、知识库、飞书和审批仍由 DeerFlow 提供。
 - 控制台使用 `POST /agents/{name}/runs` 和状态轮询（前缀 `/platform/v1`）。同步 `/chat` 也会入队。每轮持久化版本、框架入口指纹、模型、工具环境和调用次数。版本、入口指纹或 Docker 镜像变化后需要开启新会话。请在升级框架时重启执行进程。
 - 控制面在提交时预留预算，按 run ID 分别写入实际用量。执行机租约 45 秒，最长排队 120 秒。失联后由控制面标记中断，未派发则释放，派发后用量未知则按预留上限结算。中断的请求不会自动重发。
-- 当前独立框架通过运行记录和用量账本排障。Langfuse 视图展示 DeerFlow tracer 上报并匹配的调用。
+- 独立框架在平台调用链展示每步耗时、工具环境和用量，按租户和执行人过滤。追踪不含用户正文或模型回答。Langfuse 视图展示 DeerFlow tracer 上报并匹配的调用。
 
 ## 离线验证
 
@@ -31,4 +31,26 @@ python extensions/native-runtime/worker.py --tenant acme --model "$MODEL_ID" --o
 ```bash
 python extensions/native-runtime/check.py seatbelt docker
 cd control-plane && python -m pytest tests/test_native.py -q
+```
+
+## OrbStack 会话内启动
+
+使用控制面的 Python 3.12 环境，在仓库根目录运行。需要本机 OrbStack 的 agent-platform 访问权限、已安装的两个框架、Docker 以及支持 Unix socket 和空闲休眠的 llama-server。指定可信的本地模型权重和程序路径。模型别名要与实际权重相符。
+
+```sh
+python scripts/orbstack_workers.py start lab --tenant acme
+python scripts/orbstack_workers.py start native --tenant acme --server "$LLAMA_SERVER" --gguf "$GGUF_PATH" --model gpt-oss-20b
+python scripts/orbstack_workers.py status native --tenant acme
+python scripts/orbstack_workers.py status lab --tenant acme
+```
+
+执行进程由当前登录会话的 launchd 管理。退出登录后需重新启动。启动器固定使用 orbstack 上下文，动态分配回环端口转发 PostgreSQL，读取 platform-secrets 的 platform-database-url 键。仅在进程内改写连接地址。只应在受信任的执行机上启用，部署账户有数据库访问权。此入口适用于与控制面默认预算参数一致的本机部署。更改预算后需同步执行机配置。
+
+独立推理服务只监听用户私有目录内的 Unix socket，空闲 300 秒后休眠。运行记录中的本机 API 费用为 0，不含机器和电力成本。其他未提供账单的模型显示未知。启动日志在 `~/.cache/agent-platform/<tenant>-<kind>/status.log`。status 报告进程状态，控制台在线标志以数据库租约为准。进程意外中断后 launchd 会重启，旧租约最长 45 秒到期，已派发对话不会重试。
+
+停止前等当前任务完成。更新代码后先停止再启动相应进程。
+
+```sh
+python scripts/orbstack_workers.py stop native --tenant acme
+python scripts/orbstack_workers.py stop lab --tenant acme
 ```

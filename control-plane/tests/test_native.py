@@ -113,3 +113,30 @@ async def test_worker_lost(setup, started):
     assert run.status == "interrupted"
     assert (await db.scalar(select(BudgetReservation))).state == ("forfeited" if started else "released")
     assert not await native.claim(db, tenant, token)
+
+
+async def test_private_observation_visibility_and_accounting(setup):
+    from app.routers.traces import get_trace
+    from app.services.observability import load_spans, overview, summarise_traces
+
+    db, agent, tenant, token = setup
+    await native.submit(db, agent, OWNER, ChatRequest(message="private-prompt"), "private")
+    key, _, _ = await native.claim(db, tenant, token)
+    step = {"kind": "model", "duration_ms": 10, "offset_ms": 5, "status": "ok", "input": 11, "output": 4}
+    result = {"usage": [11, 4], "calls": 1, "tools": 0, "reply": "private-reply", "steps": [step], "duration_ms": 20}
+    await native.finish(db, tenant, token, key, result)
+    peer = PlatformPrincipal("acme", "bob", "owner", "user-bob")
+    assert not await load_spans(db, tenant, viewer=peer.deerflow_user_id)
+    assert not await load_spans(db, uuid4(), viewer=OWNER.deerflow_user_id)
+    assert not await load_spans(db, tenant)
+    with pytest.raises(HTTPException) as denied:
+        await get_trace("private", peer, db)
+    assert denied.value.status_code == 404
+    trace = await get_trace("private", OWNER, db)
+    assert [s["kind"] for s in trace["spans"]] == ["run", "model"]
+    assert "private-prompt" not in str(trace) and "private-reply" not in str(trace)
+    assert trace["overview"]["tokens"]["total"] == 15
+    assert trace["overview"]["duration_ms"]["sum"] == 20
+    assert len(await load_spans(db, tenant, viewer=OWNER.deerflow_user_id, kind="model")) == 1
+    assert not await load_spans(db, tenant, viewer=OWNER.deerflow_user_id, agent_name="other")
+    assert overview(summarise_traces(await load_spans(db, tenant, aggregate=True))) == trace["overview"]

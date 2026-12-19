@@ -96,6 +96,7 @@ async def submit(session, agent, principal, body, trace_id):
         "sandbox": runtime.sandbox,
         "version": agent.version,
         "model": definition.model.ref,
+        "billing": worker.targets.get("billing"),
         "build": worker.targets["harnesses"][runtime.harness],
         "sandbox_image": worker.targets.get("sandbox_image") if runtime.sandbox == "docker" else None,
     }
@@ -126,7 +127,7 @@ async def submit(session, agent, principal, body, trace_id):
         thread_id=thread,
         message=body.message,
         native_target=target,
-        trace_id=trace_id,
+        trace_id=trace_id or uuid.uuid4().hex,
     )
 
 
@@ -190,6 +191,7 @@ async def claim(session, tenant, token):
         or agent.deerflow_owner_user_id != run.deerflow_user_id
         or agent.version != target["version"]
         or run.created_at + WAIT <= now
+        or worker.targets.get("billing") != target.get("billing")
         or not supported(definition, worker)
         or (target["sandbox"] == "docker" and worker.targets.get("sandbox_image") != target.get("sandbox_image"))
         or worker.targets["harnesses"].get(target["harness"]) != target["build"]
@@ -229,7 +231,14 @@ async def claim(session, tenant, token):
 async def finish(session, tenant, token, run_id, result):
     run = await renew(session, tenant, token, run_id)
     key = budget.run_key(run_id)
-    run.native_target = {**run.native_target, "model_calls": result["calls"], "tool_calls": result["tools"]}
+    run.native_target = {
+        **run.native_target,
+        "model_calls": result["calls"],
+        "tool_calls": result["tools"],
+        "steps": result.get("steps", []),
+        "duration_ms": result.get("duration_ms"),
+        "usage": result["usage"],
+    }
     if result["usage"] is not None:
         inputs, outputs = result["usage"]
         await usage.record_thread_usage(

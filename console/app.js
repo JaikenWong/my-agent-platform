@@ -750,7 +750,9 @@ async function sendChat() {
     appendBubble(state.current.definition.display_name || state.current.name, out.reply || "(空回复)", "assistant");
     const exec = out.execution;
     if (exec) appendBubble("", harnessNames[exec.harness] + " · " + runtimeSandboxes[exec.sandbox] +
-      " · 模型 " + exec.model_calls + " 次 · 工具 " + exec.tool_calls + " 次", "system");
+      " · 模型 " + exec.model_calls + " 次 · 工具 " + exec.tool_calls + " 次" +
+      (exec.usage ? " · " + (exec.usage[0]+exec.usage[1]).toLocaleString() + " Token" : " · 用量未知") +
+      (exec.duration_ms != null ? " · "+traceDuration(exec.duration_ms) : ""), "system");
   } catch (e) {
     if (pending) pending.remove();
     if (input.isConnected) appendBubble("系统", "调用失败: " + e.message, "system");

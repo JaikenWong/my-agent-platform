@@ -39,8 +39,9 @@ function describeTrace(trace) {
   const method = detail.method || apiSpan?.title?.split(" ")[0];
   const path = detail.path || apiSpan?.title?.split(" ")[1] || "";
   const verb = run ? "RUN" : method || (first.kind || "event").toUpperCase();
+  const runtime = run?.detail?.harness;
   const target = run ? observationAgentName(trace.agent_name) : path || first.title || "运行事件";
-  const label = run ? "Agent 运行" : apiSpan ? traceOperation(method, path) || "接口请求" : "平台事件";
+  const label = runtime ? harnessNames[runtime] : run ? "Agent 运行" : apiSpan ? traceOperation(method, path) || "接口请求" : "平台事件";
   const status = String(first.status || "unknown").toLowerCase();
   const code = detail.status_code;
   const failed = trace.error_count > 0 || code >= 400 || ["failed","error","cancelled","interrupted"].includes(status);
@@ -48,10 +49,10 @@ function describeTrace(trace) {
   const http = {400:"请求错误",401:"未认证",403:"无权限",404:"未找到",409:"冲突",422:"参数错误",
     429:"请求受限",500:"服务异常",502:"网关异常",503:"不可用",504:"超时"};
   const result = outcome === "error" ? http[code] || "失败" : outcome === "ok" ? "成功" : "未知";
-  return {trace, verb, label, target, outcome, result, code: run ? null : code,
+  return {trace, verb, label, target, runtime, outcome, result, code: run ? null : code,
     time: Date.parse(trace.started_at) || 0, duration: trace.duration_ms,
     key: JSON.stringify([verb, run ? trace.agent_name : target]),
-    search: [verb, label, target, path, result, code, trace.trace_id, trace.agent_name].join(" ").toLowerCase()};
+    search: [verb, label, target, runtime, run?.detail?.sandbox, run?.detail?.model, path, result, code, trace.trace_id, trace.agent_name].join(" ").toLowerCase()};
 }
 
 function traceP95(values) {
@@ -107,6 +108,11 @@ function traceDetails(item) {
     const info = el("div","trace-ids");
     info.append(el("span","","模型调用 " + (usage.llm_call_count ?? "—") + " 次"),
       el("span","","输入 " + (usage.total_input_tokens ?? "—") + " · 输出 " + (usage.total_output_tokens ?? "—") + " Token"));
+    if (item.runtime) {
+      info.prepend(el("strong","",item.label + " · " + usage.model + " · " + runtimeSandboxes[usage.sandbox]));
+      info.append(el("span","","工具调用 " + (usage.tool_call_count ?? "—") + " 次"),
+        el("span","",usage.billing === "local" ? "本机推理 · API 费用 0" : "API 费用未知"));
+    }
     if (run.thread_id) info.append(el("code","","会话 " + run.thread_id));
     box.append(info);
   }
@@ -115,7 +121,11 @@ function traceDetails(item) {
     const max = Math.max(1,...trace.spans.map(s=>s.duration_ms || 0));
     for (const span of trace.spans) {
       const row = el("div","trace-step");
-      const name = span.kind === "run" ? item.target : span.title || span.kind;
+      let name = span.kind === "run" ? item.target : span.title || span.kind;
+      if (span.kind === "model" && span.detail?.input != null) {
+        name += " · 输入 " + span.detail.input + " / 输出 " + span.detail.output;
+      }
+      if (span.status === "error") name += " · 失败";
       const track = el("div","wf-track");
       if (Number.isFinite(span.duration_ms)) {
         const bar = el("div","wf-bar" + (["error","failed"].includes(span.status) ? " err" : span.kind === "run" ? " run" : ""));
@@ -175,7 +185,7 @@ function traceRow(item, grouped) {
   add(traceDuration(item.duration),"trace-duration");
   add(traceTime(item.time),"trace-at");
   const links = el("div","trace-links");
-  if (!grouped && item.trace.kinds.run && canReadLangfuse()) {
+  if (!grouped && item.trace.kinds.run && !item.runtime && canReadLangfuse()) {
     const lf = el("button","link-btn","Langfuse");
     lf.onclick = () => showObservations(true,item.trace.trace_id);
     links.append(lf);

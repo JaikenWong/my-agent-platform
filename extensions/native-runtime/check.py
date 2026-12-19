@@ -23,6 +23,11 @@ async def check(client, harness, backend, root, config):
     )
     out = await turn.execute()
     tools = int(backend != "disabled")
+    steps = out.pop("steps")
+    duration = out.pop("duration_ms")
+    assert [s["kind"] for s in steps] == (["model", "tool", "model"] if tools else ["model"])
+    assert all(s["status"] == "ok" and 0 <= s["offset_ms"] <= duration for s in steps)
+    assert all(s["input"] == 11 and s["output"] == 3 for s in steps if s["kind"] == "model")
     assert out == {
         "reply": "done",
         "calls": 1 + tools,

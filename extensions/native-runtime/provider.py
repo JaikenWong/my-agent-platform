@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -48,7 +49,20 @@ class Turn:
         self.client = client
         self.enabled = target["sandbox"] != "disabled"
         self.pending = self.output = self.answer = None
-        self.metrics = {"calls": 0, "tools": 0, "usage": [0, 0]}
+        self.metrics = {"calls": 0, "tools": 0, "usage": [0, 0], "steps": []}
+
+    async def measure(self, kind, invoke, *args):
+        start = time.monotonic()
+        step = {"kind": kind, "offset_ms": round((start - self.start) * 1000), "status": "error"}
+        self.metrics["steps"].append(step)
+        try:
+            result = await invoke(*args)
+            if kind == "model" and self.metrics["usage"] is not None:
+                step.update(input=result["input"], output=result["output"])
+            step["status"] = "ok"
+            return result
+        finally:
+            step["duration_ms"] = round((time.monotonic() - start) * 1000)
 
     async def predict(self, event):
         if (
@@ -152,9 +166,9 @@ class Turn:
                     await proc.stdin.drain()
                     event = json.loads(await proc.stdout.readline())
                     if event["kind"] == "model":
-                        payload = await self.predict(event)
+                        payload = await self.measure("model", self.predict, event)
                     elif event["kind"] == "tool":
-                        payload = await self.tool()
+                        payload = await self.measure("tool", self.tool)
                     elif (
                         event["kind"] == "done"
                         and self.answer
@@ -172,6 +186,7 @@ class Turn:
                     await proc.wait()
 
     async def execute(self):
+        self.start = time.monotonic()
         try:
             self.metrics["reply"] = await asyncio.wait_for(self.drive(), timeout=75)
         except Refused as exc:
@@ -182,4 +197,5 @@ class Turn:
             self.metrics["error"] = "无法连接模型服务。"
         except Exception:
             self.metrics["error"] = "执行框架、模型响应或工具环境异常。请检查运行依赖。"
+        self.metrics["duration_ms"] = round((time.monotonic() - self.start) * 1000)
         return self.metrics

@@ -53,7 +53,7 @@ async def work(tenant, token, client, roots, configs):
                 await asyncio.gather(task, return_exceptions=True)
 
 
-async def serve(args, url, key):
+async def serve(args, url, key, socket=None):
     token = uuid.uuid4()
     builds, roots, configs = {}, {}, {"disabled": None}
     for harness in args.only or ("pi", "dsh"):
@@ -62,6 +62,8 @@ async def serve(args, url, key):
     for name in args.sandbox or ():
         configs[name] = sandbox.prepare(name)
     targets = {"harnesses": builds, "model": args.model, "sandboxes": list(configs)}
+    if socket:
+        targets["billing"] = "local"
     if "docker" in configs:
         targets["sandbox_image"] = configs["docker"]["image"]
     async with SessionFactory.begin() as session:
@@ -77,7 +79,11 @@ async def serve(args, url, key):
         )
         headers = {"Authorization": "Bearer " + key} if key else {}
         async with httpx.AsyncClient(
-            base_url=url, headers=headers, timeout=25, trust_env=False
+            base_url=url,
+            headers=headers,
+            timeout=25,
+            trust_env=False,
+            transport=httpx.AsyncHTTPTransport(uds=socket) if socket else None,
         ) as client:
             await work(tenant, token, client, roots, configs)
     finally:
@@ -99,6 +105,13 @@ def main():
     args = parser.parse_args()
     url = os.environ.pop("NATIVE_MODEL_BASE_URL", "").rstrip("/") + "/"
     key = os.environ.pop("NATIVE_MODEL_API_KEY", "")
+    socket = os.environ.pop("NATIVE_MODEL_SOCKET", "")
+    if socket:
+        if url != "/" or key or not Path(socket).is_socket():
+            parser.error(
+                "NATIVE_MODEL_SOCKET requires a local socket without a URL or API key"
+            )
+        url = "http://localhost/v1/"
     parsed = urlsplit(url)
     local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
     if not (
@@ -120,7 +133,7 @@ def main():
     ):
         os.environ.pop(name, None)
     try:
-        asyncio.run(serve(args, url, key))
+        asyncio.run(serve(args, url, key, socket))
     except native.LeaseLost as exc:
         raise SystemExit(str(exc)) from None
 
