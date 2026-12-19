@@ -4,6 +4,11 @@
 # The traces stay in Postgres. The two lanes are independent: Loki being
 # down does not affect the traces, and the trace store being down does not
 # affect the logs.
+#
+# loki-data is ReadWriteOnce. The default RollingUpdate starts the new Pod
+# while the old one still holds the volume, so Loki fails to init the
+# filesystem delete store (`init compactor: failed to init delete store:
+# timeout`) and `make k8s-up` exits 2. Recreate stops the old Pod first.
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -77,6 +82,8 @@ metadata:
     app: loki
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: loki

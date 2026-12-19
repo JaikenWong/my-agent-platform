@@ -63,7 +63,8 @@ kubectl wait --for=condition=Ready pod -l app=deerflow-gateway -n "$NAMESPACE" -
 echo "==> the log lane (Loki and the collector)"
 kubectl apply -f deploy/k8s/36-loki.yaml
 kubectl apply -f deploy/k8s/37-log-collector.yaml
-kubectl wait --for=condition=Ready pod -l app=loki -n "$NAMESPACE" --timeout=180s
+# Recreate has a short window with no Ready Loki Pod; wait on the Deployment.
+kubectl rollout status deployment/loki -n "$NAMESPACE" --timeout=180s
 
 echo "==> the console and the sandbox provisioner"
 apply_local deploy/k8s/25-console.yaml

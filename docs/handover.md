@@ -380,6 +380,14 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    `v20261219-ddf8493` 才起来。现在清单恢复 tag，`make k8s-up` 改写成刚构建的版本 tag；
    仓库镜像的 digest 钉扎不动。`scripts/k8s-pin-digests.py --write` 也不会再钉未推送的本地镜像。
 
+13. **Loki 的 RWO 卷不能走默认 RollingUpdate。** `loki-data` 是 `ReadWriteOnce`。
+   默认滚动会先起新 Pod，旧 Pod 还占着卷，新进程卡在
+   `init compactor: failed to init delete store: timeout`，
+   `make k8s-up` 等 Loki Ready 超时后以 2 退出。清单已声明
+   `strategy: Recreate`；`k8s-up.sh` 改为 `kubectl rollout status deployment/loki`。
+   清单未声明 strategy 时，`kubectl apply` 会保留集群上已有的手工 Recreate，
+   所以仓库清单必须自己写上 Recreate。
+
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
