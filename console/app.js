@@ -1574,6 +1574,11 @@ $("sync-skills").onclick = () => syncEverything("Skill 已同步");
 $("reload-traces").onclick = () => loadTraces();
 $("reload-alerts").onclick = () => loadAlerts();
 $("login-button") && ($("login-button").onclick = () => {
+  // The identity provider always redirects to /. Restore only this known local view.
+  try {
+    if (location.hash === "#traces/langfuse") sessionStorage.setItem("returnToLangfuse", "1");
+    else sessionStorage.removeItem("returnToLangfuse");
+  } catch { /* Storage may be unavailable in private browsing. */ }
   window.location.href = "/platform/v1/auth/login";
 });
 $("logout-link") && ($("logout-link").onclick = async (event) => {
@@ -1659,7 +1664,13 @@ $("lab-file").onchange = importLab;
     $(id).hidden = !canWriteCatalog();
   }
   if (location.hash === "#lab/jobs") labTab = "jobs";
-  const view = location.hash === "#lab/jobs" ? "lab" : location.hash.slice(1);
+  let langfuse = location.hash === "#traces/langfuse";
+  try {
+    if (!location.hash && sessionStorage.getItem("returnToLangfuse") === "1") langfuse = true;
+    sessionStorage.removeItem("returnToLangfuse");
+  } catch { /* Direct hash navigation still works. */ }
+  if (langfuse) $("lf-view").hidden = false;
+  const view = langfuse ? "traces" : location.hash === "#lab/jobs" ? "lab" : location.hash.slice(1);
   if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
   await Promise.all([loadCatalogs(),loadAgents()]);
   if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);

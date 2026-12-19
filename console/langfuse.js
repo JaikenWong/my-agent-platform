@@ -3,6 +3,8 @@ let observationRequest = 0;
 
 function showObservations(active, traceId = "") {
   const request = ++observationRequest;
+  const hash = active ? "#traces/langfuse" : "#traces";
+  if (location.hash !== hash) history.replaceState(null, "", hash);
   $("platform-tab").onclick = () => showObservations(false);
   $("langfuse-tab").onclick = () => showObservations(true);
   $("platform-tab").setAttribute("aria-pressed", !active);
