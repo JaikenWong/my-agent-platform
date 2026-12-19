@@ -89,6 +89,7 @@
         <div class="lab-toolbar">
           <div class="tabs">
             <button id="lab-model" aria-pressed="true">模型实测</button>
+            <button id="lab-jobs" aria-pressed="false">任务记录</button>
             <button id="lab-sandbox" aria-pressed="false">Sandbox 对比</button>
             <button id="lab-harness" aria-pressed="false">Harness 对比</button>
           </div>
@@ -109,9 +110,16 @@
             </div>
             <label class="plan-live"><input id="plan-live" type="checkbox">使用 DeepSeek 真实模型（可能计费）</label>
             <p id="plan-size" aria-live="polite"></p>
-            <pre id="plan-command"></pre>
-            <p class="hint">在本机项目根目录执行命令，再导入生成的 JSON 文件。真实模型需预先设置 DEEPSEEK_API_KEY。页面不会发起模型调用。</p>
-            <div class="plan-footer"><button type="button" id="plan-copy" class="btn primary">复制命令</button></div>
+            <details id="plan-local">
+              <summary>本机命令与报告导入</summary>
+              <pre id="plan-command"></pre>
+              <p class="hint">在本机项目根目录执行命令，再导入生成的 JSON 文件。真实模型需预先设置 DEEPSEEK_API_KEY。</p>
+            </details>
+            <p id="plan-status" role="status" class="hint"></p>
+            <div class="plan-footer">
+              <button type="button" id="plan-copy" class="btn">复制命令</button>
+              <button type="button" id="plan-run" class="btn primary">开始回放</button>
+            </div>
           </form>
         </dialog>
         <div id="lab-body" aria-live="polite"></div>
@@ -269,6 +277,7 @@
 <div id="toast" class="toast"></div>
 <script src="/studio.js"></script>
 <script src="/lab.js"></script>
+<script src="/lab-jobs.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

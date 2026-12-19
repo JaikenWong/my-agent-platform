@@ -577,5 +577,32 @@ td:first-child {font-weight:550}
   .trial-cell small {margin-left:14px}
   .trial-cell .track {margin-top:4px}
   #lab-date {flex-basis:100%}
+  #lab-date:empty {display:none}
   #lab-dialog {padding:18px}
+}
+
+/* Tenant replay queue */
+#plan-local {margin:12px 0}
+#plan-local summary {font-size:13px;color:var(--text-2);cursor:pointer}
+#plan-status {margin-top:16px}
+.plan-footer {gap:10px}
+.jobs-panel>.hint {margin:8px 0 18px}
+.job-empty {padding:44px 10px;text-align:center;color:var(--text-3)}
+.job-line {display:grid;grid-template-columns:minmax(0,1fr) 160px 184px;gap:22px;align-items:center;padding:20px 0;border-top:1px solid var(--border)}
+.job-line:last-child {padding-bottom:0}
+.job-line>.lab-toolbar {justify-content:flex-end;gap:6px}
+.job-info {overflow-wrap:anywhere}
+.job-config {font-size:13px;color:var(--text-2);margin:5px 0}
+.job-progress {display:grid;gap:7px;color:var(--text-3);font-size:12px;font-variant-numeric:tabular-nums}
+.job-progress progress {accent-color:var(--primary);width:100%;height:7px;border:0;border-radius:5px;overflow:hidden}
+.job-progress progress::-webkit-progress-bar {background:var(--panel-3)}
+.job-progress progress::-webkit-progress-value {background:var(--primary)}
+@media(max-width:1050px){
+  .job-line {grid-template-columns:1fr 148px;gap:12px}
+  .job-line>.lab-toolbar {grid-column:1/-1;justify-content:flex-start}
+}
+@media(max-width:700px){
+  #view-lab>.lab-toolbar>.tabs {flex-wrap:wrap;gap:4px 12px}
+  #view-lab .lab-toolbar select {max-width:100%}
+  .job-line {display:flex;flex-direction:column;align-items:stretch}
 }

@@ -24,6 +24,7 @@ from app.routers import authz as authz_router
 from app.routers import catalog as catalog_router
 from app.routers import channels as channels_router
 from app.routers import confirmations as confirmations_router
+from app.routers import lab as lab_router
 from app.routers import logs as logs_router
 from app.routers import runs as runs_router
 from app.routers import metrics as metrics_router
@@ -171,6 +172,7 @@ app.include_router(channels_router.router)
 app.include_router(confirmations_router.router)
 app.include_router(authz_router.router)
 app.include_router(runs_router.router)
+app.include_router(lab_router.router)
 app.include_router(logs_router.router)
 app.include_router(metrics_router.router)
 app.include_router(quota_router.router)

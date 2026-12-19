@@ -573,3 +573,32 @@ class PendingConfirmation(Base):
     handed_off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+
+
+class LabRunner(Base):
+    """One renewable execution slot per tenant, shared across API replicas."""
+
+    __tablename__ = "lab_runners"
+    __table_args__ = {"schema": SCHEMA}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{SCHEMA}.tenants.id"), primary_key=True)
+    token: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    targets: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class LabJob(Base):
+    __tablename__ = "lab_jobs"
+    __table_args__ = (
+        Index("ix_lab_tenant_status_created", "tenant_id", "status", "created_at"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{SCHEMA}.tenants.id"))
+    actor: Mapped[str] = mapped_column(String(255))
+    plan: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    trials: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

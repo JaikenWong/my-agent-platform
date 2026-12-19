@@ -1557,7 +1557,7 @@ $("reload").onclick = async () => {
     switchView(state.view);
   } finally { $("reload").disabled = false; }
 };
-for (const tab of ["model","sandbox","harness"]) {
+for (const tab of labTabs) {
   $("lab-"+tab).onclick = () => loadLab(tab);
 }
 setupLabPlan();
@@ -1573,7 +1573,8 @@ $("lab-file").onchange = importLab;
   for (const id of ["add-model","add-mcp","add-knowledge","sync-models","sync-mcp","sync-skills","add-binding"]) {
     $(id).hidden = !canWriteCatalog();
   }
-  const view = location.hash.slice(1);
+  if (location.hash === "#lab/jobs") labTab = "jobs";
+  const view = location.hash === "#lab/jobs" ? "lab" : location.hash.slice(1);
   if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view);
   await Promise.all([loadCatalogs(),loadAgents()]);
   if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);

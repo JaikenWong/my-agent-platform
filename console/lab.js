@@ -32,10 +32,14 @@ function validateTrials(report) {
 
 async function loadLab(tab = labTab) {
   labTab = tab;
+  const hash = tab === "jobs" ? "#lab/jobs" : "#lab";
+  if (state.view === "lab" && location.hash !== hash) history.replaceState(null,"",hash);
   const model = tab === "model";
-  for (const key of ["model","sandbox","harness"]) $("lab-"+key).setAttribute("aria-pressed",tab === key);
+  for (const key of labTabs) $("lab-"+key).setAttribute("aria-pressed",tab === key);
   $("lab-date").textContent = "";
+  stopJobPoll();
   $("lab-body").textContent = "正在读取报告…";
+  if (tab === "jobs") return loadJobs();
   try {
     if (model && !modelReport) {
       const data = await (await fetch("/lab-model.json",{cache:"no-store"})).json();
@@ -173,6 +177,7 @@ function setupLabPlan() {
     }
   }
   for (const [key,name] of Object.entries(caseNames)) $("plan-case").append(new Option(name,key));
+  let history, plan, loading, submitting = false;
   function update() {
     const selected = id => [...$(id).querySelectorAll("input:checked")].map(i=>i.value);
     const loops = selected("plan-harness"), boxes = selected("plan-sandbox");
@@ -181,6 +186,17 @@ function setupLabPlan() {
     const invalid = !n || (live && n>9);
     $("plan-size").textContent = !n ? "至少选择一个框架和一个环境" : invalid ? "真实模型每次最多 9 组，请减少选择或次数" :
       n+" 组 · "+(live?"最多 "+n*2+" 次模型请求":"离线回放，不使用 API");
+    plan = {harnesses:loops,sandboxes:boxes,case:$("plan-case").value,repeat};
+    const reason = live ? "真实模型只可在本机运行。页面回放不会消耗模型额度。" :
+      loading ? "正在检查评测进程…" : !history ? "任务接口不可用，仍可使用本机命令。" :
+      !history.can_write ? "只有租户管理员或所有者可以发起回放。" :
+      !history.targets ? "评测进程未连接，可复制命令在本机运行。" :
+      history.jobs.some(jobActive) ? "租户已有评测任务，请在任务记录中查看进度。" :
+      unsupportedPlan(plan,history.targets);
+    $("plan-status").textContent = reason || "使用租户评测进程执行，进度和结果保存在任务记录中。";
+    $("plan-run").disabled = invalid || !!reason || submitting;
+    $("plan-run").hidden = live;
+    if (live) $("plan-local").open = true;
     $("plan-copy").disabled = invalid;
     const filename = "lab-report-"+Date.now()+".json";
     $("plan-command").textContent = invalid ? "" : ["python3 scripts/harness-lab/compare.py",
@@ -189,7 +205,31 @@ function setupLabPlan() {
     $("plan-copy").textContent = "复制命令";
   }
   dialog.onchange = update;
-  $("lab-plan").onclick = () => { $("plan-live").checked = false; update(); dialog.showModal(); };
+  $("lab-plan").onclick = async () => {
+    $("plan-live").checked = false;
+    $("plan-local").open = false;
+    history = null;
+    loading = true;
+    update();
+    dialog.showModal();
+    try { history = await api("GET",jobsPath); }
+    catch { history = null; }
+    loading = false;
+    update();
+  };
+  $("plan-run").onclick = async () => {
+    if (submitting || $("plan-live").checked) return;
+    submitting = true;
+    $("plan-run").disabled = true;
+    try {
+      await api("POST",jobsPath,plan);
+      dialog.close();
+      await loadLab("jobs");
+    } catch (err) {
+      $("plan-status").textContent = err.message;
+      $("plan-run").disabled = false;
+    } finally { submitting = false; }
+  };
   $("plan-copy").onclick = async () => {
     try {
       await navigator.clipboard.writeText($("plan-command").textContent);
