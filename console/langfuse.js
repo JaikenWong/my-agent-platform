@@ -5,6 +5,12 @@ function canReadLangfuse() {
   return ["owner", "admin"].includes(state.identity?.role) || (state.identity?.provider === "dev" && !state.identity.role);
 }
 
+function langfuseAgentTitle(tag, name) {
+  const title = el(tag, "", observationAgentName(name));
+  if (name && title.textContent !== name) title.title = name;
+  return title;
+}
+
 function showObservations(active, traceId = "") {
   const request = ++observationRequest;
   const hash = active ? "#traces/langfuse" : "#traces/platform";
@@ -29,7 +35,7 @@ function showObservations(active, traceId = "") {
   }
   content.replaceChildren(el("div", "panel", "正在匹配 Langfuse 追踪…"));
   const query = traceId ? "?trace_id=" + encodeURIComponent(traceId) : "";
-  return api("GET", "/platform/v1/langfuse" + query).then(({runs}) => {
+  return Promise.all([api("GET", "/platform/v1/langfuse" + query), state.agentsReady]).then(([{runs}]) => {
     if (request !== observationRequest) return;
     if (!runs.length) {
       content.replaceChildren(el("div", "panel", "还没有匹配的 Langfuse 追踪。请确认 DeerFlow 已开启追踪，数据写入后刷新。"));
@@ -44,7 +50,7 @@ function showObservations(active, traceId = "") {
     for (const run of runs) {
       const button = el("button", "lf-run");
       const stamp = new Date(run.started_at).toLocaleString("zh-CN", {hour12:false});
-      button.append(el("b", "", run.agent || "DeerFlow"), el("time", "", stamp),
+      button.append(langfuseAgentTitle("b", run.agent), el("time", "", stamp),
         el("span", "hint", run.trace_id.slice(0,12) + " · " + run.roots + " 条追踪"));
       button.onclick = async () => {
         selected = run.id;
@@ -71,7 +77,7 @@ function renderLangfuse(detail, run, data) {
   const tokens = generations.reduce((sum, s) => sum + s.tokens, 0);
   const duration = ms => ms == null ? "—" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(2) + " s";
   const head = el("div", "panel");
-  head.append(el("h2", "", run.agent || "DeerFlow"), el("div", "hint", "平台 Trace · " + run.trace_id));
+  head.append(langfuseAgentTitle("h2", run.agent), el("div", "hint", "平台 Trace · " + run.trace_id));
   const metrics = el("div", "lf-metrics");
   for (const [label, value] of [["运行耗时", duration(run.duration_ms)], ["模型调用", generations.length],
     ["工具调用", spans.filter(s => s.kind === "TOOL").length], ["Token", tokens.toLocaleString()]]) {

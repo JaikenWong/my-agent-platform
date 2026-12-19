@@ -2,6 +2,7 @@
 
 const state = {
   agents: [],
+  agentsReady: null,
   models: [],
   mcp: [],
   liveMcp: [],
@@ -1499,8 +1500,9 @@ $("lab-file").onchange = importLab;
   } catch { /* Direct hash navigation still works. */ }
   const source = hash === "#traces/platform" ? "platform" : hash === "#traces/langfuse" ? "langfuse" : null;
   const view = source ? "traces" : hash === "#lab/jobs" ? "lab" : hash.slice(1);
+  state.agentsReady = loadAgents();
   if (Object.hasOwn(VIEW_META,view) && view !== "agents") switchView(view, source);
-  await Promise.all([loadCatalogs(),loadAgents()]);
+  await Promise.all([loadCatalogs(),state.agentsReady]);
   if (!["lab","channels","logs","traces","alerts"].includes(state.view)) switchView(state.view);
   refreshAlertsCount();
   setInterval(() => {

@@ -24,6 +24,13 @@ function traceOperation(method, path) {
     langfuse:"模型调用详情",traces:"调用详情",catalog:"资源目录",audit:"操作审计"})[area];
 }
 
+// Both observability views use the current tenant's Studio names.
+function observationAgentName(name) {
+  if (!name) return "DeerFlow";
+  const agent = state.agents.find(a => a.name === name);
+  return agent?.definition?.display_name?.trim() || name;
+}
+
 function describeTrace(trace) {
   const apiSpan = trace.spans.find(s => s.kind === "api");
   const run = trace.spans.find(s => s.kind === "run");
@@ -32,7 +39,7 @@ function describeTrace(trace) {
   const method = detail.method || apiSpan?.title?.split(" ")[0];
   const path = detail.path || apiSpan?.title?.split(" ")[1] || "";
   const verb = run ? "RUN" : method || (first.kind || "event").toUpperCase();
-  const target = run ? trace.agent_name || "DeerFlow" : path || first.title || "运行事件";
+  const target = run ? observationAgentName(trace.agent_name) : path || first.title || "运行事件";
   const label = run ? "Agent 运行" : apiSpan ? traceOperation(method, path) || "接口请求" : "平台事件";
   const status = String(first.status || "unknown").toLowerCase();
   const code = detail.status_code;
@@ -43,7 +50,8 @@ function describeTrace(trace) {
   const result = outcome === "error" ? http[code] || "失败" : outcome === "ok" ? "成功" : "未知";
   return {trace, verb, label, target, outcome, result, code: run ? null : code,
     time: Date.parse(trace.started_at) || 0, duration: trace.duration_ms,
-    key: JSON.stringify([verb,target]), search: [verb, label, target, path, result, code, trace.trace_id, trace.agent_name].join(" ").toLowerCase()};
+    key: JSON.stringify([verb, run ? trace.agent_name : target]),
+    search: [verb, label, target, path, result, code, trace.trace_id, trace.agent_name].join(" ").toLowerCase()};
 }
 
 function traceP95(values) {
@@ -107,7 +115,7 @@ function traceDetails(item) {
     const max = Math.max(1,...trace.spans.map(s=>s.duration_ms || 0));
     for (const span of trace.spans) {
       const row = el("div","trace-step");
-      const name = span.kind === "run" ? trace.agent_name || "Agent 运行" : span.title || span.kind;
+      const name = span.kind === "run" ? item.target : span.title || span.kind;
       const track = el("div","wf-track");
       if (Number.isFinite(span.duration_ms)) {
         const bar = el("div","wf-bar" + (["error","failed"].includes(span.status) ? " err" : span.kind === "run" ? " run" : ""));
@@ -153,6 +161,9 @@ function traceRow(item, grouped) {
     action.append(el("span","trace-tokens",formatTokens(item.trace.tokens.total)+" Token"));
   }
   action.title = item.verb + " " + item.target;
+  if (item.verb === "RUN" && item.trace.agent_name && item.trace.agent_name !== item.target) {
+    action.title += " (" + item.trace.agent_name + ")";
+  }
   add(action,"trace-operation");
   if (grouped) {
     add(String(item.count),"trace-count");
@@ -282,7 +293,7 @@ async function loadTraces() {
   traceTable.total = 0;
   list.replaceChildren(el("div","trace-empty","正在读取调用记录…"));
   try {
-    const data = await api("GET","/platform/v1/traces?"+params);
+    const [data] = await Promise.all([api("GET","/platform/v1/traces?"+params), state.agentsReady]);
     if (traceTable.request !== request) return;
     traceTable.total = data.overview.traces;
     traceTable.items = data.traces.map(describeTrace);

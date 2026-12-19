@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const ui = vm.createContext({state:{}});
+const ui = vm.createContext({state:{agents:[]}});
 for (const file of ["traces", "langfuse"]) {
   vm.runInContext(readFileSync(new URL("../console/"+file+".js", import.meta.url), "utf8"), ui);
 }
@@ -56,4 +56,26 @@ test("a multi-span run keeps its agent and never presents unknown as success", (
   assert.equal(run.code,null);
   trace.error_count=2;
   assert.equal(ui.groupedTraces([ui.describeTrace(trace)])[0].failures,1);
+});
+
+test("Langfuse and trace rows use Studio names without merging distinct agents", () => {
+  ui.state.agents = ["channel-agent","support"].map(name => ({name,definition:{display_name:"渠道机器人"}}));
+  ui.el = (tag, cls, textContent) => ({tag, textContent});
+  for (const tag of ["b","h2"]) {
+    const title = ui.langfuseAgentTitle(tag,"channel-agent");
+    assert.equal(title.textContent,"渠道机器人");
+    assert.equal(title.title,"channel-agent");
+  }
+  const rows = ui.state.agents.map(({name}) => ui.describeTrace({agent_name:name,spans:[{kind:"run"}]}));
+  assert.equal(rows[0].target,"渠道机器人");
+  assert.match(rows[0].search,/渠道机器人/);
+  assert.match(rows[0].search,/channel-agent/);
+  assert.equal(ui.groupedTraces(rows).length,2);
+});
+
+test("missing or blank Studio names fall back to the recorded agent", () => {
+  ui.state.agents = [{name:"orders",definition:{display_name:" "}}];
+  assert.equal(ui.observationAgentName("orders"),"orders");
+  assert.equal(ui.observationAgentName("archived"),"archived");
+  assert.equal(ui.observationAgentName(null),"DeerFlow");
 });
