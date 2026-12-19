@@ -90,6 +90,7 @@ flowchart TB
 | R-1.5 | Agent 归档后不再接受新会话 | `archive` 后网关侧删除定义 | 已完成 |
 | R-1.6 | 工作室区分内部标识与展示名，清空 MCP 或 Skill 选择后保持禁用 | 继承默认需明确选择，投影以空数组表示禁用。见 `test_projection.py` | 已实现 |
 | R-1.7 | 工作室核对版本差异、编辑后发布、恢复历史为新版本 | owner / admin 通过 `versions:read` 和 `versions:write` 管理历史。写入检查 `expected_version`，沿用发布校验与审计。见 `test_releases.py` | 已实现，隔离 PostgreSQL 验证并发发布 |
+| R-1.8 | 已发布 Agent 编排工作流，手动控制步骤交接 | 工作室「编排工作流」及 `make workflow-test DEERFLOW_SRC=../deer-flow` | 部分，支持导出与上游插件集成测试。运行需个人会话，未在集群启用插件 |
 
 ### R-2 目录（模型 / MCP / Skill / 知识库）
 
@@ -228,6 +229,7 @@ flowchart TD
 | R-10.5 | 评测中心查看快照和导入本机报告 | `/#lab` 配置组合并生成本机复跑命令，查看模型实测、耗时与用量，导入 schema 1 / 2 | 已完成 |
 | R-10.6 | 租户在线发起离线回放，进度持久化，支持取消、下载和历史对比 | `/#lab/jobs`，`/platform/v1/lab/jobs`，`test_lab.py` 和 `test_lab_postgres.py`。OrbStack 控制台两轮各 9/9，已验证取消和历史对比。隔离库 8 个并发提交仅 1 个入队 | 已完成（需要为租户启动独立评测进程，仅限合成任务） |
 | R-10.7 | OrbStack 独立回放与对话执行进程，独立框架的私有追踪 | [本机进程](native-runtime.md) · `test_native.py` · `test_orbstack_workers.py`，按租户和执行人过滤，对照模型与工具耗时、用量及本机 API 费用 | 已实现，集群验收记录见交接 |
+| R-10.8 | 实测 AioSandbox 容器生命周期 | `make aio-sandbox-test`，真实上游客户端创建后执行命令、读写文件、销毁，客户端异常时检查清理 | 已完成独立测试，不计入三框架矩阵 |
 
 ## 5. 质量约束
 

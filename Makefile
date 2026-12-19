@@ -98,3 +98,12 @@ feishu-verify:
 gateway-confirm-e2e:
 	@test -n "$(DEERFLOW_SRC)" || (echo "usage: make gateway-confirm-e2e DEERFLOW_SRC=/path/to/deer-flow" && exit 2)
 	cd $(CONTROL_PLANE) && DEERFLOW_SRC=$(DEERFLOW_SRC) ./.venv/bin/python -m pytest tests/e2e -q
+
+.PHONY: workflow-test
+workflow-test:
+	@test -n "$(DEERFLOW_SRC)" || (echo "usage: make workflow-test DEERFLOW_SRC=/path/to/deer-flow" && exit 2)
+	cd "$(DEERFLOW_SRC)/backend" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$$PWD/tests:$$PWD" .venv/bin/python -m pytest -c pyproject.toml -p no:cacheprovider --asyncio-mode=auto -q "$(CURDIR)/scripts/workflow_acceptance.py"
+
+.PHONY: aio-sandbox-test
+aio-sandbox-test:
+	python3 scripts/harness-lab/aio_check.py

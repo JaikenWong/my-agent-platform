@@ -185,3 +185,11 @@ Langfuse 列表、详情和平台调用链使用工作室当前的 Agent 展示�
 快照在 PostgreSQL 的 `knowledge_reviews` 表中，未删除前保留。初始仅自己可见。创建者可设为全租户只读或可复跑，授权范围包含问答与所有证据，不包含 Agent、底层知识库或其他资源。复跑以原始材料重新打分，保留首次结果。撤销后后续请求会重新检查权限，已读副本不能收回。创建、分享、撤销、复跑、删除写入审计，审计详情不保存问答和证据。分享修改使用版本号，旧页面更新被拒时请刷新。
 
 接口前缀为 `/platform/v1/catalog/knowledge-reviews`。查看使用 `knowledge:read`，创建、修改分享范围与删除使用 `knowledge:write`，复跑使用 `knowledge_eval:write` 并检查快照授权。上游 DeerFlow 无需修改。
+
+### 编排 DeerFlow 脚本工作流
+
+工作室「编排工作流」可选择 2 到 6 个步骤。每步使用已发布的 DeerFlow Agent，接收原始任务、本步说明和上一步输出，可在交接前暂停。任务与说明只进入参数，控制台不会执行脚本或把内容提交到控制面。关闭窗口后草稿清空。上一步输出可能含有敏感内容，交给下一步前请核实权限和数据范围。
+
+实际执行需在部署侧安装并配置上游 `deerflow-extension-workflows`，明确授权 Agent。用个人会话登录该部署，在 Script workflows 中分别粘贴脚本与 JSON 参数，再确认运行。平台内部令牌无法启动插件，工作室不代为使用共享账号。插件按 Agent 名称解析执行目标，运行前请检查目标版本。上游运行记录包含子任务的 thread 和 run。检查状态时复用原记录，避免重新发起带副作用的任务。
+
+开发环境准备好上游 backend 的 Python 3.12 虚拟环境、QuickJS、Node.js 后，执行 `make workflow-test DEERFLOW_SRC=../deer-flow`。测试让上游插件运行控制台实际导出的脚本，由其测试用 AgentRuns 接收任务，覆盖前后交接、所有者隔离、未授权拒绝、幂等提交、暂停、取消和恢复。没有修改 DeerFlow 或调用真实模型。
