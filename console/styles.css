@@ -818,3 +818,5 @@ td:first-child {font-weight:550}
 .review-source .review-answer {margin:8px 0}
 .review-source .missing,#review-error {color:var(--danger)}
 #review-error:not(:empty) {margin-top:14px;overflow-wrap:anywhere}
+.review-link {display:inline;margin:0 4px;padding:1px 7px;border-radius:5px;background:#ebe9ff;color:#4535c9;font-size:12px;text-align:left;overflow-wrap:anywhere}
+.review-link:hover {background:#dedbff;text-decoration:underline}

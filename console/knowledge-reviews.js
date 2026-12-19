@@ -126,6 +126,21 @@ async function openReview(id) {
   if (request === reviewDetailRequest) showReview(row);
 }
 
+function reviewParts(answer, sources) {
+  const links = /\[(?:\\.|[^\[\]\\\n])+\]\(#(?:user-content-)?knowledge-(source-[a-f0-9]{32}|[a-f0-9]{32}-[1-9][0-9]{0,2})\)/g;
+  const parts = [];
+  let cursor = 0;
+  for (const match of answer.matchAll(links)) {
+    parts.push(answer.slice(cursor,match.index));
+    const id = match[1].replace(/^source-/,"");
+    const source = sources.find(s => s.id === id);
+    parts.push(source || {title:"未知来源",id:null});
+    cursor = match.index + match[0].length;
+  }
+  parts.push(answer.slice(cursor));
+  return parts;
+}
+
 function showReview(row) {
   const request = ++reviewDetailRequest;
   const box = reviewDialog("引用评测 · " + reviewAccess[row.access]);
@@ -134,7 +149,23 @@ function showReview(row) {
   const summary = el("div","review-score");
   summary.append(el("span","badge " + (result.passed ? "ok" : "warn"), result.passed ? "通过" : "待核对"),
     el("span","",reviewSummary(result)));
-  box.append(el("h3","",sample.question),summary,el("p","review-answer",sample.answer));
+  const answer = el("p","review-answer");
+  const evidence = new Map();
+  for (const part of reviewParts(sample.answer,sample.sources)) {
+    if (typeof part === "string") answer.append(part);
+    else if (!part.id) answer.append(el("span","badge warn",part.title));
+    else {
+      const link = el("button","review-link",part.title);
+      link.onclick = () => {
+        const source = evidence.get(part.id);
+        source.open = true;
+        source.querySelector("summary").focus({preventScroll:true});
+        source.scrollIntoView({block:"nearest"});
+      };
+      answer.append(link);
+    }
+  }
+  box.append(el("h3","",sample.question),summary,answer);
   if (sample.terms.length) box.append(el("p","hint","必需关键词 · " + sample.terms.join("、")));
   for (const source of sample.sources) {
     const details = el("details","review-source");
@@ -143,6 +174,7 @@ function showReview(row) {
     details.append(el("summary",missing ? "missing" : "",label + " · " + source.title),
       el("p","review-answer",source.excerpt),el("small","hint",source.id));
     details.open = missing;
+    evidence.set(source.id,details);
     box.append(details);
   }
   const actions = el("div","review-actions");
