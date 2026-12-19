@@ -372,9 +372,12 @@ make k8s-up
 ```
 
 `k8s-up.sh` 的顺序有讲究：命名空间 → Secret → 配置与共享卷 → 数据面 →
-控制面 → 网关 → 控制台/provisioner → 最后 Istio 策略。
+控制面 → 网关 → 日志通道（Loki + collector）→ 控制台/provisioner → 最后 Istio 策略。
 网关用 initContainer 等控制面把 extensions 文档写到共享卷上，
 所以不会因为缺文件启动失败。
+Loki 挂 `loki-data`（ReadWriteOnce），Deployment 使用 `Recreate`；
+`k8s-up` 用 `kubectl rollout status deployment/loki` 等滚动结束
+（Recreate 期间会短暂没有 Ready Pod）。
 
 本地镜像（控制面 / 控制台 / 网关 / provisioner）在清单里写 convenience tag。
 `k8s-build` 额外打 `v<日期>-<sha>`，并把版本写入 `.platform-image-version`；
@@ -557,6 +560,13 @@ select name, user_id, left(soul, 60) from deerflow.agents;
     `/platform/v1/metrics` 也是同样漏掉的（控制台「指标」按钮调它）。
     判据：从控制台代理过一遍所有视图用到的路径，404/401 是应用在说话，
     `RBAC: access denied` 是网格在说话。改完策略要等十几秒才传播到 sidecar。
+15. **Loki 的 RWO 卷不能 RollingUpdate。** OrbStack 上 `make k8s-up` 曾连续两次
+    卡在 Loki：新 Pod 日志是 `init compactor: failed to init delete store: timeout`，
+    脚本等 Ready 超时后退出 2。根因是 `loki-data` 为 ReadWriteOnce，默认滚动会让
+    新旧 Pod 同时挂同一块盘。现场把 Deployment 改成 Recreate 能起来，但仓库清单
+    若不声明 `strategy`，下次 apply 也不会把策略写回去。现在
+    `deploy/k8s/36-loki.yaml` 固定 `Recreate`，`k8s-up.sh` 等
+    `deployment/loki` 的 rollout。
 
 ## 10. 知识库中心与可观测性
 
