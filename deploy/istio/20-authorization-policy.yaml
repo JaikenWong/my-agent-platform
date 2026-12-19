@@ -67,6 +67,7 @@ spec:
               # Also covers /agents/{name}/confirmation and /agents/{name}/authz
               # (the tool confirmation / runtime authz editors); the permission
               # check is in the app.
+              # Includes version history and restoration. The app checks versions:read/write.
               - "/platform/v1/agents*"
               # Also covers the skill review paths (R-2.9): .../skills/{name}/
               # submit | approve | reject | rollout | reviews.

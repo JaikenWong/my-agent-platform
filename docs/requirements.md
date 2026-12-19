@@ -89,6 +89,7 @@ flowchart TB
 | R-1.4 | 绑定不成立时**拒绝发布**并说清是哪一条 | 返回 409 + `the bindings cannot take effect: ...` | 已完成 |
 | R-1.5 | Agent 归档后不再接受新会话 | `archive` 后网关侧删除定义 | 已完成 |
 | R-1.6 | 工作室区分内部标识与展示名，清空 MCP 或 Skill 选择后保持禁用 | 继承默认需明确选择，投影以空数组表示禁用。见 `test_projection.py` | 已实现 |
+| R-1.7 | 工作室核对版本差异、编辑后发布、恢复历史为新版本 | owner / admin 通过 `versions:read` 和 `versions:write` 管理历史。写入检查 `expected_version`，沿用发布校验与审计。见 `test_releases.py` | 已实现，隔离 PostgreSQL 验证并发发布 |
 
 ### R-2 目录（模型 / MCP / Skill / 知识库）
 

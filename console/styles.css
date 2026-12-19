@@ -768,3 +768,18 @@ td:first-child {font-weight:550}
 .binding-scope label {margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
 .binding-scope input {width:15px;height:15px;accent-color:var(--primary)}
 .binding-scope + .pick-list[hidden] {display:none}
+
+.release-editor {width:min(810px,96vw)}
+.release-editor .tabs {margin:12px 0 -10px}
+.release-editor .wizard-foot {flex-wrap:wrap}
+.release-editor .wizard-foot .hint {max-width:55%;overflow-wrap:anywhere}
+.release-editor .wizard-body {min-height:190px}
+.release-diff {display:grid;gap:18px}
+.release-diff section {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px;font-size:13px}
+.release-diff strong {grid-column:1/-1}
+.release-diff pre {background:var(--panel-2);padding:12px 14px;margin:4px 0 0;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:13px;line-height:1.6}
+.release-diff section>div:last-child pre {background:#f0f0ff}
+@media(max-width:700px) {
+  .release-diff section {grid-template-columns:minmax(0,1fr)}
+  .release-editor .wizard-foot .hint {width:100%;max-width:none;order:1}
+}
