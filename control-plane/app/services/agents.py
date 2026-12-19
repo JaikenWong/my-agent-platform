@@ -44,7 +44,7 @@ class BindingError(AgentServiceError):
 async def _audit(
     session: AsyncSession,
     *,
-    tenant_id: str | None,
+    tenant_id: uuid.UUID | None,
     actor_id: str | None,
     action: str,
     resource_type: str,
@@ -100,7 +100,7 @@ async def create_draft(
     )
     await _audit(
         session,
-        tenant_id=str(tenant_id),
+        tenant_id=tenant_id,
         actor_id=actor_id,
         action="agent.create_draft",
         resource_type="agent",
@@ -118,6 +118,7 @@ async def publish(
     agent: Agent,
     client: DeerFlowClient,
     actor_id: str | None,
+    revision: bool = False,
 ) -> Agent:
     """Project the draft onto DeerFlow and mark it published."""
     definition = AgentDefinition.model_validate(agent.definition)
@@ -166,10 +167,12 @@ async def publish(
         else:
             await client.create_agent(payload)
     except DeerFlowError as exc:
+        if revision:
+            raise AgentServiceError(f"DeerFlow 拒绝发布，平台未保存此次修改。{exc}") from exc
         agent.status = "failed"
         await _audit(
             session,
-            tenant_id=str(agent.tenant_id),
+            tenant_id=agent.tenant_id,
             actor_id=actor_id,
             action="agent.publish_failed",
             resource_type="agent",
@@ -190,7 +193,7 @@ async def publish(
 
     await _audit(
         session,
-        tenant_id=str(agent.tenant_id),
+        tenant_id=agent.tenant_id,
         actor_id=actor_id,
         action="agent.publish",
         resource_type="agent",
@@ -213,7 +216,7 @@ async def archive(session: AsyncSession, *, agent: Agent, client: DeerFlowClient
     agent.status = "archived"
     await _audit(
         session,
-        tenant_id=str(agent.tenant_id),
+        tenant_id=agent.tenant_id,
         actor_id=actor_id,
         action="agent.archive",
         resource_type="agent",

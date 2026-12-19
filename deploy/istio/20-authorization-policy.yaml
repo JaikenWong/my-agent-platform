@@ -67,6 +67,7 @@ spec:
               # Also covers /agents/{name}/confirmation and /agents/{name}/authz
               # (the tool confirmation / runtime authz editors); the permission
               # check is in the app.
+              # Includes version history and restoration. The app checks versions:read/write.
               - "/platform/v1/agents*"
               # Also covers the skill review paths (R-2.9): .../skills/{name}/
               # submit | approve | reject | rollout | reviews.
@@ -74,7 +75,7 @@ spec:
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
               - "/platform/v1/langfuse*"
-              # Also covers /platform/v1/usage/reservations (the budget
+              # Also covers /usage/breakdown and /usage/reservations (the budget
               # ledger the console can show next to charged / reserved).
               - "/platform/v1/usage*"
               # The log lane is a second surface next to the traces, and

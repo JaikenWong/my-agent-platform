@@ -142,7 +142,7 @@ def run_key(run_id: uuid.UUID | str) -> str:
     return f"run:{run_id}"
 
 
-def _window_start() -> datetime:
+def window_start() -> datetime:
     return datetime.now(UTC) - timedelta(hours=WINDOW_HOURS)
 
 
@@ -153,7 +153,7 @@ async def snapshot(session: AsyncSession, tenant_id: uuid.UUID) -> BudgetSnapsho
     commits meanwhile cannot be seen half way (usage visible while its
     reservation is still counted is safe; the reverse would under-count).
     """
-    since = _window_start()
+    since = window_start()
     usage = (
         select(func.coalesce(func.sum(UsageRecord.input_tokens + UsageRecord.output_tokens), 0))
         .where(UsageRecord.tenant_id == tenant_id, UsageRecord.occurred_at >= since)

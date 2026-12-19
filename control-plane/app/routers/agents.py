@@ -5,16 +5,17 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
 from app.deerflow.client import DeerFlowClient, DeerFlowError
-from app.models import Agent, AgentVersion
+from app.models import Agent, AgentVersion, AuditLog
 from app.auth.roles import can
 from app.schemas import (
     AgentDefinition,
@@ -71,11 +72,12 @@ def _to_record(agent: Agent) -> AgentRecord:
     )
 
 
-async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name: str) -> Agent:
+async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name: str, *, lock=False) -> Agent:
     tenant_id = await resolve_tenant_id(session, principal.tenant_slug)
-    agent = await session.scalar(
-        select(Agent).where(Agent.tenant_id == tenant_id, Agent.name == name)
-    )
+    query = select(Agent).where(Agent.tenant_id == tenant_id, Agent.name == name)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    agent = await session.scalar(query)
     if agent is None or not native.visible(agent, principal):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"agent {name!r} not found")
     return agent
@@ -161,6 +163,7 @@ async def update_agent(
     definition: AgentDefinition,
     principal: PlatformPrincipal = Depends(require_permission("agents:write")),
     session: AsyncSession = Depends(get_session),
+    expected_version: int | None = None,
 ) -> AgentRecord:
     """Update an agent definition and re-publish it to DeerFlow.
 
@@ -169,7 +172,19 @@ async def update_agent(
     validated against the catalogs before it is published, so a binding that
     cannot take effect is reported instead of silently ignored.
     """
-    agent = await _find_agent(session, principal, name)
+    agent = await _find_agent(session, principal, name, lock=True)
+    return await _apply_revision(session, agent, definition, principal, expected_version)
+
+
+def _check_version(agent: Agent, expected_version: int | None) -> None:
+    if expected_version is not None and expected_version != agent.version:
+        raise HTTPException(409, "当前版本已改变，请刷新后重新核对差异。")
+
+
+async def _apply_revision(session, agent, definition, principal, expected_version, restored_from=None):
+    _check_version(agent, expected_version)
+    if agent.status == "archived":
+        raise HTTPException(409, "已归档的 Agent 不可修改。")
 
     if definition.name != agent.name:
         raise HTTPException(
@@ -184,9 +199,6 @@ async def update_agent(
         raise HTTPException(409, "请创建新 Agent 切换框架，已有会话不会跨框架迁移。")
     if native.selected(agent):
         native.check_writer(principal)
-        await session.refresh(agent, with_for_update=True)
-        if agent.status == "archived":
-            raise HTTPException(409, "已归档的 Agent 不可修改。")
 
     if definition.confirmation != confirm_service.read_config(agent).confirmation:
         _require_confirmation_write(principal)
@@ -205,14 +217,20 @@ async def update_agent(
             created_by=None,
         )
     )
+    session.add(AuditLog(
+        tenant_id=agent.tenant_id, resource_type="agent", resource_id=str(agent.id),
+        action="agent.restore" if restored_from else "agent.revise",
+        detail={"actor": principal.user_id, "version": agent.version, "restored_from": restored_from},
+    ))
     if native.selected(agent):
         return _to_record(await native.publish(session, agent, principal))
-    await session.commit()
-    await session.refresh(agent)
 
-    client = _client(principal)
+    # Publish in the same transaction as the new snapshot. A rejected revision
+    # must never leave the directory claiming a version the gateway did not apply.
+    owner = getattr(agent, "deerflow_owner_user_id", None)
+    client = _client(principal, owner) if owner else _client(principal)
     try:
-        agent = await publish(session, agent=agent, client=client, actor_id=None)
+        agent = await publish(session, agent=agent, client=client, actor_id=None, revision=True)
     except AgentServiceError as exc:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -454,13 +472,15 @@ async def put_confirmation(
     body: ConfirmationUpdate,
     principal: PlatformPrincipal = Depends(require_permission("confirmations:write")),
     session: AsyncSession = Depends(get_session),
+    expected_version: int | None = None,
 ) -> ConfirmationConfig:
     """Replace the tool-confirmation policy (``confirmation: null`` switches it off).
 
     The policy is platform-owned and is read from the database by every
     check, so it takes effect without republishing the agent to DeerFlow.
     """
-    agent = await _find_agent(session, principal, name)
+    agent = await _find_agent(session, principal, name, lock=True)
+    _check_version(agent, expected_version)
     if agent.status == "archived":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -490,13 +510,15 @@ async def put_authz(
     body: AuthzUpdate,
     principal: PlatformPrincipal = Depends(require_permission("authz:write")),
     session: AsyncSession = Depends(get_session),
+    expected_version: int | None = None,
 ) -> AuthzConfig:
     """Replace the runtime authz policy (``authz: null`` switches it off).
 
     Platform-owned and never projected; every check reads the database, so
     the change takes effect without republishing to DeerFlow.
     """
-    agent = await _find_agent(session, principal, name)
+    agent = await _find_agent(session, principal, name, lock=True)
+    _check_version(agent, expected_version)
     if agent.status == "archived":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -520,5 +542,51 @@ async def list_versions(
     return {
         "agent_id": str(agent.id),
         "current_version": agent.version,
-        "versions": [v.version for v in agent.versions],
+        "versions": list(await session.scalars(
+            select(AgentVersion.version).where(AgentVersion.agent_id == agent.id).order_by(AgentVersion.version.desc())
+        )),
     }
+
+
+async def _snapshot(session, agent, version):
+    row = await session.scalar(select(AgentVersion).where(
+        AgentVersion.agent_id == agent.id, AgentVersion.version == version
+    ))
+    if row is None:
+        raise HTTPException(404, "该 Agent 没有这个历史版本。")
+    return row
+
+
+@router.get("/agents/{name}/versions/{version}")
+async def get_version(
+    name: str,
+    version: int,
+    principal: Annotated[PlatformPrincipal, Depends(require_permission("versions:read"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+):
+    agent = await _find_agent(session, principal, name)
+    snapshot = await _snapshot(session, agent, version)
+    return {
+        "version": snapshot.version, "created_at": snapshot.created_at,
+        "definition": snapshot.definition, "current_version": agent.version,
+    }
+
+
+@router.post("/agents/{name}/versions/{version}/restore", response_model=AgentRecord)
+async def restore_version(
+    name: str,
+    version: int,
+    expected_version: int,
+    principal: Annotated[PlatformPrincipal, Depends(require_permission("versions:write"))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+):
+    """Revalidate the immutable snapshot, then publish a new monotonically increasing revision."""
+    agent = await _find_agent(session, principal, name, lock=True)
+    if version >= agent.version:
+        raise HTTPException(409, "请选择早于当前版本的快照。")
+    snapshot = await _snapshot(session, agent, version)
+    try:
+        definition = AgentDefinition.model_validate(snapshot.definition)
+    except ValidationError as exc:
+        raise HTTPException(409, "历史版本与当前定义规范不兼容，请检查配置后重新发布。") from exc
+    return await _apply_revision(session, agent, definition, principal, expected_version, restored_from=version)

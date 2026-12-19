@@ -11,6 +11,8 @@
 
 ## 1. 一句话现状
 
+最新增量见[交付计划](delivery-plan.md)。工作室可比较版本并恢复到新版本，告警看板增加按 Agent、模型和框架查看用量的入口。早期部署标签仅记录当时的环境，升级前应核对集群现值。
+
 控制面 + 控制台 + 网关中间件已经能在 OrbStack 的 K8s 集群上完整跑通：多租户、目录热生效、
 身份、平台调用链 + Loki 日志、渠道、异步执行面都有实测记录。
 可观测性新增 Langfuse 标签与平台运行直达入口（R-5.7）。现场 Langfuse v4 禁止 iframe，旧接口返回 404。已用 v2 observations 只读匹配已有的 4 条追踪、68 个节点。已在 OrbStack 的 agent-platform 命名空间滚动更新控制面和控制台到 `v20261219-60b8039`，更新了控制台到控制面的 Istio 白名单。飞书登录态下打开 [Langfuse 观测页](http://localhost:8080/#traces/langfuse) 已看到现场模型用量。见[部署说明](local-runbook.md)。
@@ -27,7 +29,7 @@
 详见 [harness-lab.md](harness-lab.md)。工作室 DSH 和 Pi 需要另启[独立对话执行进程](native-runtime.md)。临时 PostgreSQL + 模拟模型已验证两种框架和三种工具环境的两轮对话。该进程与评测回放互相独立，默认关闭。本机真实模型已测 DSH + Docker、Pi + Seatbelt 的双轮对话，两者均正确记忆前一轮标记。平台调用链读私有运行记录，Pi 382 Token 对上了预算账本。四个任务各两轮本机实测 72/72，详见[评测中心](harness-lab.md)。工作室已增加合成评测入口。
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
-控制面常规测试 466 项，另有 5 个 Postgres 并发用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 20 项，`make harness-test` 12 项，沙箱矩阵 36 项。
+控制面常规测试 472 项，另有 7 个 Postgres 用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 20 项，`make harness-test` 12 项，沙箱矩阵 36 项。
 集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 

@@ -131,3 +131,33 @@ async def test_two_tenants_do_not_wait_for_each_other(pg) -> None:
 
     assert results[:12].count("reserved") == 10
     assert results[12:].count("reserved") == 10
+
+
+async def test_usage_report_shared_between_replicas(pg):
+    from app.models import Agent, PlatformRun, UsageRecord
+    from app.services.usage_report import breakdown
+
+    tenant = await _tenant(pg)
+    async with pg() as session:
+        agent = Agent(tenant_id=tenant, name="demo", definition={"display_name": "演示"}, deerflow_owner_user_id="me")
+        session.add(agent)
+        await session.flush()
+        run = PlatformRun(
+            tenant_id=tenant, agent_id=agent.id, agent_name="demo", message="hello",
+            deerflow_user_id="me", native_target={"harness": "dsh", "billing": "local"},
+        )
+        session.add(run)
+        await session.flush()
+        session.add(UsageRecord(tenant_id=tenant, agent_id=agent.id, run_id=str(run.id), input_tokens=100))
+        await session.commit()
+
+    async def read():
+        async with pg() as session:
+            return await breakdown(session, tenant, "me")
+
+    first, second = await asyncio.gather(read(), read())
+    assert first == second
+    assert first["groups"]["agent"][0]["label"] == "演示"
+    assert first["groups"]["harness"][0]["key"] == "dsh"
+    assert first["total"]["known_cost"] == 0
+    assert first["total"]["tokens"] == 100

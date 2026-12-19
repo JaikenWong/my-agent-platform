@@ -249,6 +249,7 @@ async def finish(session, tenant, token, run_id, result):
             input_tokens=inputs,
             output_tokens=outputs,
             model=run.native_target["model"],
+            cost=0.0 if run.native_target.get("billing") == "local" else None,
             commit=False,
         )
         await budget.settle_actual(

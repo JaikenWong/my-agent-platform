@@ -164,7 +164,7 @@ const VIEW_META = {
   skills: ["Skill 中心", "部署内技能的审核、灰度与启用状态"],
   knowledge: ["知识库", "租户可绑定的知识库；检索由 DeerFlow 侧的 provider 完成"],
   channels: ["渠道", "把外部 IM 的会话绑定到租户的 Agent"],
-  alerts: ["告警看板", "预算、run 失败、飞书确认与租约过期的告警规则和看板"],
+  alerts: ["告警看板", "查看用量、费用、预算和运行告警"],
   traces: ["可观测性", "控制面与 DeerFlow 运行时的调用链"],
   logs: ["日志", "独立于调用链的日志通道"],
 };
@@ -699,6 +699,11 @@ async function openAgent(name) {
     };
     actions.appendChild(pub);
   }
+  if (canWriteCatalog()) {
+    const releases = el("button","btn sm","版本管理");
+    releases.onclick = () => openReleases(agent);
+    actions.appendChild(releases);
+  }
   const compare = el("button","btn sm","对比框架");
   compare.title = "在评测中心运行同一合成任务，不使用当前对话或提示词";
   compare.onclick = () => {
@@ -1232,6 +1237,7 @@ function renderAlertSide(board) {
 }
 
 async function loadAlerts() {
+  loadUsage();
   let board = null;
   try {
     board = await api("GET", "/platform/v1/alerts/dashboard");
@@ -1708,7 +1714,7 @@ function openBindingEditor(agent) {
     else delete next.knowledge;
 
     try {
-      await api("PUT", "/platform/v1/agents/" + agent.name, next);
+      await api("PUT", "/platform/v1/agents/" + agent.name + "?expected_version=" + agent.version, next);
       closeWizard();
       toast("绑定已更新并重新发布");
       await loadAgents();
@@ -1949,7 +1955,7 @@ async function openConfirmationEditor(agent) {
     errors.hidden = true;
     save.disabled = true;
     try {
-      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation", payload);
+      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/confirmation?expected_version=" + config.version, payload);
       closeWizard();
       toast(enable.checked ? "二次确认已保存，立即生效" : "二次确认已关闭");
       await loadAgents();
@@ -2182,7 +2188,7 @@ async function openAuthzEditor(agent) {
     errors.hidden = true;
     save.disabled = true;
     try {
-      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/authz", payload);
+      await api("PUT", "/platform/v1/agents/" + encodeURIComponent(agent.name) + "/authz?expected_version=" + config.version, payload);
       closeWizard();
       toast(enable.checked ? "鉴权已保存，立即生效" : "鉴权已关闭");
       await loadAgents();

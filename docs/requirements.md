@@ -89,6 +89,7 @@ flowchart TB
 | R-1.4 | 绑定不成立时**拒绝发布**并说清是哪一条 | 返回 409 + `the bindings cannot take effect: ...` | 已完成 |
 | R-1.5 | Agent 归档后不再接受新会话 | `archive` 后网关侧删除定义 | 已完成 |
 | R-1.6 | 工作室区分内部标识与展示名，清空 MCP 或 Skill 选择后保持禁用 | 继承默认需明确选择，投影以空数组表示禁用。见 `test_projection.py` | 已实现 |
+| R-1.7 | 工作室核对版本差异、编辑后发布、恢复历史为新版本 | owner / admin 通过 `versions:read` 和 `versions:write` 管理历史。写入检查 `expected_version`，沿用发布校验与审计。见 `test_releases.py` | 已实现，隔离 PostgreSQL 验证并发发布 |
 
 ### R-2 目录（模型 / MCP / Skill / 知识库）
 
@@ -213,6 +214,7 @@ flowchart TD
 | R-9.8 | 发布以成功回执为准 | `make k8s-up` 把本地镜像改写成 `k8s-build` 的版本 tag 再 apply + `make k8s-verify` 的矩阵 | 已完成 |
 | R-9.9 | 目录同步带消费证据（下发成功 ≠ 已生效） | `GET /catalog/verify` 读回三个目录逐条比对（missing / enabled_mismatch / model_mismatch / unexpected）；`POST /catalog/sync?verify=true` 一次调用同时给结论。集群实测：干净时 `verified: true`，注入不一致后报 `enabled_mismatch` | 已完成 |
 | R-9.10 | 追踪与日志是两条独立链路 | 追踪在 Postgres；日志一行一个 JSON 对象进 Loki（Compose 与 K8s 两套采集拓扑），`GET /logs` 按租户过滤。集群实测 `{service="platform-control-plane"}` 命中，标签含 level / logger | 已完成 |
+| R-9.11 | 按租户、Agent、模型、框架核对用量与费用 | 告警看板、`GET /usage/breakdown`，沿用 `usage:read`。见 `test_usage_report.py`、`test_budget_postgres.py`，独立连接读取同一账本 | 已实现快照汇总，未接供应商账单，缺失费用显示未知 |
 
 ### R-10 多 Harness 评测
 

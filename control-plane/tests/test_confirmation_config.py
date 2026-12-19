@@ -270,7 +270,9 @@ async def test_member_may_still_edit_other_fields_when_the_policy_is_unchanged(m
 
     monkeypatch.setattr(agents_router, "_client", lambda _principal: _Client())
 
-    async def _publish(_session, *, agent, client, actor_id):  # noqa: ARG001
+    async def _publish(_session, *, agent, client, actor_id, revision):  # noqa: ARG001
+        assert revision
+        await _session.commit()
         return agent
 
     monkeypatch.setattr(agents_router, "publish", _publish)
