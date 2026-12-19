@@ -3,6 +3,13 @@
 #
 # The values come from .env (git-ignored) or from the environment. Nothing
 # is written to disk and nothing is committed.
+#
+# Optional keys: a non-empty environment value wins. An unset or empty
+# value keeps the live Secret so `make k8s-up` cannot blank a key that
+# was already in the cluster. loki-url falls back to the in-cluster Loki
+# Service when both the environment and the live Secret are empty.
+# Langfuse keys follow the same preserve rule; first install generates
+# them when both the environment and the live Secret are empty.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,21 +29,67 @@ POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-platform}"
 : "${PLATFORM_DEERFLOW_ADMIN_PASSWORD:?PLATFORM_DEERFLOW_ADMIN_PASSWORD is required}"
 : "${PLATFORM_DEERFLOW_SERVICE_PASSWORD:?PLATFORM_DEERFLOW_SERVICE_PASSWORD is required}"
 
-# Read one key from a live Secret. Missing Secret or key yields empty.
-live_secret_value() {
-  local secret="$1"
+decode_secret_key() {
+  local json="$1"
   local key="$2"
-  local encoded
-  encoded="$(kubectl get secret "$secret" -n "$NAMESPACE" -o "jsonpath={.data.${key}}" 2>/dev/null || true)"
-  if [ -z "$encoded" ]; then
+  if [ -z "$json" ]; then
     return 0
   fi
-  printf '%s' "$encoded" | python3 -c 'import base64,sys; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode())'
+  printf '%s' "$json" | python3 -c '
+import base64
+import json
+import sys
+
+key = sys.argv[1]
+doc = json.load(sys.stdin)
+raw = (doc.get("data") or {}).get(key)
+if not raw:
+    raise SystemExit(0)
+sys.stdout.write(base64.b64decode(raw).decode())
+' "$key"
+}
+
+# Read one key from platform-secrets. Missing Secret or key yields empty.
+live_secret_value() {
+  local key="$1"
+  decode_secret_key "$LIVE_SECRET_JSON" "$key"
+}
+
+# Read one key from a named live Secret. Missing Secret or key yields empty.
+live_named_secret_value() {
+  local secret="$1"
+  local key="$2"
+  case "$secret" in
+    platform-secrets) decode_secret_key "$LIVE_SECRET_JSON" "$key" ;;
+    langfuse-secrets) decode_secret_key "$LIVE_LANGFUSE_SECRET_JSON" "$key" ;;
+    *) return 0 ;;
+  esac
+}
+
+# Non-empty env wins. Otherwise keep the live Secret. Otherwise fallback.
+# Empty env must not blank a key that is already in the cluster.
+resolve_optional() {
+  local env_value="$1"
+  local key="$2"
+  local fallback="${3:-}"
+  if [ -n "$env_value" ]; then
+    printf '%s' "$env_value"
+    return
+  fi
+  local live
+  live="$(live_secret_value "$key")"
+  if [ -n "$live" ]; then
+    printf '%s' "$live"
+    return
+  fi
+  printf '%s' "$fallback"
+}
+
+rand_hex() {
+  openssl rand -hex "$1"
 }
 
 # Non-empty environment wins. Unset or empty keeps the live Secret value.
-# Other optional keys in this script still follow the existing rewrite
-# behaviour; only the Langfuse keys below preserve a live value.
 prefer_env_or_live() {
   local env_value="$1"
   local secret="$2"
@@ -44,12 +97,8 @@ prefer_env_or_live() {
   if [ -n "$env_value" ]; then
     printf '%s' "$env_value"
   else
-    live_secret_value "$secret" "$key"
+    live_named_secret_value "$secret" "$key"
   fi
-}
-
-rand_hex() {
-  openssl rand -hex "$1"
 }
 
 # First install with neither env nor live value: generate. Later runs keep
@@ -75,6 +124,31 @@ if ! kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
   kubectl create namespace "$NAMESPACE"
 fi
 
+LIVE_SECRET_JSON=""
+if kubectl get secret platform-secrets -n "$NAMESPACE" >/dev/null 2>&1; then
+  LIVE_SECRET_JSON="$(kubectl get secret platform-secrets -n "$NAMESPACE" -o json)"
+fi
+
+LIVE_LANGFUSE_SECRET_JSON=""
+if kubectl get secret langfuse-secrets -n "$NAMESPACE" >/dev/null 2>&1; then
+  LIVE_LANGFUSE_SECRET_JSON="$(kubectl get secret langfuse-secrets -n "$NAMESPACE" -o json)"
+fi
+
+DEFAULT_LOKI_URL="http://loki.${NAMESPACE}.svc.cluster.local:3100"
+
+OPENROUTER_API_KEY_VALUE="$(resolve_optional "${OPENROUTER_API_KEY:-}" openrouter-api-key)"
+DEEPSEEK_API_KEY_VALUE="$(resolve_optional "${DEEPSEEK_API_KEY:-}" deepseek-api-key)"
+FEISHU_APP_ID_VALUE="$(resolve_optional "${FEISHU_APP_ID:-}" feishu-app-id)"
+FEISHU_APP_SECRET_VALUE="$(resolve_optional "${FEISHU_APP_SECRET:-}" feishu-app-secret)"
+PUBLIC_URL_VALUE="$(resolve_optional "${PLATFORM_PUBLIC_URL:-}" public-url)"
+ADMIN_SUBJECTS_VALUE="$(resolve_optional "${PLATFORM_ADMIN_SUBJECTS:-}" admin-subjects)"
+FEISHU_VERIFICATION_TOKEN_VALUE="$(resolve_optional "${FEISHU_VERIFICATION_TOKEN:-}" feishu-verification-token)"
+FEISHU_ENCRYPT_KEY_VALUE="$(resolve_optional "${FEISHU_ENCRYPT_KEY:-}" feishu-encrypt-key)"
+CHANNEL_FEISHU_ENABLED_VALUE="$(resolve_optional "${PLATFORM_CHANNEL_FEISHU_ENABLED:-}" channel-feishu-enabled false)"
+FEISHU_CHANNEL_API_BASE_VALUE="$(resolve_optional "${PLATFORM_CHANNEL_FEISHU_API_BASE:-}" feishu-channel-api-base)"
+LOKI_URL_VALUE="$(resolve_optional "${PLATFORM_LOKI_URL:-}" loki-url "$DEFAULT_LOKI_URL")"
+METRICS_TOKEN_VALUE="$(resolve_optional "${PLATFORM_METRICS_TOKEN:-}" metrics-token)"
+
 LANGFUSE_PUBLIC_KEY_RESOLVED="$(resolve_or_generate "${LANGFUSE_PUBLIC_KEY:-}" platform-secrets langfuse-public-key "pk-lf-$(rand_hex 16)")"
 LANGFUSE_SECRET_KEY_RESOLVED="$(resolve_or_generate "${LANGFUSE_SECRET_KEY:-}" platform-secrets langfuse-secret-key "sk-lf-$(rand_hex 16)")"
 LANGFUSE_POSTGRES_PASSWORD_RESOLVED="$(resolve_or_generate "${LANGFUSE_POSTGRES_PASSWORD:-}" langfuse-secrets langfuse-postgres-password "$(rand_hex 16)")"
@@ -96,23 +170,23 @@ kubectl create secret generic platform-secrets -n "$NAMESPACE" \
   --from-literal=deerflow-internal-auth-token="${DEER_FLOW_INTERNAL_AUTH_TOKEN}" \
   --from-literal=redis-url="redis://redis:6379/0" \
   --from-literal=provisioner-api-key="${PROVISIONER_API_KEY:-${DEER_FLOW_INTERNAL_AUTH_TOKEN}}" \
-  --from-literal=openrouter-api-key="${OPENROUTER_API_KEY:-}" \
-  --from-literal=deepseek-api-key="${DEEPSEEK_API_KEY:-}" \
+  --from-literal=openrouter-api-key="${OPENROUTER_API_KEY_VALUE}" \
+  --from-literal=deepseek-api-key="${DEEPSEEK_API_KEY_VALUE}" \
   --from-literal=deerflow-service-email="${PLATFORM_DEERFLOW_SERVICE_EMAIL:-platform-service@my-agent-platform.local}" \
   --from-literal=deerflow-service-password="${PLATFORM_DEERFLOW_SERVICE_PASSWORD}" \
   --from-literal=deerflow-admin-email="${PLATFORM_DEERFLOW_ADMIN_EMAIL:-platform-admin@my-agent-platform.local}" \
   --from-literal=deerflow-admin-password="${PLATFORM_DEERFLOW_ADMIN_PASSWORD}" \
-  --from-literal=feishu-app-id="${FEISHU_APP_ID:-}" \
-  --from-literal=feishu-app-secret="${FEISHU_APP_SECRET:-}" \
+  --from-literal=feishu-app-id="${FEISHU_APP_ID_VALUE}" \
+  --from-literal=feishu-app-secret="${FEISHU_APP_SECRET_VALUE}" \
   --from-literal=identity-provider="${PLATFORM_IDENTITY_PROVIDER:-dev}" \
-  --from-literal=public-url="${PLATFORM_PUBLIC_URL:-}" \
-  --from-literal=admin-subjects="${PLATFORM_ADMIN_SUBJECTS:-}" \
-  --from-literal=feishu-verification-token="${FEISHU_VERIFICATION_TOKEN:-}" \
-  --from-literal=feishu-encrypt-key="${FEISHU_ENCRYPT_KEY:-}" \
-  --from-literal=channel-feishu-enabled="${PLATFORM_CHANNEL_FEISHU_ENABLED:-false}" \
-  --from-literal=feishu-channel-api-base="${PLATFORM_CHANNEL_FEISHU_API_BASE:-}" \
-  --from-literal=loki-url="${PLATFORM_LOKI_URL:-}" \
-  --from-literal=metrics-token="${PLATFORM_METRICS_TOKEN:-}" \
+  --from-literal=public-url="${PUBLIC_URL_VALUE}" \
+  --from-literal=admin-subjects="${ADMIN_SUBJECTS_VALUE}" \
+  --from-literal=feishu-verification-token="${FEISHU_VERIFICATION_TOKEN_VALUE}" \
+  --from-literal=feishu-encrypt-key="${FEISHU_ENCRYPT_KEY_VALUE}" \
+  --from-literal=channel-feishu-enabled="${CHANNEL_FEISHU_ENABLED_VALUE}" \
+  --from-literal=feishu-channel-api-base="${FEISHU_CHANNEL_API_BASE_VALUE}" \
+  --from-literal=loki-url="${LOKI_URL_VALUE}" \
+  --from-literal=metrics-token="${METRICS_TOKEN_VALUE}" \
   --from-literal=langfuse-public-key="${LANGFUSE_PUBLIC_KEY_RESOLVED}" \
   --from-literal=langfuse-secret-key="${LANGFUSE_SECRET_KEY_RESOLVED}" \
   --dry-run=client -o yaml | kubectl apply -f -

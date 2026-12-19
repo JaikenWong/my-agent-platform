@@ -600,6 +600,11 @@ select name, user_id, left(soul, 60) from deerflow.agents;
     若不声明 `strategy`，下次 apply 也不会把策略写回去。现在
     `deploy/k8s/36-loki.yaml` 固定 `Recreate`，`k8s-up.sh` 等
     `deployment/loki` 的 rollout。
+16. **`k8s-secrets.sh` 不得用空环境变量覆盖已有 Secret。** `.env` 没有
+    `PLATFORM_LOKI_URL` / `PLATFORM_METRICS_TOKEN` 时，旧脚本会把 Secret 的
+    `loki-url`、`metrics-token` 写成空。Loki 本身 Ready，控制台日志页却报日志库
+    未配置。现在未设置或空的值会保留现场 Secret；`loki-url` 两边都空时使用
+    集群内 Loki Service。非空环境变量仍然覆盖。
 
 ## 10. 知识库中心与可观测性
 

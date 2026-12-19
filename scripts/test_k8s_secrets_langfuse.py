@@ -45,11 +45,27 @@ def write_kubectl_stub(directory: Path, live: dict[str, dict[str, str]]) -> Path
                     return 0
                 if argv[:2] == ["get", "secret"]:
                     name = argv[2]
+                    data = LIVE.get(name)
+                    if data is None:
+                        return 1
+                    if "-o" in argv and "json" in argv:
+                        encoded = {{
+                            key: base64.b64encode(value.encode()).decode()
+                            for key, value in data.items()
+                        }}
+                        sys.stdout.write(json.dumps({{
+                            "apiVersion": "v1",
+                            "kind": "Secret",
+                            "data": encoded,
+                        }}))
+                        return 0
                     key = ""
                     for item in argv:
                         if item.startswith("jsonpath={{.data."):
                             key = item[len("jsonpath={{.data.") : -1]
-                    value = LIVE.get(name, {{}}).get(key)
+                    if not key:
+                        return 0
+                    value = data.get(key)
                     if value is None:
                         return 1
                     sys.stdout.write(base64.b64encode(value.encode()).decode())
