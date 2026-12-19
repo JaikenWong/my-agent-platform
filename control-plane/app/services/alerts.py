@@ -114,7 +114,7 @@ class Facts:
 
     @property
     def finished(self) -> int:
-        return sum(self.run_counts.get(s, 0) for s in runs_service.TERMINAL)
+        return sum(self.run_counts.get(s, 0) for s in runs_service.EXECUTED)
 
     @property
     def confirmation_total(self) -> int:
@@ -442,7 +442,7 @@ async def collect_facts(
         session,
         PlatformRun.status,
         PlatformRun.tenant_id == tenant_id,
-        PlatformRun.status.in_(tuple(runs_service.TERMINAL)),
+        PlatformRun.status.in_(tuple(runs_service.EXECUTED)),
         PlatformRun.updated_at >= since,
     )
     facts.in_flight = await _count_by(
@@ -470,7 +470,7 @@ async def collect_facts(
         select(PlatformRun.agent_name, PlatformRun.status, func.count())
         .where(
             PlatformRun.tenant_id == tenant_id,
-            PlatformRun.status.in_(tuple(runs_service.TERMINAL)),
+            PlatformRun.status.in_(tuple(runs_service.EXECUTED)),
             PlatformRun.updated_at >= since,
         )
         .group_by(PlatformRun.agent_name, PlatformRun.status)
@@ -579,7 +579,7 @@ async def dashboard(session: AsyncSession, tenant_id, *, now: datetime | None = 
             select(PlatformRun.status, PlatformRun.updated_at)
             .where(
                 PlatformRun.tenant_id == tenant_id,
-                PlatformRun.status.in_(tuple(runs_service.TERMINAL)),
+                PlatformRun.status.in_(tuple(runs_service.EXECUTED)),
                 PlatformRun.updated_at >= since,
             )
             .order_by(PlatformRun.updated_at.desc())

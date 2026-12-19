@@ -159,7 +159,7 @@ Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页提�
 | # | 需求 | 状态 |
 | --- | --- | --- |
 | R-7.1 | Channel：租户连接管理 + 事件归一化 + 幂等 | 平台侧已实现，见 R-8 |
-| R-7.2 | A2A：Agent 卡片 + 任务生命周期映射到 thread/run | 规划中 |
+| R-7.2 | A2A：Agent 卡片 + 任务生命周期映射到 thread/run | [单轮文本接口](a2a.md) 已实现，含幂等、预算、排队取消和审计。未接流式、推送、服务账号和多轮续接 |
 | R-7.3 | 知识库侧的 provider 接入（RAGFlow / LightRAG / Qdrant） | 规划中（平台侧已就绪） |
 
 ### R-8 渠道适配层

@@ -27,9 +27,9 @@
 另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可提交离线回放和比较历史，也可生成本机命令。命令带 `--live` 才调用付费模型。
 回放需要为每个租户启动独立的 `scripts/harness-lab/worker.py --tenant <slug>`，连接控制面数据库。回放 API 已发布。acme 进程已在 OrbStack 接通，浏览器两轮各 9/9，取消和历史对比均验收。
 详见 [harness-lab.md](harness-lab.md)。工作室 DSH 和 Pi 需要另启[独立对话执行进程](native-runtime.md)。临时 PostgreSQL + 模拟模型已验证两种框架和三种工具环境的两轮对话。该进程与评测回放互相独立，默认关闭。本机真实模型已测 DSH + Docker、Pi + Seatbelt 的双轮对话，两者均正确记忆前一轮标记。平台调用链读私有运行记录，Pi 382 Token 对上了预算账本。四个任务各两轮本机实测 72/72，详见[评测中心](harness-lab.md)。工作室已增加合成评测入口。
-A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
+[A2A 单轮文本接口](a2a.md)支持发布者能力卡、幂等提交、查询与排队取消。工作室可导出上游工作流插件脚本。Skill 审核态与灰度（R-2.9）MVP 已落地。预算预留结算 run 级已实现，**cap 永不下发 DeerFlow**，模型调用层占用待做。
 
-控制面常规测试 475 项，另有 8 个 Postgres 用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 20 项，`make harness-test` 12 项，沙箱矩阵 36 项。
+控制面常规测试 479 项，另有 9 个 Postgres 用例需 `PLATFORM_TEST_DATABASE_URL`，7 个真实 Gateway E2E 需 `DEERFLOW_SRC`。中间件 32 项，评测工具单测 20 项，`make harness-test` 12 项，沙箱矩阵 36 项。另有控制台 16 项、工作流插件交接 4 项。真实 AioSandbox 单独验证了两轮，见[评测说明](harness-lab.md)。
 集群同日恢复连接，Pod 与 `/readyz`
 的复核结果见第 2 节；报表里的时间戳以 JSON 自带字段为准。
 

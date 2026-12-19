@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.roles import can
 from app.db import get_session
 from app.models import Agent, PlatformRun
 from app.schemas import RunEventRecord, RunEventsResponse, RunRequest, RunResponse, RunState
@@ -33,7 +34,10 @@ router = APIRouter(prefix="/platform/v1", tags=["runs"])
 
 
 def _visible(run: PlatformRun, principal: PlatformPrincipal) -> bool:
-    return not getattr(run, "native_target", None) or run.deerflow_user_id == principal.deerflow_user_id
+    if getattr(run, "a2a_message_id", None):
+        return can(principal.role, "a2a:read") and run.deerflow_user_id == principal.deerflow_user_id
+    private = getattr(run, "native_target", None)
+    return not private or run.deerflow_user_id == principal.deerflow_user_id
 
 
 async def _find_agent(session: AsyncSession, principal: PlatformPrincipal, name: str) -> Agent:

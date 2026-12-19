@@ -204,12 +204,13 @@ async def test_an_expired_lease_becomes_interrupted_and_is_not_queued_again() ->
 
 
 def test_the_terminal_states_are_terminal() -> None:
-    assert run_service.TERMINAL == {"succeeded", "failed", "interrupted"}
+    assert run_service.EXECUTED == {"succeeded", "failed", "interrupted"}
+    assert run_service.TERMINAL == run_service.EXECUTED | {"canceled"}
     assert run_service.QUEUED not in run_service.TERMINAL
     assert run_service.RUNNING not in run_service.TERMINAL
 
 
-@pytest.mark.parametrize("state", [run_service.SUCCEEDED, run_service.FAILED, run_service.INTERRUPTED])
+@pytest.mark.parametrize("state", [run_service.SUCCEEDED, run_service.FAILED, run_service.INTERRUPTED, run_service.CANCELED])
 def test_a_finished_run_is_never_claimed(state: str) -> None:
     # The claim only looks at queued runs; the finished ones are history.
     assert state in run_service.TERMINAL

@@ -188,3 +188,31 @@ async def test_replay_rechecks_access_after_concurrent_revoke(pg):
             with pytest.raises(HTTPException) as error:
                 await request
             assert error.value.status_code == 404
+
+
+async def test_a2a_duplicate_delivery_reserves_once(pg):
+    from types import SimpleNamespace
+
+    from app.models import Agent, PlatformRun
+    from app.routers.a2a import Send, send
+    from app.security import PlatformPrincipal
+
+    tenant = await _tenant(pg)
+    async with pg() as db:
+        principal = PlatformPrincipal((await db.get(Tenant, tenant)).slug,"alice","owner","alice")
+        db.add(Agent(tenant_id=tenant, name="demo", status="published", deerflow_agent_name="demo",
+                     deerflow_owner_user_id="alice", definition={}))
+        await db.commit()
+
+    async def deliver():
+        async with pg() as db:
+            body = Send.model_validate({"message":{"messageId":"one", "role":"ROLE_USER","parts":[{"text":"hi"}]},
+                                        "configuration":{"returnImmediately":True}})
+            return (await send("demo", body, SimpleNamespace(state=SimpleNamespace()), principal, db)).body
+
+    responses = await asyncio.gather(*(deliver() for _ in range(5)))
+    assert len(set(responses)) == 1
+    async with pg() as db:
+        from sqlalchemy import select
+        assert (await db.scalars(select(PlatformRun).where(PlatformRun.tenant_id == tenant))).one().message == "hi"
+        assert (await budget.snapshot(db, tenant)).reserved == RESERVE

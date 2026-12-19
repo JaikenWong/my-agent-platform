@@ -57,6 +57,9 @@ async def _apply_column_migrations() -> None:
     from app.models import SCHEMA
 
     statements = [
+        f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS a2a_message_id VARCHAR(128)",
+        f"CREATE UNIQUE INDEX IF NOT EXISTS uq_a2a_message ON {SCHEMA}.runs "
+        "(tenant_id, agent_id, deerflow_user_id, a2a_message_id) WHERE a2a_message_id IS NOT NULL",
         f"ALTER TABLE {SCHEMA}.runs ADD COLUMN IF NOT EXISTS native_target JSONB",
         f"ALTER TABLE {SCHEMA}.agents ADD COLUMN IF NOT EXISTS deerflow_owner_user_id VARCHAR(128)",
         # Skill review (R-2.9). Rows that exist before the review flow were
