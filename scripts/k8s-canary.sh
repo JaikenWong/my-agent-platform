@@ -16,7 +16,9 @@ GATEWAY="deerflow-gateway.${NAMESPACE}.svc.cluster.local:8001"
 
 echo "==> the canary deployment"
 python3 scripts/k8s-canary-manifest.py > deploy/k8s/35-deerflow-gateway-canary.yaml
-kubectl apply -f deploy/k8s/35-deerflow-gateway-canary.yaml
+VERSION="$(python3 scripts/k8s-apply-local-images.py --print-version)"
+python3 scripts/k8s-apply-local-images.py --version "$VERSION" \
+  deploy/k8s/35-deerflow-gateway-canary.yaml | kubectl apply -f -
 
 # A rolling update deadlocks on a small node: the new replica waits for the
 # CPU that the old one holds. The stale replica set is scaled down first.

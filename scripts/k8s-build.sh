@@ -8,8 +8,10 @@
 #   * the immutable version tag (v<date>-<git sha>) -- this is what a release
 #     is identified by, so a rollback has a concrete target;
 #   * :latest -- convenience for local runs only.
-# The manifests still reference the mutable tag; pin them with
-# scripts/k8s-pin-digests.py once the images are pushed to a registry.
+# The committed manifests keep convenience tags for these local images.
+# Digest pins are only valid after a registry push: OrbStack cannot pull
+# `name:tag@sha256:…` for an image that exists only on this machine.
+# make k8s-up rewrites the local refs to ${VERSION}.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,6 +19,7 @@ cd "$ROOT"
 
 VERSION="${PLATFORM_IMAGE_VERSION:-v$(date +%Y%m%d)-$(git rev-parse --short HEAD 2>/dev/null || echo local)}"
 echo "==> the image version is ${VERSION}"
+printf '%s\n' "$VERSION" > "$ROOT/.platform-image-version"
 
 echo "==> the control plane"
 docker build -f control-plane/Dockerfile \

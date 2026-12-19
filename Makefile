@@ -1,4 +1,4 @@
-.PHONY: help up down test lint fmt schema-check build images smoke k8s-istio k8s-build k8s-up k8s-verify
+.PHONY: help up down test lint fmt schema-check build images smoke k8s-istio k8s-build k8s-up k8s-verify k8s-image-test
 
 CONTROL_PLANE := control-plane
 MIDDLEWARES := extensions/platform-middlewares
@@ -64,6 +64,10 @@ k8s-build:
 
 k8s-up:
 	./scripts/k8s-up.sh
+
+.PHONY: k8s-image-test
+k8s-image-test:
+	cd scripts && python3 -m unittest test_k8s_images.py -q
 
 k8s-verify:
 	./scripts/k8s-verify.sh
