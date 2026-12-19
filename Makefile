@@ -67,7 +67,7 @@ k8s-up:
 
 .PHONY: k8s-image-test
 k8s-image-test:
-	cd scripts && python3 -m unittest test_k8s_images.py test_k8s_loki.py -q
+	cd scripts && python3 -m unittest test_k8s_images.py test_k8s_loki.py test_k8s_secrets.py -q
 
 k8s-verify:
 	./scripts/k8s-verify.sh

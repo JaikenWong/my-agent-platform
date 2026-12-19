@@ -388,6 +388,15 @@ curl -s -H 'X-Platform-Tenant: acme' -H 'X-Platform-User: alice' \
    清单未声明 strategy 时，`kubectl apply` 会保留集群上已有的手工 Recreate，
    所以仓库清单必须自己写上 Recreate。
 
+14. **`make k8s-up` 不得把未设置的 Secret 键写成空。** `scripts/k8s-secrets.sh`
+   曾用 `${PLATFORM_LOKI_URL:-}` / `${PLATFORM_METRICS_TOKEN:-}` 整份重写
+   `platform-secrets`。`.env` 通常没有这两项，官方 `k8s-up` 就会把 Secret 的
+   `loki-url`、`metrics-token` 覆盖成空：Loki Pod 仍 Ready，控制台日志页却报
+   `PLATFORM_LOKI_URL is empty`。现在未设置或空的环境变量会保留集群里已有的值；
+   `loki-url` 在环境和现场都为空时，落到集群内 Loki Service。要改这两项，在
+   `.env` 或进程环境里给出非空值再跑 `k8s-secrets.sh`。其它可选键（模型凭据、
+   飞书、`public-url` 等）同样不会被空环境变量抹掉。
+
 更多（认证、CSRF、渠道验签、schema 冲突等）见 [local-runbook.md](local-runbook.md) 第 7 / 9.7 / 11 / 13 节。
 
 ---
