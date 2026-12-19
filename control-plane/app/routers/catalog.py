@@ -30,7 +30,7 @@ from app.schemas import (
     SkillSubmitRequest,
 )
 from app.security import PlatformPrincipal, get_principal, require_permission
-from app.services import skill_review
+from app.services import catalog, skill_review
 from app.services.catalog import sync_all, sync_mcp_servers, sync_models, sync_skill, sync_skills, verify_all
 from app.services.knowledge import list_bases
 from app.services.skill_review import SkillReviewError, load_policy, review_dict
@@ -99,6 +99,7 @@ async def upsert_model(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Create or update a platform model and push it to DeerFlow."""
+    catalog.validate_secret_refs(body.secret_ref)
     tenant_id = await _tenant_id(session, principal)
     row = await session.scalar(
         select(ModelCatalogEntry).where(
@@ -198,6 +199,7 @@ async def upsert_mcp(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Create or update an MCP server and push the whole map to DeerFlow."""
+    catalog.validate_secret_refs(*body.env_secret_refs.values(), *body.header_secret_refs.values())
     tenant_id = await _tenant_id(session, principal)
     row = await session.scalar(
         select(McpServerEntry).where(

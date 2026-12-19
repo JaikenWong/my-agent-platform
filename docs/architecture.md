@@ -982,10 +982,14 @@ Loki 日志和告警看板继续独立存在。
 | --- | --- |
 | 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死。web / worker 设 `HOSTNAME=0.0.0.0`，否则进程只绑容器主机名 |
 | 数据 | Postgres + ClickHouse + Redis + MinIO，都在本部署内 |
-| 项目 | 全局部署共用一个 Langfuse project。租户靠 DeerFlow user id 前缀区分（平台映射为 `tenant:user`） |
-| 谁来看 | 平台运维打开 Langfuse UI。不 iframe、不嵌进控制台 |
+| 项目 | 全局部署共用一个 Langfuse project。控制面先按租户查询 run 和 Agent，再核对会话、发布者和平台追踪 ID |
+| 谁来看 | 租户 owner / admin 在控制台查看模型和工具摘要。授权运维在原生 Langfuse UI 查正文 |
 | Gateway | `LANGFUSE_TRACING`、`LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY`、`LANGFUSE_BASE_URL`。密钥只在 Secret / `.env`，清单只写 key 名 `langfuse-public-key`、`langfuse-secret-key` |
 | 关联 | Langfuse `session_id` = `thread_id`；metadata `deerflow_trace_id` 对齐 `X-Trace-Id` |
+
+控制面用 `PLATFORM_LANGFUSE_BASE_URL`、`PLATFORM_LANGFUSE_PUBLIC_KEY` 和 `PLATFORM_LANGFUSE_SECRET_KEY` 访问 `/api/public/v2/observations`。部署的 Langfuse 禁止 iframe，控制台直接渲染 API 返回的摘要。
+`GET /platform/v1/langfuse` 支持按平台 `trace_id` 过滤，`GET /platform/v1/langfuse/{record_id}` 只接受平台记录 UUID。两者均检查 `langfuse:read`。
+根节点必须同时匹配 sessionId、userId 和 metadata.deerflow_trace_id。子节点必须能沿同一条追踪的父子关系回到该根，且不得携带冲突的身份。响应不包含提示词、回复、工具参数、原始错误或 metadata。
 
 `scripts/k8s-secrets.sh` 在对应环境变量未设置或为空时保留现场 Langfuse 密钥，
 避免 `make k8s-up` 把 key 写成空。其它可选 Secret 键仍按原脚本整份重写。
@@ -1007,8 +1011,7 @@ Loki 日志和告警看板继续独立存在。
 
 接口：`GET /platform/v1/traces` 列出近期 trace，`GET /platform/v1/traces/{trace_id}`
 看单条链路。控制台左导航的「可观测性」页消费这两个接口。这条链记录的是
-平台 HTTP / run 摘要 / 截断事件，用来对日志和审计；LLM generation 正文与
-嵌套工具树在 Langfuse 里看。
+平台 HTTP / run 摘要 / 截断事件，用来对日志和审计；对应模型和工具调用可切换到 Langfuse 标签查看。
 
 ### 10.1.1 聚合与指标
 

@@ -222,6 +222,11 @@
 
       <!-- 可观测性 -->
       <section class="view hidden" id="view-traces">
+        <div class="tabs obs-tabs" aria-label="观测来源">
+          <button id="platform-tab" aria-pressed="true">平台调用链</button>
+          <button id="langfuse-tab" aria-pressed="false">Langfuse · 模型与工具</button>
+        </div>
+        <div id="platform-traces">
         <div class="filter-bar">
           <span class="hint">控制面调用与 DeerFlow 运行时的调用链，按 trace 聚合。</span>
           <span class="spacer"></span>
@@ -248,6 +253,16 @@
         </div>
         <div class="stat-strip" id="trace-stats"></div>
         <div class="panel-grid" id="trace-list"></div>
+        </div>
+        <div id="lf-view" hidden>
+          <div class="filter-bar">
+            <span class="hint" id="lf-scope"></span>
+            <span class="spacer"></span>
+            <button class="btn" id="lf-clear" hidden>全部近期运行</button>
+            <button class="btn" id="lf-refresh">刷新</button>
+          </div>
+          <div id="lf-content" aria-live="polite"></div>
+        </div>
       </section>
 
     </div>
@@ -278,6 +293,7 @@
 <script src="/studio.js"></script>
 <script src="/lab.js"></script>
 <script src="/lab-jobs.js"></script>
+<script src="/langfuse.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

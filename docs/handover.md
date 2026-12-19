@@ -13,9 +13,7 @@
 
 控制面 + 控制台 + 网关中间件已经能在 OrbStack 的 K8s 集群上完整跑通：多租户、目录热生效、
 身份、平台调用链 + Loki 日志、渠道、异步执行面都有实测记录。
-LLM 观测走自托管 Langfuse（R-5.7）：Gateway 打开上游 tracer，运维看 Langfuse UI。
-控制台「可观测性」页仍是平台 HTTP 调用链，不要把它当成 generation / 工具树验收。
-Langfuse 清单与接线已进仓库，**本轮未对现场集群 apply**。
+可观测性新增 Langfuse 标签与平台运行直达入口（R-5.7）。现场 Langfuse v4 禁止 iframe，旧接口返回 404。已用 v2 observations 只读匹配已有的 4 条追踪、68 个节点。浏览器验收使用本地模拟数据。新控制面、控制台和 Istio 白名单尚未发布到共享集群，见[部署说明](local-runbook.md)。
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可提交离线回放和比较历史，也可生成本机命令。命令带 `--live` 才调用付费模型。
@@ -265,7 +263,7 @@ sequenceDiagram
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
 | 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |
 | 低 | digest 固定清单 | 仓库镜像（Loki / Postgres / Redis 等）已钉 digest；本地构建镜像保持 tag，等推进仓库后再钉 | 本地 digest 会让 OrbStack `ImagePullBackOff` |
-| 中 | Langfuse 集群实测 | **MVP 已落地（R-5.7）**：自托管清单、Gateway `LANGFUSE_*`、Secret key `langfuse-public-key` / `langfuse-secret-key`。未在现场集群 apply，也未跑真实对话验收 | 需要一次 `make k8s-up` 或 Compose Langfuse 栈，并在 Langfuse UI 核对 session / generation |
+| 中 | Langfuse 上线复核 | 现有追踪已只读核验。控制台通过服务端 API 嵌入模型和工具摘要 | 发布后用管理员核对匹配记录，并验证普通成员无法读取 |
 
 ---
 

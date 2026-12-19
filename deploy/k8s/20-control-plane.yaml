@@ -58,6 +58,20 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: deerflow-internal-auth-token
+            - name: PLATFORM_LANGFUSE_BASE_URL
+              value: http://langfuse-web.agent-platform.svc.cluster.local:3000
+            - name: PLATFORM_LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: langfuse-public-key
+                  optional: true
+            - name: PLATFORM_LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: langfuse-secret-key
+                  optional: true
             - name: PLATFORM_DEERFLOW_BASE_URL
               value: http://deerflow-gateway.agent-platform.svc.cluster.local:8001
             # The shared volume the gateway reads.

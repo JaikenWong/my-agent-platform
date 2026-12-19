@@ -606,3 +606,28 @@ td:first-child {font-weight:550}
   #view-lab .lab-toolbar select {max-width:100%}
   .job-line {display:flex;flex-direction:column;align-items:stretch}
 }
+
+/* Langfuse observations */
+.obs-tabs {margin-bottom:18px;border-bottom:1px solid var(--border)}
+#lf-content {margin-top:18px}
+#lf-scope {overflow-wrap:anywhere}
+.lf-layout {display:grid;grid-template-columns:minmax(208px,24%) minmax(0,1fr);gap:18px}
+.lf-detail,.lf-runs,.lf-run {display:flex;flex-direction:column;gap:12px;min-width:0}
+.lf-runs {gap:6px;max-height:74vh;overflow:auto}
+.lf-run {background:white;text-align:left;border-radius:12px;border:1px solid var(--border);padding:14px 16px;gap:4px;overflow-wrap:anywhere}
+.lf-run time {color:var(--text-3);font-size:12px;font-variant-numeric:tabular-nums}
+.lf-run:hover {border-color:var(--border-strong)}
+.lf-run[aria-pressed=true] {background:#f1f0ff;border-color:#bcb5ff;color:var(--primary)}
+.lf-metrics {display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:6px}
+.lf-metrics b {display:block;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.lf-node {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 0 12px calc(var(--depth)*13px);border-top:1px solid var(--border);font-size:13px}
+.lf-node b {font-weight:550}
+.lf-node .badge {font-size:10px;letter-spacing:.2px}
+@media(max-width:850px) {
+  .lf-layout {grid-template-columns:minmax(0,1fr)}
+  .lf-runs {flex-direction:row}
+  .lf-run {min-width:190px}
+  .lf-metrics {grid-template-columns:repeat(2,1fr)}
+  .lf-node {padding-left:calc(var(--depth)*4px);grid-template-columns:minmax(0,1fr) auto}
+  .lf-node .badge {grid-column:1/-1;justify-self:start}
+}

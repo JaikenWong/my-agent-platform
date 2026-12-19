@@ -73,6 +73,7 @@ spec:
               - "/platform/v1/catalog*"
               - "/platform/v1/runtime*"
               - "/platform/v1/traces*"
+              - "/platform/v1/langfuse*"
               # Also covers /platform/v1/usage/reservations (the budget
               # ledger the console can show next to charged / reserved).
               - "/platform/v1/usage*"

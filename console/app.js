@@ -193,7 +193,7 @@ function switchView(view) {
   if (view === "knowledge") renderKnowledge();
   if (view === "channels") loadChannels();
   if (view === "alerts") loadAlerts();
-  if (view === "traces") loadTraces();
+  if (view === "traces") showObservations(!$("lf-view").hidden);
   if (view === "logs") loadLogs();
 }
 
@@ -1244,6 +1244,11 @@ async function loadTraces() {
     spacer.style.flex = "1";
     foot.appendChild(spacer);
     const open = el("button", "link-btn", "查看链路");
+    if (trace.kinds?.run && canWriteCatalog()) {
+      const lf = el("button", "link-btn", "Langfuse");
+      lf.onclick = () => showObservations(true, trace.trace_id);
+      foot.append(lf);
+    }
     open.onclick = () => openTrace(trace);
     foot.appendChild(open);
     panel.appendChild(foot);
