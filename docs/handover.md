@@ -13,11 +13,13 @@
 
 控制面 + 控制台 + 网关中间件已经能在 OrbStack 的 K8s 集群上完整跑通：多租户、目录热生效、
 身份、平台调用链 + Loki 日志、渠道、异步执行面都有实测记录。
-可观测性新增 Langfuse 标签与平台运行直达入口（R-5.7）。现场 Langfuse v4 禁止 iframe，旧接口返回 404。已用 v2 observations 只读匹配已有的 4 条追踪、68 个节点。浏览器验收使用本地模拟数据。新控制面、控制台和 Istio 白名单尚未发布到共享集群，见[部署说明](local-runbook.md)。
+可观测性新增 Langfuse 标签与平台运行直达入口（R-5.7）。现场 Langfuse v4 禁止 iframe，旧接口返回 404。已用 v2 observations 只读匹配已有的 4 条追踪、68 个节点。已在 OrbStack 的 agent-platform 命名空间滚动更新控制面和控制台到 `v20261219-60b8039`，更新了控制台到控制面的 Istio 白名单。飞书登录态下打开 [Langfuse 观测页](http://localhost:8080/#traces/langfuse) 已看到现场模型用量。见[部署说明](local-runbook.md)。
+
+本次控制面 revision 35、控制台 revision 11，上一个版本分别为 34 和 10。网关和 Langfuse 未重新发布。未登录访问 Langfuse API 返回 401，非控制台服务身份被网格拒绝（403）。本机默认 istioctl 1.18 无法解析集群 1.31.4 的代理配置，本次直接读取 Envoy 证书、监听器和上游 TLS 配置复核。
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
 另有 DeepSeek 同一合成订单查询实测 9/9 通过。评测中心可提交离线回放和比较历史，也可生成本机命令。命令带 `--live` 才调用付费模型。
-回放需要为每个租户启动独立的 `scripts/harness-lab/worker.py --tenant <slug>`，连接控制面数据库。当前只在隔离测试库验收，未部署到共享集群。
+回放需要为每个租户启动独立的 `scripts/harness-lab/worker.py --tenant <slug>`，连接控制面数据库。回放 API 已发布，独立回放进程只在隔离测试库验收，未连接共享集群。
 详见 [harness-lab.md](harness-lab.md)。工作室 DSH 和 Pi 需要另启[独立对话执行进程](native-runtime.md)。临时 PostgreSQL + 模拟模型已验证两种框架和三种工具环境的两轮对话。该进程与评测回放互相独立，默认关闭。多任务重复实测、工作室并排对比、
 A2A 仍待实现；Skill 审核态与灰度（R-2.9）MVP 已落地，产品形态待定；预算预留结算 run 级已实现（**cap 永不下发 DeerFlow**；模型调用层占用待做）。
 
@@ -263,7 +265,7 @@ sequenceDiagram
 | 低 | 第二个渠道 / 渠道限流 | 只有飞书适配器 | 按需 |
 | 低 | Helm overlay | 现在是自写清单 | 等上游 chart 稳定 |
 | 低 | digest 固定清单 | 仓库镜像（Loki / Postgres / Redis 等）已钉 digest；本地构建镜像保持 tag，等推进仓库后再钉 | 本地 digest 会让 OrbStack `ImagePullBackOff` |
-| 中 | Langfuse 上线复核 | 现有追踪已只读核验。控制台通过服务端 API 嵌入模型和工具摘要 | 发布后用管理员核对匹配记录，并验证普通成员无法读取 |
+| 中 | Langfuse 权限复核 | 管理员已在 OrbStack 控制台看到现场模型用量。普通成员拒绝和跨租户隔离已有自动化测试 | 待用不同租户和普通成员的真实登录态复核 |
 
 ---
 

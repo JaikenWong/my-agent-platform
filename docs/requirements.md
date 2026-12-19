@@ -138,7 +138,7 @@ Langfuse，由上游 DeerFlow tracer 发出。控制台「可观测性」页提�
 | R-5.4 | Prometheus 指标端点 | `GET /platform/v1/metrics` | 已完成 |
 | R-5.5 | 控制台可查看平台调用链瀑布流 | 「可观测性」页的抽屉。这不是 LLM 观测验收 | 已完成 |
 | R-5.6 | 告警与看板 | 5 条基于落库数据的告警规则（预算接近/耗尽、run 失败率、飞书确认超时率、卡片发送失败、租约过期 interrupted），阈值走 `PLATFORM_ALERT_*`；`GET /platform/v1/alerts` + `/alerts/dashboard`、`/metrics` 增 `platform_alert_*`、控制台「告警看板」；Prometheus 规则文件 `deploy/prometheus/`；非 dev 可用 `PLATFORM_METRICS_TOKEN`（Secret key `metrics-token`）Bearer + `X-Platform-Tenant` 抓 `/metrics`（Istio SA `platform-metrics-scraper`）。见 [alerts.md](alerts.md)、`tests/test_alerts.py` / `test_metrics_auth.py` | 已完成（主动推送、按租户阈值未做） |
-| R-5.7 | 控制台嵌入自托管 Langfuse 调用树和模型用量，按租户隔离 | [接线](local-runbook.md) · `test_langfuse.py` · `scripts/test_k8s_langfuse.py`。owner / admin 由平台运行进入 Langfuse，核对会话、发布者及平台追踪 ID，过滤正文和原始 metadata | 部分（现场只读匹配 4 条追踪、68 个节点，本地浏览器已验收，新控制台待上线） |
+| R-5.7 | 控制台嵌入自托管 Langfuse 调用树和模型用量，按租户隔离 | [接线](local-runbook.md) · `test_langfuse.py` · `scripts/test_k8s_langfuse.py`。owner / admin 由平台运行进入 Langfuse，核对会话、发布者及平台追踪 ID，过滤正文和原始 metadata | 已完成（OrbStack 实测 4 条追踪、68 个节点，已登录控制台确认模型用量。跨租户及角色拒绝由自动化测试覆盖） |
 
 ### R-6 部署与治理
 
