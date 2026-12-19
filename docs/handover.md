@@ -16,7 +16,7 @@
 可观测性新增 Langfuse 标签与平台运行直达入口（R-5.7）。现场 Langfuse v4 禁止 iframe，旧接口返回 404。已用 v2 observations 只读匹配已有的 4 条追踪、68 个节点。已在 OrbStack 的 agent-platform 命名空间滚动更新控制面和控制台到 `v20261219-60b8039`，更新了控制台到控制面的 Istio 白名单。飞书登录态下打开 [Langfuse 观测页](http://localhost:8080/#traces/langfuse) 已看到现场模型用量。见[部署说明](local-runbook.md)。
 
 首次接入时控制面 revision 35、控制台 revision 11，上一个版本分别为 34 和 10。网关和 Langfuse 未重新发布。未登录访问 Langfuse API 返回 401，非控制台服务身份被网格拒绝（403）。本机默认 istioctl 1.18 无法解析集群 1.31.4 的代理配置，本次直接读取 Envoy 证书、监听器和上游 TLS 配置复核。
-后续仅更新控制台到 `v20261219-0b06259`（revision 12）。owner / admin 默认进入 Langfuse，member 默认进入平台调用链。`/#traces/platform` 可直接打开请求明细和按操作汇总。每次最多加载 500 条，按当前筛选结果计算失败调用数和 P95。已验证 8080 和 18090 的资源版本、飞书登录态下的默认标签与列表。前端回归测试用 `node --test scripts/test_console_traces.mjs`。
+后续仅更新控制台到 `v20261219-a4dac5b`（revision 13）。已在登录态核对 Langfuse 列表与详情、平台运行明细与汇总，均使用工作室当前展示名。平台调用链可按展示名或内部标识搜索，汇总仍按内部标识区分 Agent。owner / admin 默认进入 Langfuse，member 默认进入平台调用链。`/#traces/platform` 可直接打开请求明细和按操作汇总。每次最多加载 500 条，按当前筛选结果计算失败调用数和 P95。已验证 8080 和 18090 的资源版本、飞书登录态下的默认标签与列表。前端回归测试用 `node --test scripts/test_console_traces.mjs`。
 
 新增 Agent Studio 浅色界面、状态筛选、排序、卡片与列表切换，以及评测中心。
 三个 Harness 与三个执行环境的 36 项合成功能检查已通过，结果快照随前端分发，
