@@ -378,6 +378,11 @@ spec:
             - name: http
               containerPort: 3000
           env:
+            # Next.js binds to HOSTNAME. Kubernetes sets HOSTNAME to the
+            # Pod name, so the process listens on that name and kubelet
+            # probes against the Pod IP get connection refused.
+            - name: HOSTNAME
+              value: "0.0.0.0"
             - name: NEXTAUTH_URL
               value: http://localhost:13000
             - name: NEXTAUTH_SECRET
@@ -538,6 +543,9 @@ spec:
             - name: http
               containerPort: 3030
           env:
+            # Same bind rule as langfuse-web: listen on all interfaces.
+            - name: HOSTNAME
+              value: "0.0.0.0"
             - name: NEXTAUTH_URL
               value: http://localhost:13000
             - name: SALT

@@ -19,6 +19,10 @@ import re
 
 _UNSAFE_USER_ID_CHAR_RE = re.compile(r"[^A-Za-z0-9_\-]")
 _SAFE_USER_ID_DIGEST_HEX_LEN = 16
+# DeerFlow stores user_id as VARCHAR(64) on threads_meta, agents and
+# related tables. A longer value makes POST /api/threads fail with 500.
+DEERFLOW_USER_ID_MAX_LEN = 64
+_HASHED_ID_PREFIX_MAX_LEN = 16
 
 
 def _fallback_make_safe_user_id(raw: str) -> str:
@@ -59,4 +63,25 @@ def build_deerflow_user_id(tenant_id: str, user_id: str, *, namespace: str) -> s
     if not user_id:
         raise ValueError("user_id must be a non-empty string.")
     raw = f"{namespace}:{tenant_id}:{user_id}"
-    return make_safe_user_id(raw)
+    return fit_deerflow_user_id(make_safe_user_id(raw), raw=raw, namespace=namespace)
+
+
+def fit_deerflow_user_id(safe_id: str, *, raw: str, namespace: str) -> str:
+    """Keep a mapped id inside DeerFlow's VARCHAR(64) user_id columns.
+
+    Ids that already fit stay unchanged, so existing short buckets
+    (for example ``platform-acme-alice-<digest>``) keep their threads
+    and published agents. Longer ids -- typically a Feishu tenant UUID
+    plus union_id -- collapse to ``{namespace}-{sha256}`` and still
+    stay unique and deterministic.
+    """
+    if len(safe_id) <= DEERFLOW_USER_ID_MAX_LEN:
+        return safe_id
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    prefix = make_safe_user_id(namespace) if namespace else "u"
+    if len(prefix) > _HASHED_ID_PREFIX_MAX_LEN:
+        prefix = hashlib.sha256(prefix.encode("utf-8")).hexdigest()[:_HASHED_ID_PREFIX_MAX_LEN]
+    hash_len = DEERFLOW_USER_ID_MAX_LEN - len(prefix) - 1
+    if hash_len < 16:
+        return digest[:DEERFLOW_USER_ID_MAX_LEN]
+    return f"{prefix}-{digest[:hash_len]}"

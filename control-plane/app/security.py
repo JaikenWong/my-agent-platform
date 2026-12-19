@@ -83,11 +83,20 @@ async def get_principal(
     # The log lines of this request belong to this tenant.
     set_context(tenant=tenant.slug, trace_id=request.headers.get("X-Trace-Id"))
 
+    deerflow_user_id = build_deerflow_user_id(
+        str(tenant.id),
+        user.external_subject,
+        namespace=settings.user_id_namespace,
+    )
+    if user.deerflow_user_id != deerflow_user_id:
+        user.deerflow_user_id = deerflow_user_id
+        await session.commit()
+
     return PlatformPrincipal(
         tenant_slug=tenant.slug,
         user_id=user.external_subject,
         role=user.role,
-        deerflow_user_id=user.deerflow_user_id,
+        deerflow_user_id=deerflow_user_id,
     )
 
 

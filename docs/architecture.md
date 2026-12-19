@@ -228,8 +228,12 @@ deerflow_user_id = make_safe_user_id(f"{tenant_id}:{user_id}")
 
 - `make_safe_user_id` 是 DeerFlow 自带的字符集归一化（`runtime/user_context.py`），
   平台不自己实现，直接复用，避免两边归一化规则漂移。
-- 映射结果写入平台映射表，**由 control-plane 计算并缓存**，
-  不在每次请求里重复推导。
+- DeerFlow 的 `user_id` 列是 `VARCHAR(64)`。归一化结果不超过 64 的保持原样，
+  已有短 id 的线程和已发布 Agent 继续可用。超长结果（飞书租户 UUID +
+  union_id 常见）改写成 `{namespace}-{sha256}`，仍不超过 64。登录和会话解析
+  会把 `users.deerflow_user_id` 刷新成新值。超长旧 id 写不进 DeerFlow，
+  因此没有需要搬迁的上游线程。
+- 映射结果写入平台映射表，**由 control-plane 计算并缓存**。
 
 ### 3.3 认证链路
 
@@ -955,7 +959,7 @@ Loki 日志和告警看板继续独立存在。
 
 | 项 | MVP 约定 |
 | --- | --- |
-| 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死 |
+| 部署 | Compose：`docker-compose.langfuse.yml`（profile `langfuse`）；K8s：`deploy/k8s/38-langfuse.yaml`。官方 `langfuse/langfuse` 与 `langfuse/langfuse-worker`，版本钉死。web / worker 设 `HOSTNAME=0.0.0.0`，否则进程只绑容器主机名 |
 | 数据 | Postgres + ClickHouse + Redis + MinIO，都在本部署内 |
 | 项目 | 全局部署共用一个 Langfuse project。租户靠 DeerFlow user id 前缀区分（平台映射为 `tenant:user`） |
 | 谁来看 | 平台运维打开 Langfuse UI。不 iframe、不嵌进控制台 |
