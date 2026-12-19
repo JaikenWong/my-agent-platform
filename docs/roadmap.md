@@ -100,6 +100,8 @@
 
 ## P6 — 多 Harness 评测与企业应用交付（拟议方向）
 
+交付顺序和逐项验收见[星图方向的交付计划](delivery-plan.md)。
+
 - [x] 用 [Harness 对照测试](harness-lab.md)验证 DeerFlow、DeepSeek Harness 和 Pi 三套执行循环的基本行为。
 - [x] 评测中心比较本机进程基线、Seatbelt 和 Docker，按框架验证订单工具回传。
 - [ ] 在具备完整服务镜像的环境中单独验证 AioSandbox 的创建、文件读写、执行和销毁。
